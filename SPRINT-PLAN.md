@@ -25,6 +25,16 @@ Advance Security Foundation A by separating the runtime database identity from d
 4. **Acceptance mapping**
    - Map each Security Foundation A acceptance item to an automated check, documented operator check, or remaining external prerequisite. Do not imply public-deployment approval from a passing CI run.
 
+## Implementation delivered on this branch
+
+- Split the PostgreSQL bootstrap credential from the `householdhub_app` runtime password. Fresh volumes provision the runtime role; `Initialize-DatabaseRoles.ps1` upgrades existing volumes without deleting data.
+- Restricted the runtime role to connect, use the application schema, and perform DML on admin-created tables. It cannot create schema objects or administer roles/databases.
+- Added Compose boundary validation and live CI assertions for the app UID, database exposure/network placement, and runtime role attributes/privileges.
+- Added an encrypted CI backup/restore round trip that checks a restored record through the runtime role; restore now retains database grants.
+- Added [SECURITY-FOUNDATION-A-CHECKLIST.md](SECURITY-FOUNDATION-A-CHECKLIST.md) and documented host/proxy/network checks that remain operator work.
+
+The target-host proxy, firewall, egress, public/LAN isolation, and off-host backup recovery checks remain incomplete until they are run in the actual deployment environment.
+
 ## Acceptance criteria
 
 - Normal app connections use a non-superuser runtime database role with only the permissions required by the application.

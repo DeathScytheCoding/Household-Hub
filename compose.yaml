@@ -8,10 +8,10 @@ services:
     restart: unless-stopped
     environment:
       ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__Default: Host=db;Port=5432;Database=householdhub;Username=householdhub
-      DB_PASSWORD_FILE: /run/secrets/db_password
+      ConnectionStrings__Default: Host=db;Port=5432;Database=householdhub;Username=householdhub_app;Search Path=householdhub
+      DB_PASSWORD_FILE: /run/secrets/db_app_password
     secrets:
-      - db_password
+      - db_app_password
     depends_on:
       db:
         condition: service_healthy
@@ -44,9 +44,11 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/db_password
     secrets:
       - db_password
+      - db_app_password
     volumes:
       - postgres_data:/var/lib/postgresql
       - postgres_runtime:/var/run/postgresql
+      - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
     networks:
       - backend
     # The official image needs its entrypoint's initial root phase to repair
@@ -75,3 +77,5 @@ networks:
 secrets:
   db_password:
     file: ./secrets/db_password.txt
+  db_app_password:
+    file: ./secrets/db_app_password.txt

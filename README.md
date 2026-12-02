@@ -6,7 +6,7 @@ A self-hosted household management app, starting with a small, hardened Docker f
 
 Requirements: Docker Desktop with the Linux container engine running and Docker Compose v2.
 
-Create a local database password file (keep it private and out of source control):
+Create separate local database credentials (keep them private and out of source control):
 
 ```powershell
 ./scripts/Initialize-LocalSecrets.ps1
@@ -18,6 +18,16 @@ Start the app and PostgreSQL with a loopback-only development port:
 docker compose -f compose.yaml -f compose.dev.yaml up --build -d
 ```
 
+On a fresh volume, PostgreSQL creates the restricted `householdhub_app` role during initialization. For an existing database volume, run the idempotent role upgrade once before starting the app with the new configuration:
+
+```powershell
+docker compose -f compose.yaml up -d db
+./scripts/Initialize-DatabaseRoles.ps1
+docker compose -f compose.yaml -f compose.dev.yaml up --build -d
+```
+
+The existing `db_password.txt` remains the PostgreSQL bootstrap/admin credential. The application receives only `db_app_password.txt` and connects as `householdhub_app`. Existing `postgres_data` is retained; do not remove it as part of this upgrade. The runtime role can connect and use the application schema, but cannot create schema objects. Schema changes must be applied by a controlled administrative migration step.
+
 Open <http://localhost:8081>. The host port is bound to loopback and can be changed in `compose.dev.yaml`; the final `8080` remains the app's internal container port. Check liveness at `/health/live` and readiness (including the database connection) at `/health/ready`.
 
 Stop the containers with `docker compose -f compose.yaml -f compose.dev.yaml down`. Persistent PostgreSQL data remains in the named `postgres_data` volume. To remove it and all household data, use `docker compose -f compose.yaml -f compose.dev.yaml down -v`.
@@ -28,4 +38,13 @@ If the database repeatedly fails during its first start with data-directory owne
 
 The base Compose file publishes no host ports. Connect the app to the existing reverse proxy's Docker network by setting `PROXY_NETWORK` to its name and `PROXY_NETWORK_EXTERNAL=true`, then deploy with `docker compose up -d --build`. The database remains exclusively on the internal backend network. Terminate HTTPS at the proxy and configure the proxy to forward to `app:8080`.
 
-This is a development foundation, not a public-release security sign-off. Authentication, authorization, TLS/proxy configuration, firewall/egress policy, backup and restore, automated scans, and network isolation testing still need to be completed before public exposure, as called out in `SECURITY-SPEC.md`.
+This is a development foundation, not a public-release security sign-off. Before public exposure, an operator must verify the following on the target host; Compose validation and CI cannot establish these host-specific facts:
+
+- The reverse proxy redirects HTTP to HTTPS, has valid certificates, enforces modern TLS, and forwards only the expected host and scheme.
+- The app trusts forwarded headers only from the actual proxy address/network; no arbitrary forwarded headers are trusted.
+- Host firewall rules block unrelated LAN access to the app/database and prevent containers from reaching unrelated LAN or metadata services.
+- Network isolation has been exercised from a public connection, an unrelated container, the app container, the database container, and a LAN device.
+- An encrypted backup has been copied off-host and restored into a disposable environment, with application data verified afterward.
+- Foundation B authentication/authorization, Foundation C automated security assurance, and all Foundation D checks in `SECURITY-SPEC.md` are complete before production exposure.
+
+See `scripts/README.md` for backup, restore, and recovery-key handling.

@@ -25,3 +25,13 @@ This workflow runs from the host and adds no container or Compose service. It st
    ```
 
 A successful script exit confirms `age` and `pg_dump`/`pg_restore` exited successfully; it does not by itself verify application-level recovery. Periodically restore into a disposable environment and verify the restored application data. Compose file-backed database credentials remain host files under `secrets/`; this workflow does not back up or encrypt them. Docker volumes and backup storage are not encrypted by this script.
+
+## Database roles and existing installations
+
+`secrets/db_password.txt` is the PostgreSQL bootstrap/admin password. `secrets/db_app_password.txt` is the restricted application login password. Generate both with `Initialize-LocalSecrets.ps1` before bringing up the stack. Fresh PostgreSQL volumes create `householdhub_app` from `postgres-init/10-create-runtime-role.sql` during first initialization.
+
+For an existing volume, keep its current `db_password.txt`, generate the new app password, start the database, and run `Initialize-DatabaseRoles.ps1`. The operation is repeatable and updates the runtime role's password and grants. It does not recreate, delete, or migrate the data volume. Restart the app after it completes. The app role has no database or role administration privileges and cannot create schema objects; future schema migrations must use a separately controlled administrative process. The DB container retains the bootstrap secret because the official PostgreSQL image requires it for initialization and administrative recovery; the app container never receives it.
+
+## Recovery exercise
+
+For a recovery drill, use a disposable Compose project and an encrypted archive. Restore using the admin role, then connect as `householdhub_app` and verify a known application-level record or table count. Do not use `down -v` against a live household installation. CI exercises the backup/restore stream with a disposable database and verifies the restored marker and runtime-role access.

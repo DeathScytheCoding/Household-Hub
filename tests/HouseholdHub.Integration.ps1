@@ -11,6 +11,20 @@ try {
     $health = docker inspect --format '{{.State.Health.Status}}' $appId
     if ($LASTEXITCODE -ne 0 -or $health -ne 'healthy') { throw "Compose app is not healthy: $health" }
 
+    $appUserId = docker exec $appId id -u
+    if ($LASTEXITCODE -ne 0 -or $appUserId -eq '0') { throw 'Application container is running as root.' }
+
+    $dbId = docker compose @composeArgs ps --status running -q db
+    $dbNetworks = (docker inspect --format '{{json .NetworkSettings.Networks}}' $dbId | ConvertFrom-Json).PSObject.Properties.Name
+    if ($LASTEXITCODE -ne 0 -or @($dbNetworks | Where-Object { $_ -match 'proxy' }).Count -gt 0) { throw 'Database is attached to the proxy network.' }
+    $dbPorts = docker inspect --format '{{json .NetworkSettings.Ports}}' $dbId | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $dbPorts.'5432/tcp') { throw 'Database has a published host port.' }
+
+    $runtimeRole = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT rolsuper::text || ':' || rolcreatedb::text || ':' || rolcreaterole::text FROM pg_roles WHERE rolname = 'householdhub_app'"
+    if ($LASTEXITCODE -ne 0 -or $runtimeRole.Trim() -ne 'false:false:false') { throw "Runtime DB role is missing or overprivileged: $runtimeRole" }
+    $runtimeCanCreate = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT has_schema_privilege('householdhub_app', 'householdhub', 'CREATE')"
+    if ($LASTEXITCODE -ne 0 -or $runtimeCanCreate.Trim() -ne 'f') { throw 'Runtime DB role can create schema objects.' }
+
     $readyBody = curl.exe -fsS http://127.0.0.1:8081/health/ready
     if ($LASTEXITCODE -ne 0 -or $readyBody -notmatch '"database":"connected"') { throw "Readiness failed: $readyBody" }
 
