@@ -6,5 +6,6 @@ secrets/
 backups/
 .env
 .nuget/
+.tmp/
 __pycache__/
 *.py[cod]

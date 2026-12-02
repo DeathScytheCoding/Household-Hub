@@ -1,6 +1,6 @@
 # Household Hub
 
-A self-hosted household management app, starting with a small, hardened Docker foundation. The app currently provides a welcome page and liveness/readiness endpoints; product modules are intentionally not part of this initial container milestone.
+A self-hosted household management app with a hardened Docker foundation and an initial identity boundary: one-time administrator setup, sign-in, server-side sessions, account/password management, and liveness/readiness endpoints. Household product modules are not implemented yet.
 
 ## Run locally
 
@@ -18,7 +18,7 @@ Start the app and PostgreSQL with a loopback-only development port:
 docker compose -f compose.yaml -f compose.dev.yaml up --build -d
 ```
 
-On a fresh volume, PostgreSQL creates the restricted `householdhub_app` role and authentication schema during initialization. For an existing database volume, run the idempotent role upgrade once before starting the app with the new configuration:
+On a fresh volume, PostgreSQL creates the restricted `householdhub_app` role and applies both schema migrations during initialization. For an existing database volume, run the idempotent role upgrade once before starting the app with the new configuration:
 
 ```powershell
 docker compose -f compose.yaml up -d db
@@ -26,13 +26,13 @@ docker compose -f compose.yaml up -d db
 docker compose -f compose.yaml -f compose.dev.yaml up --build -d
 ```
 
-For an existing database volume that predates authentication, apply the schema upgrade as the database administrator:
+For an existing database volume, apply any missing schema migrations as the database administrator after starting the database. Keep the existing PostgreSQL volume:
 
 ```powershell
 ./scripts/Initialize-AuthSchema.ps1
 ```
 
-The script is safe to rerun. It applies `scripts/migrations/001-authentication.sql` as the PostgreSQL bootstrap role; the application role cannot create schema objects. The app detects the schema on the next request, so a restart is not needed. First-run setup is available only until the first administrator is created. Choose a unique email and a passphrase of at least 15 characters. Session cookies are HttpOnly and SameSite=Strict. They are Secure over HTTPS; the LAN overlay disables the Secure attribute only for its explicitly enabled HTTP mode.
+The script is safe to rerun. It applies `001-authentication.sql` and `002-household-accounts.sql` in order as the PostgreSQL bootstrap role; the application role cannot create schema objects. The app detects the schema on the next request, so a restart is not needed. First-run setup is available only until the first administrator is created. Choose a unique email and a passphrase of at least 15 characters. Administrators can issue seven-day enrollment codes at `/admin/accounts`; share codes out of band. Claiming a code signs the member in. The same page lists accounts, supports account removal/restoration, and sets the recovery window (default 30 days). Changes to the recovery window apply to future removals; existing removal deadlines stay fixed. Removal revokes sessions and blocks login. An administrator can restore an account before its deadline, and the member must start a new session. Expired removed accounts are purged by a background job and when an administrator opens the account list. Shared content must always remain; personal content must be hidden during recovery and deleted at expiry when future content modules are implemented. There are no content records in the app yet. Session cookies are HttpOnly and SameSite=Strict. They are Secure over HTTPS; the LAN overlay disables the Secure attribute only for its explicitly enabled HTTP mode.
 
 If the administrator account is lost, an operator with Docker host access can run `./scripts/Reopen-FirstAdminSetup.ps1`. After typing `RESET ADMIN`, it removes administrator accounts and their sessions, then allows first-run setup again. Standard accounts and household data are retained. This recovery path is intentionally out-of-band and must only be used by a trusted host operator.
 

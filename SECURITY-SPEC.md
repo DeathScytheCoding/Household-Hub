@@ -590,6 +590,8 @@ A user must not be able to access another user’s personal records by changing 
 
 Use centralized authorization logic rather than implementing permissions independently in every module.
 
+When an account is removed, deny its login and revoke its sessions immediately. Deny everyone access to its personal content during the configurable recovery window, including administrators. Restore access to that content only if the account is restored within the window; delete the personal content after expiry. Shared content must remain accessible to authorized household members through removal and expiry. Enforce these rules in every content module, including attachments and downloads.
+
 When deployed behind a reverse proxy, configure the application to accept `X-Forwarded-For` and `X-Forwarded-Proto` only from explicitly trusted proxy IPs or CIDRs. Keep the forwarding hop limit bounded and do not consume forwarded host headers unless there is a separately validated requirement. Use the trusted forwarded client IP for authentication throttling.
 
 8.4 Administrator protection
