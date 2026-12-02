@@ -3,5 +3,5 @@ set -eu
 
 export DB_APP_PASSWORD="$(cat /run/secrets/db_app_password)"
 psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --set=ON_ERROR_STOP=1 \
-  --file=/docker-entrypoint-initdb.d/10-create-runtime-role.sql
+  --file=/docker-entrypoint-initdb.d/10-create-runtime-role.sql.template
 unset DB_APP_PASSWORD

@@ -28,7 +28,7 @@ A successful script exit confirms `age` and `pg_dump`/`pg_restore` exited succes
 
 ## Database roles and existing installations
 
-`secrets/db_password.txt` is the PostgreSQL bootstrap/admin password. `secrets/db_app_password.txt` is the restricted application login password. Generate both with `Initialize-LocalSecrets.ps1` before bringing up the stack. Fresh PostgreSQL volumes create `householdhub_app` from `postgres-init/10-create-runtime-role.sql` during first initialization.
+`secrets/db_password.txt` is the PostgreSQL bootstrap/admin password. `secrets/db_app_password.txt` is the restricted application login password. Generate both with `Initialize-LocalSecrets.ps1` before bringing up the stack. Fresh PostgreSQL volumes create `householdhub_app` and install the authentication schema during first initialization. For an existing volume, use `Initialize-AuthSchema.ps1` to apply the schema upgrade after the database roles are ready; the app detects it without a restart.
 
 For an existing volume, keep its current `db_password.txt`, generate the new app password, start the database, and run `Initialize-DatabaseRoles.ps1`. The operation is repeatable and updates the runtime role's password and grants. It does not recreate, delete, or migrate the data volume. Restart the app after it completes. The app role has no database or role administration privileges and cannot create schema objects; future schema migrations must use a separately controlled administrative process. The DB container retains the bootstrap secret because the official PostgreSQL image requires it for initialization and administrative recovery; the app container never receives it.
 

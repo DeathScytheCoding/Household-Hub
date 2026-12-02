@@ -1,55 +1,63 @@
-# Sprint Plan: Security Foundation A Completion
+# Sprint Plan: Security Foundation B — Authentication and Sessions
+
+**Sprint status: Complete for the agreed MVP scope.** MFA is deferred as a possible future feature; remaining host-specific security checks are deferred until after MVP and remain required before public exposure.
 
 ## Assessment
 
-The repository is an intentionally minimal Docker foundation. It has no product modules yet, which matches the design spec's requirement to finish Security Foundation A before functional development. The current implementation already covers the app and PostgreSQL containers, non-root application execution, dropped app capabilities, no-new-privileges, a read-only app filesystem, resource limits, separate proxy/backend networks, a non-published database, health checks, persistent storage, a local secrets initializer, and an encrypted host-side backup/restore workflow. CI validates Compose, tests the backup workflow and app integration, and scans secrets, dependencies, and container images.
-
-The next sprint should close the highest-impact deployment gaps before authentication or product features begin. In particular, the app currently connects as the PostgreSQL bootstrap/database owner, so database least privilege is not met. The backup guide also explicitly leaves restoration verification as an operator exercise, and public proxy/host firewall/egress controls are external deployment tasks that need concrete verification guidance. The security spec's later application, assurance, and public-exposure milestones remain future work and should not be represented as complete.
+The repository has a hardened container and database foundation, but the web app is still a public welcome page with health endpoints. No account, authentication, session, CSRF, or authorization implementation exists. The security specification requires these controls before household data modules are developed. Security Foundation A's target-host network isolation matrix and off-host backup recovery remain operator verification items; this sprint does not claim to close them or approve public deployment.
 
 ## Sprint goal
 
-Advance Security Foundation A by separating the runtime database identity from database administration, documenting and automating the checks that can be performed in this repository, and clearly recording host/proxy controls that remain deployment-specific. Do not start functional modules until the A-level deployment boundary is verified.
+Deliver the first usable application identity boundary: securely initialize the first administrator, authenticate users, maintain revocable server-side sessions, protect cookie-authenticated state changes against CSRF, and enforce centralized administrator/standard-user authorization. Keep product data modules out of scope.
 
 ## Proposed work
 
-1. **Database least privilege**
-   - Introduce a controlled initialization/migration path that creates the application schema and a restricted runtime role.
-   - Configure the app to use only that runtime role; keep bootstrap credentials out of normal app execution.
-   - Document credential rotation and behavior for existing volumes, where initialization scripts do not rerun automatically.
-2. **Deployment boundary verification**
-   - Add repeatable checks for Compose network membership, exposed ports, privilege settings, and app identity.
-   - Document the operator checks for reverse-proxy HTTPS/trusted forwarding, host firewall rules, and container egress/LAN isolation that cannot be proven by static Compose validation alone.
-3. **Recovery readiness**
-   - Add a disposable-environment restore exercise to CI or a repeatable documented procedure, including a meaningful post-restore check.
-   - Keep backup encryption, off-host retention, and recovery-key handling explicit.
-4. **Acceptance mapping**
-   - Map each Security Foundation A acceptance item to an automated check, documented operator check, or remaining external prerequisite. Do not imply public-deployment approval from a passing CI run.
+1. **Account and first-run setup**
+   - Add persistent account records with unique normalized identifiers, administrator/standard-user roles, and secure password hashes using Argon2id or an equivalently reviewed modern password-hashing scheme.
+   - Provide a one-time first-run administrator setup flow with no default password; make setup unavailable after an administrator exists and safe under concurrent requests.
+   - Add password change and document a host-operator-only recovery procedure. Do not add a weak default or public recovery backdoor.
+2. **Authentication and server-side sessions**
+   - Add login and logout with generic failure responses, bounded authentication attempts, and no credential or token logging.
+   - Store opaque, high-entropy session identifiers server-side; rotate on login and privilege change; set Secure, HttpOnly, and appropriate SameSite cookies; enforce idle/absolute expiry and logout/password-change invalidation.
+   - Keep session state in PostgreSQL so it survives app restarts and can be revoked centrally.
+3. **CSRF and authorization boundary**
+   - Add antiforgery protection to every cookie-authenticated state-changing request; do not rely on SameSite alone.
+   - Implement centralized role/ownership authorization primitives for administrator and standard-user access, with deny-by-default behavior and protection against self-service role escalation.
+   - Add a minimal authenticated account surface to exercise the boundary; do not begin household feature modules.
+4. **Security verification and documentation**
+   - Add automated coverage for first-run uniqueness, password-hash verification, authentication failures, session rotation/expiry/revocation, CSRF rejection, role enforcement, and cross-user access denial through the centralized policy.
+   - Document schema migration, first-run setup, cookie/proxy assumptions, recovery, and operational session invalidation.
+   - Update the backlog and security checklist with evidence and remaining gaps; do not imply public-deployment approval while deferred Foundation A/C/D checks remain open.
+
+5. **Operator-directed deferrals**
+   - Defer MFA as a possible future feature, outside MVP acceptance.
+   - Defer the remaining target-host network-isolation matrix and off-host backup recovery exercise until after MVP; keep them required before public exposure.
 
 ## Implementation delivered on this branch
 
-- Split the PostgreSQL bootstrap credential from the `householdhub_app` runtime password. Fresh volumes provision the runtime role; `Initialize-DatabaseRoles.ps1` upgrades existing volumes without deleting data.
-- Restricted the runtime role to connect, use the application schema, and perform DML on admin-created tables. It cannot create schema objects or administer roles/databases.
-- Added Compose boundary validation and live CI assertions for the app UID, database exposure/network placement, and runtime role attributes/privileges.
-- Added an encrypted CI backup/restore round trip that checks a restored record through the runtime role; restore now retains database grants.
-- Added [SECURITY-FOUNDATION-A-CHECKLIST.md](SECURITY-FOUNDATION-A-CHECKLIST.md) and documented host/proxy/network checks that remain operator work.
-
-The target-host proxy, firewall, egress, public/LAN isolation, and off-host backup recovery checks remain incomplete until they are run in the actual deployment environment.
+- Added PostgreSQL user and session tables with an operator-run, idempotent migration for the restricted app role.
+- Added one-time administrator setup, salted Identity password hashing, generic login errors, per-IP login throttling, secure opaque PostgreSQL-backed sessions, idle/absolute expiry, logout, password change with all-session revocation, and an operator-only first-administrator recovery script.
+- Added same-origin checks and CSRF tokens for setup/login and authenticated state changes, plus initial centralized role and owner/shared authorization helpers.
+- Added Compose integration coverage and [SECURITY-FOUNDATION-B-CHECKLIST.md](SECURITY-FOUNDATION-B-CHECKLIST.md).
+- MFA is deferred as a possible future feature. The host-specific isolation and off-host backup checks are deferred until after MVP and remain required before public exposure. Broader resource authorization must be applied as modules are added. Docker integration could not be run in this environment because Docker Desktop was unavailable.
 
 ## Acceptance criteria
 
-- Normal app connections use a non-superuser runtime database role with only the permissions required by the application.
-- A fresh installation and the documented upgrade path both provision usable, separate credentials without silently granting runtime owner privileges.
-- CI or documented commands verify database isolation, published ports, network membership, non-root execution, dropped capabilities, no-new-privileges, read-only root filesystem, resource limits, and persistent storage.
-- An encrypted backup can be restored into a disposable database and the restored state is checked beyond command exit codes.
-- Reverse-proxy, HTTPS, host-firewall, egress, and LAN-isolation prerequisites have explicit operator verification steps and are marked incomplete until run on the target host.
-- Existing checks remain green; no product feature work is pulled into this sprint.
+- No default administrator credentials; first administrator creation is one-time, race-safe, and persists only a modern one-way password hash.
+- Login errors do not reveal whether an account exists, and authentication attempts are rate-limited.
+- Session tokens are opaque, high entropy, server-side, rotated at authentication, protected by secure cookie attributes, expire, and are invalidated by logout and password changes.
+- All state-changing cookie-authenticated requests require a valid antiforgery token.
+- Central authorization rules distinguish administrator and standard-user capabilities, reject anonymous access, and deny cross-user access to private resources; no user role-editing endpoint exists.
+- Tests exercise the central role/ownership rules and auth flows; schema, setup, and operator recovery are documented for existing deployments.
+- No household data module is introduced and no public-deployment approval is implied.
 
 ## Out of scope
 
-Authentication and authorization (Security Foundation B), a complete CI security assurance pipeline (Foundation C), public-deployment sign-off (Foundation D), and all product modules. Those should be planned after the infrastructure boundary has credible evidence.
+Household invitations/removal and recovery lifecycle beyond the documented first-administrator procedure, MFA enrollment (deferred possible future feature), household ownership/content modules, full OWASP ASVS Level 2 closure, Foundation C/D sign-off, target-host network isolation and off-host backup drills (deferred until after MVP and required before public exposure), and public exposure.
 
 ## Risks and dependencies
 
-- PostgreSQL initialization is volume-sensitive: existing installations need an explicit, safe migration path rather than relying on first-boot scripts.
-- Docker networking and host firewall behavior vary by host platform; repository checks cannot replace testing on the deployment host and from an unrelated LAN/container.
-- Public exposure remains prohibited by the security spec until all Foundation D criteria are verified.
+- The runtime database role cannot create schema objects. Account/session schema changes need an explicit controlled administrative migration path that preserves the existing-volume upgrade guarantees.
+- The operator recovery script is intentionally destructive to administrator accounts and sessions; it is appropriate only for the current MVP identity model and must be revisited when invitations, multiple administrators, or household-owned data are added.
+- Reverse-proxy HTTPS and forwarded-header trust assumptions affect secure-cookie behavior and must be documented and tested.
+- Authentication and authorization defects have high impact. Passing tests support this sprint's scope but do not establish that the app is ready for public exposure.
