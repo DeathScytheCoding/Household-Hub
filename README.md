@@ -26,6 +26,15 @@ docker compose -f compose.yaml up -d db
 docker compose -f compose.yaml -f compose.dev.yaml up --build -d
 ```
 
+Before first use, apply the authentication schema as the database administrator, then restart the app and open the site to create the first administrator:
+
+```powershell
+./scripts/Initialize-AuthSchema.ps1
+docker compose -f compose.yaml -f compose.dev.yaml restart app
+```
+
+The script is safe to rerun. It applies `scripts/migrations/001-authentication.sql` as the PostgreSQL bootstrap role; the application role cannot create schema objects. First-run setup is available only until the first administrator is created. Choose a unique email and a passphrase of at least 15 characters. Session cookies are Secure, HttpOnly, and SameSite=Strict; use HTTPS through the configured reverse proxy outside local development.
+
 The existing `db_password.txt` remains the PostgreSQL bootstrap/admin credential. The application receives only `db_app_password.txt` and connects as `householdhub_app`. Existing `postgres_data` is retained; do not remove it as part of this upgrade. The runtime role can connect and use the application schema, but cannot create schema objects. Schema changes must be applied by a controlled administrative migration step.
 
 Compose builds the PostgreSQL service from `Dockerfile.postgres`, which uses the official PostgreSQL 18 Trixie image and replaces its bundled `gosu` with an upstream-source build using the current pinned Go toolchain. Keep the custom image build in CI so its OS and Go components are scanned together.

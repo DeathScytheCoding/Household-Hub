@@ -12,6 +12,9 @@ try {
     $appUserId = docker exec $appId id -u
     if ($LASTEXITCODE -ne 0 -or $appUserId -eq '0') { throw 'Application container is running as root.' }
 
+    & (Join-Path $root 'scripts/Initialize-AuthSchema.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Authentication schema setup failed.' }
+
     $dbId = docker compose @composeArgs ps --status running -q db
     $dbNetworks = (docker inspect --format '{{json .NetworkSettings.Networks}}' $dbId | ConvertFrom-Json).PSObject.Properties.Name
     if ($LASTEXITCODE -ne 0 -or @($dbNetworks | Where-Object { $_ -match 'proxy' }).Count -gt 0) { throw 'Database is attached to the proxy network.' }
@@ -35,6 +38,47 @@ try {
     if (-not $cspMatch.Success) { throw 'CSP header lacks a style nonce.' }
     $nonce = [regex]::Escape($cspMatch.Groups[1].Value)
     if ($homeResponse.Content -notmatch "<style nonce=`"$nonce`">") { throw 'Inline stylesheet nonce does not match the CSP nonce.' }
+
+    $formHeaders = @{ Origin = 'http://127.0.0.1:8081' }
+    try {
+        $crossOrigin = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/setup' -Method Post -Headers @{ Origin='https://attacker.example' } -Body @{ csrf='first-run-form-token-v1'; email='admin@example.test'; password='a-secure-test-passphrase-with-15-chars' } -MaximumRedirection 0 -SkipHttpErrorCheck
+        if ($crossOrigin.StatusCode -ne 403) { throw 'Cross-origin state-changing request was not rejected.' }
+        $invalidCsrf = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/setup' -Method Post -Headers $formHeaders -Body @{ csrf='invalid'; email='admin@example.test'; password='a-secure-test-passphrase-with-15-chars' } -MaximumRedirection 0 -SkipHttpErrorCheck
+        if ($invalidCsrf.StatusCode -ne 400) { throw 'Invalid setup CSRF token was not rejected.' }
+        $setupResponse = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/setup' -Method Post -Headers $formHeaders -Body @{ csrf='first-run-form-token-v1'; email='admin@example.test'; password='a-secure-test-passphrase-with-15-chars' } -MaximumRedirection 0 -SkipHttpErrorCheck
+        if ($setupResponse.StatusCode -ne 302) { throw "First-run setup did not create administrator (HTTP $($setupResponse.StatusCode))." }
+        $sessionCookie = [string]$setupResponse.Headers['Set-Cookie']
+        $sessionCookieMatch = [regex]::Match($sessionCookie, 'householdhub_session=([0-9a-f]{64})')
+        if (-not $sessionCookieMatch.Success -or $sessionCookie -notmatch 'httponly' -or $sessionCookie -notmatch 'secure' -or $sessionCookie -notmatch 'samesite=strict') { throw 'Session cookie is missing required security attributes.' }
+        $sessionToken = $sessionCookieMatch.Groups[1].Value
+        $account = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/account' -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        if ($account.StatusCode -ne 200 -or $account.Content -notmatch 'administrator access') { throw 'Authenticated administrator account page failed.' }
+        $csrfMatch = [regex]::Match($account.Content, "action='/logout'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
+        if (-not $csrfMatch.Success) { throw 'Account page did not include a session-bound CSRF token.' }
+        $logout = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/logout' -Method Post -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Body @{ csrf=$csrfMatch.Groups[1].Value } -MaximumRedirection 0 -SkipHttpErrorCheck
+        if ($logout.StatusCode -ne 302) { throw "Logout failed (HTTP $($logout.StatusCode))." }
+        $login = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/login' -Method Post -Headers $formHeaders -Body @{ csrf='first-run-form-token-v1'; email='admin@example.test'; password='a-secure-test-passphrase-with-15-chars' } -MaximumRedirection 0 -SkipHttpErrorCheck
+        $loginCookieMatch = [regex]::Match([string]$login.Headers['Set-Cookie'], 'householdhub_session=([0-9a-f]{64})')
+        if ($login.StatusCode -ne 302 -or -not $loginCookieMatch.Success) { throw 'Valid login failed to issue a fresh session.' }
+        $loginToken = $loginCookieMatch.Groups[1].Value
+        if ($loginToken -eq $sessionToken) { throw 'Session identifier was not rotated on login.' }
+        $badLogin = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/login' -Method Post -Headers $formHeaders -Body @{ csrf='first-run-form-token-v1'; email='missing@example.test'; password='bad-password' } -MaximumRedirection 0 -SkipHttpErrorCheck
+        if ($badLogin.StatusCode -ne 401 -or $badLogin.Content -notmatch 'Sign in failed' -or $badLogin.Content -match 'missing@example') { throw 'Login failure was not generic.' }
+        $accountAfterLogin = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/account' -Headers @{ Cookie="householdhub_session=$loginToken" }
+        $passwordCsrf = [regex]::Match($accountAfterLogin.Content, "action='/account/password'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
+        if (-not $passwordCsrf.Success) { throw 'Password-change form did not include a session-bound CSRF token.' }
+        $changePassword = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/account/password' -Method Post -Headers ($formHeaders + @{ Cookie="householdhub_session=$loginToken" }) -Body @{ csrf=$passwordCsrf.Groups[1].Value; currentPassword='a-secure-test-passphrase-with-15-chars'; newPassword='a-different-secure-passphrase-for-this-test' } -MaximumRedirection 0 -SkipHttpErrorCheck
+        $rotatedCookieMatch = [regex]::Match([string]$changePassword.Headers['Set-Cookie'], 'householdhub_session=([0-9a-f]{64})')
+        if ($changePassword.StatusCode -ne 302 -or -not $rotatedCookieMatch.Success) { throw 'Password change failed to rotate the current session.' }
+        $rotatedToken = $rotatedCookieMatch.Groups[1].Value
+        if ($rotatedToken -eq $loginToken) { throw 'Password change did not rotate the current session.' }
+        $oldSession = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/account' -Headers @{ Cookie="householdhub_session=$loginToken" }
+        if ($oldSession.Content -notmatch 'Sign in') { throw 'Password change did not revoke the prior session.' }
+        $newLogin = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/login' -Method Post -Headers $formHeaders -Body @{ csrf='first-run-form-token-v1'; email='admin@example.test'; password='a-different-secure-passphrase-for-this-test' } -MaximumRedirection 0 -SkipHttpErrorCheck
+        if ($newLogin.StatusCode -ne 302) { throw 'Changed password cannot be used to authenticate.' }
+        $again = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/setup' -Method Post -Headers $formHeaders -Body @{ csrf='first-run-form-token-v1'; email='second@example.test'; password='another-secure-test-passphrase' } -MaximumRedirection 0 -SkipHttpErrorCheck
+        if ($again.StatusCode -ne 404) { throw 'First-run setup remained available after administrator creation.' }
+    } catch { throw "Authentication integration failed: $($_.Exception.Message)" }
 
     $liveResponse = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/health/live'
     if ($liveResponse.StatusCode -ne 200 -or $liveResponse.Content -notmatch '"status":"ok"') {

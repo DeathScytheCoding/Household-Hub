@@ -1,34 +1,29 @@
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.RateLimiting;
 using Npgsql;
+using System.Threading.RateLimiting;
 
 if (args.Contains("--healthcheck", StringComparer.Ordinal))
 {
     using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
-    try
-    {
-        using var response = await client.GetAsync("http://127.0.0.1:8080/health/ready");
-        Environment.ExitCode = response.IsSuccessStatusCode ? 0 : 1;
-        return;
-    }
-    catch
-    {
-        Environment.ExitCode = 1;
-        return;
-    }
+    try { using var response = await client.GetAsync("http://127.0.0.1:8080/health/ready"); Environment.ExitCode = response.IsSuccessStatusCode ? 0 : 1; }
+    catch { Environment.ExitCode = 1; }
+    return;
 }
 
 var builder = WebApplication.CreateBuilder(args);
-builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
-
-if (builder.Environment.IsProduction())
-{
-    var connectionString = await GetConnectionStringAsync(builder.Configuration, requirePasswordFile: true, CancellationToken.None);
-    if (string.IsNullOrWhiteSpace(connectionString))
-        throw new InvalidOperationException("Production requires a configured database connection string and non-empty DB_PASSWORD_FILE secret.");
-}
+builder.WebHost.ConfigureKestrel(options => { options.AddServerHeader = false; options.Limits.MaxRequestBodySize = 16 * 1024; });
+var configuredConnection = await GetConnectionStringAsync(builder.Configuration, builder.Environment.IsProduction(), CancellationToken.None);
+builder.Services.AddSingleton(new AuthStore(configuredConnection));
+builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser>>(_ =>
+    new Microsoft.AspNetCore.Identity.PasswordHasher<AppUser>(Microsoft.Extensions.Options.Options.Create(
+        new Microsoft.AspNetCore.Identity.PasswordHasherOptions { IterationCount = 600_000 })));
+builder.Services.AddRateLimiter(options => options.AddPolicy("login", context =>
+    RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true })));
 
 var app = builder.Build();
-
 app.Use(async (context, next) =>
 {
     var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
@@ -36,97 +31,138 @@ app.Use(async (context, next) =>
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     context.Response.Headers["X-Frame-Options"] = "DENY";
     context.Response.Headers["Referrer-Policy"] = "no-referrer";
-    context.Response.Headers["Content-Security-Policy"] = $"default-src 'none'; style-src 'nonce-{nonce}'; base-uri 'none'; frame-ancestors 'none'";
+    context.Response.Headers["Content-Security-Policy"] = $"default-src 'none'; style-src 'nonce-{nonce}'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+    if (HttpMethods.IsPost(context.Request.Method))
+    {
+        var origin = context.Request.Headers.Origin.ToString();
+        var referer = context.Request.Headers.Referer.ToString();
+        var source = Uri.TryCreate(origin, UriKind.Absolute, out var parsedOrigin) ? parsedOrigin : Uri.TryCreate(referer, UriKind.Absolute, out var parsedReferer) ? parsedReferer : null;
+        var expectedScheme = app.Environment.IsProduction() ? "https" : context.Request.Scheme;
+        if (source is null || !string.Equals(source.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase) || source.Scheme != expectedScheme)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+    }
     await next();
 });
+app.UseRateLimiter();
 
 app.MapGet("/health/live", () => Results.Ok(new { status = "ok" }));
-
-app.MapGet("/health/ready", async (IConfiguration config, CancellationToken cancellationToken) =>
+app.MapGet("/health/ready", async (AuthStore store, CancellationToken ct) =>
 {
-    var connectionString = await GetConnectionStringAsync(config, requirePasswordFile: false, cancellationToken);
-    if (string.IsNullOrWhiteSpace(connectionString))
-        return Results.Json(new { status = "degraded", database = "not configured" }, statusCode: 503);
-
-    try
-    {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
-        await using var command = new NpgsqlCommand("SELECT 1", connection);
-        await command.ExecuteScalarAsync(cancellationToken);
-        return Results.Ok(new { status = "ok", database = "connected" });
-    }
-    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-    {
-        throw;
-    }
-    catch
-    {
-        return Results.Json(new { status = "degraded", database = "unavailable" }, statusCode: 503);
-    }
+    try { await store.CheckAsync(ct); return Results.Ok(new { status = "ok", database = "connected" }); }
+    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+    catch { return Results.Json(new { status = "degraded", database = "unavailable" }, statusCode: 503); }
 });
 
-app.MapGet("/", (HttpContext context) => Results.Content($$"""
-    <!doctype html>
-    <html lang="en">
-    <head>
-      <meta charset="utf-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1">
-      <meta name="theme-color" content="#f5f3ed">
-      <title>Household Hub</title>
-      <style nonce="{{context.Items["CspNonce"]}}">
-        :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background:#f5f3ed; color:#202820; }
-        * { box-sizing:border-box; }
-        body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; }
-        main { width:min(100%, 640px); padding:clamp(28px, 7vw, 56px); background:#fffefa; border:1px solid #e5e2d7; border-radius:24px; box-shadow:0 18px 60px #2633230d; }
-        .mark { display:grid; place-items:center; width:48px; height:48px; border-radius:15px; background:#e8efe4; color:#466447; font-size:24px; }
-        h1 { margin:28px 0 12px; font-size:clamp(32px, 7vw, 48px); letter-spacing:-.045em; }
-        p { color:#626b60; line-height:1.65; font-size:17px; margin:0; }
-        .status { display:flex; align-items:center; gap:10px; margin-top:32px; color:#466447; font-size:14px; font-weight:600; }
-        .dot { width:9px; height:9px; border-radius:50%; background:#6c9c68; box-shadow:0 0 0 4px #e8efe4; }
-        footer { margin-top:40px; color:#92968e; font-size:12px; }
-      </style>
-    </head>
-    <body><main>
-      <div class="mark" aria-hidden="true">⌂</div>
-      <h1>Welcome to Household Hub</h1>
-      <p>Your household’s home base is up and running. This is the foundation—ready for the features you’ll add next.</p>
-      <div class="status"><span class="dot" aria-hidden="true"></span>Application is running</div>
-      <footer>Household Hub · Self-hosted household management</footer>
-    </main></body>
-    </html>
-    """, "text/html; charset=utf-8"));
+app.MapGet("/", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    if (!await store.SchemaReadyAsync(ct)) return Html(ctx, "Setup required", "Authentication schema is not initialized. The operator must run scripts/Initialize-AuthSchema.ps1.");
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    var setup = await store.HasAdministratorAsync(ct);
+    if (session is not null) return Results.Redirect("/account");
+    return setup ? Html(ctx, "Welcome to Household Hub", "<p>Sign in to continue.</p><p><a href='/login'>Sign in</a></p>") : Html(ctx, "Set up Household Hub", "<p>Create the first administrator account. Setup closes permanently after this account is created.</p><form method='post' action='/setup'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Email <input name='email' type='email' maxlength='254' required></label><label>Password <input name='password' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Create administrator</button></form>");
+});
+
+app.MapGet("/setup", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    if (!await store.SchemaReadyAsync(ct)) return Html(ctx, "Setup unavailable", "Authentication schema is not initialized.");
+    if (await store.HasAdministratorAsync(ct)) return Results.NotFound();
+    return Results.Redirect("/");
+});
+
+app.MapPost("/setup", async (HttpContext ctx, AuthStore store, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
+{
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (form["csrf"] != AuthStore.SetupCsrf) return Results.BadRequest("Invalid request.");
+    var email = form["email"].ToString().Trim(); var password = form["password"].ToString();
+    if (!ValidEmail(email) || password.Length is < 15 or > 256) return Html(ctx, "Setup needs attention", "<p>Enter a valid email and a password with at least 15 characters.</p><p><a href='/'>Try again</a></p>", 400);
+    var user = new AppUser(Guid.NewGuid(), email, email.ToUpperInvariant(), "administrator");
+    var hash = hasher.HashPassword(user, password);
+    if (!await store.CreateFirstAdministratorAsync(user, hash, ct)) return Results.NotFound();
+    var session = await store.CreateSessionAsync(user.Id, ct);
+    AuthStore.SetCookie(ctx, session.Token);
+    return Results.Redirect("/account");
+}).RequireRateLimiting("login");
+
+app.MapGet("/login", (HttpContext ctx) => Html(ctx, "Sign in", "<form method='post' action='/login'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Email <input name='email' type='email' maxlength='254' required autocomplete='username'></label><label>Password <input name='password' type='password' maxlength='256' required autocomplete='current-password'></label><button>Sign in</button></form>"));
+app.MapPost("/login", async (HttpContext ctx, AuthStore store, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
+{
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (form["csrf"] != AuthStore.SetupCsrf) return Results.BadRequest("Invalid request.");
+    var email = form["email"].ToString().Trim(); var password = form["password"].ToString();
+    var user = await store.FindUserAsync(email.ToUpperInvariant(), ct);
+    var candidate = user ?? AuthStore.DummyUser;
+    var result = hasher.VerifyHashedPassword(candidate, user?.PasswordHash ?? AuthStore.DummyHash, password);
+    if (user is null || result == Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed) return Html(ctx, "Sign in", "<p>Sign in failed. Check your details and try again.</p><p><a href='/login'>Try again</a></p>", 401);
+    var session = await store.CreateSessionAsync(user.Id, ct);
+    AuthStore.SetCookie(ctx, session.Token);
+    return Results.Redirect("/account");
+}).RequireRateLimiting("login");
+
+app.MapGet("/account", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
+    var message = $"<p>Signed in as {System.Net.WebUtility.HtmlEncode(session.Email)} ({System.Net.WebUtility.HtmlEncode(session.Role)}).</p>";
+    var forms = "<form method='post' action='/account/password'><input type='hidden' name='csrf' value='" + session.Csrf + "'><h2>Change password</h2><label>Current password <input name='currentPassword' type='password' maxlength='256' required autocomplete='current-password'></label><label>New password <input name='newPassword' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Change password and sign out other sessions</button></form><form method='post' action='/logout'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out</button></form>";
+    if (!HouseholdAuthorization.CanManageHousehold(session)) return Html(ctx, "Account", message + "<p>Standard user access.</p>" + forms);
+    return Html(ctx, "Administrator account", message + "<p>Administrator access.</p>" + forms);
+});
+
+app.MapPost("/account/password", async (HttpContext ctx, AuthStore store, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
+    var form = await ctx.Request.ReadFormAsync(ct);
+    var csrf = form["csrf"].ToString();
+    if (csrf.Length != session.Csrf.Length || !CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(session.Csrf), System.Text.Encoding.UTF8.GetBytes(csrf))) return Results.BadRequest("Invalid request.");
+    var user = await store.FindUserAsync(session.Email.ToUpperInvariant(), ct);
+    var currentPassword = form["currentPassword"].ToString(); var newPassword = form["newPassword"].ToString();
+    if (user is null || hasher.VerifyHashedPassword(user, user.PasswordHash, currentPassword) == Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed)
+        return Html(ctx, "Password not changed", "<p>Current password was not accepted.</p><p><a href='/account'>Return to account</a></p>", 400);
+    if (newPassword.Length is < 15 or > 256 || newPassword == currentPassword) return Html(ctx, "Password not changed", "<p>Choose a different password with at least 15 characters.</p><p><a href='/account'>Return to account</a></p>", 400);
+    var newHash = hasher.HashPassword(user, newPassword);
+    await store.UpdatePasswordAndRevokeSessionsAsync(user.Id, newHash, ct);
+    var renewed = await store.CreateSessionAsync(user.Id, ct);
+    AuthStore.SetCookie(ctx, renewed.Token);
+    return Results.Redirect("/account");
+}).RequireRateLimiting("login");
+
+app.MapPost("/logout", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
+    if (!CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(session.Csrf), System.Text.Encoding.UTF8.GetBytes(form["csrf"].ToString()))) return Results.BadRequest("Invalid request.");
+    await store.RevokeSessionAsync(session.TokenHash, ct);
+    AuthStore.ClearCookie(ctx);
+    return Results.Redirect("/login");
+});
 
 app.Run();
 
+static IResult Html(HttpContext context, string title, string body, int status = 200)
+{
+    var safeTitle = System.Net.WebUtility.HtmlEncode(title);
+    var nonce = context.Items["CspNonce"];
+    var page = $"<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>{safeTitle}</title><style nonce='{nonce}'>body{{font:17px system-ui;max-width:38rem;margin:4rem auto;padding:1rem;color:#202820}}label{{display:block;margin:1rem 0}}input{{display:block;padding:.6rem;width:100%;max-width:28rem}}button{{padding:.7rem 1rem}}a{{color:#365e3b}}</style><h1>{safeTitle}</h1>{body}</html>";
+    return Results.Content(page, "text/html; charset=utf-8", statusCode: status);
+}
+
+static bool ValidEmail(string email) => email.Length is > 3 and <= 254 && System.Net.Mail.MailAddress.TryCreate(email, out var parsed) && parsed.Address == email;
+
 static async Task<string?> GetConnectionStringAsync(IConfiguration configuration, bool requirePasswordFile, CancellationToken cancellationToken)
 {
-    var baseConnection = configuration.GetConnectionString("Default");
-    var passwordFile = Environment.GetEnvironmentVariable("DB_PASSWORD_FILE");
-
-    if (requirePasswordFile && string.IsNullOrWhiteSpace(baseConnection))
-        throw new InvalidOperationException("Production requires ConnectionStrings:Default to be configured.");
-    if (requirePasswordFile && string.IsNullOrWhiteSpace(passwordFile))
-        throw new InvalidOperationException("Production requires DB_PASSWORD_FILE to point to the database password secret.");
-    if (string.IsNullOrWhiteSpace(passwordFile))
-        return baseConnection;
-    if (!File.Exists(passwordFile))
-    {
-        if (requirePasswordFile)
-            throw new InvalidOperationException("The configured DB_PASSWORD_FILE does not exist.");
-        return baseConnection;
-    }
-
+    var baseConnection = configuration.GetConnectionString("Default"); var passwordFile = Environment.GetEnvironmentVariable("DB_PASSWORD_FILE");
+    if (requirePasswordFile && string.IsNullOrWhiteSpace(baseConnection)) throw new InvalidOperationException("Production requires ConnectionStrings:Default to be configured.");
+    if (requirePasswordFile && string.IsNullOrWhiteSpace(passwordFile)) throw new InvalidOperationException("Production requires DB_PASSWORD_FILE to point to the database password secret.");
+    if (string.IsNullOrWhiteSpace(passwordFile)) return baseConnection;
+    if (!File.Exists(passwordFile)) { if (requirePasswordFile) throw new InvalidOperationException("The configured DB_PASSWORD_FILE does not exist."); return baseConnection; }
     var password = (await File.ReadAllTextAsync(passwordFile, cancellationToken)).Trim();
-    if (string.IsNullOrWhiteSpace(password))
-    {
-        if (requirePasswordFile)
-            throw new InvalidOperationException("The configured DB_PASSWORD_FILE is empty.");
-        return baseConnection;
-    }
-    if (string.IsNullOrWhiteSpace(baseConnection))
-        return null;
-
+    if (string.IsNullOrWhiteSpace(password)) { if (requirePasswordFile) throw new InvalidOperationException("The configured DB_PASSWORD_FILE is empty."); return baseConnection; }
+    if (string.IsNullOrWhiteSpace(baseConnection)) return null;
     var connectionBuilder = new NpgsqlConnectionStringBuilder(baseConnection) { Password = password };
     return connectionBuilder.ConnectionString;
 }

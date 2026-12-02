@@ -27,6 +27,14 @@ Deliver the first usable, security-reviewed application identity boundary: secur
    - Document schema migration, first-run setup, cookie/proxy assumptions, recovery, and operational session invalidation.
    - Update the backlog and security checklist with evidence and remaining gaps; do not mark Foundation B or public-deployment approval complete while required MFA, account lifecycle, or release-gate controls remain unresolved.
 
+## Implementation delivered on this branch
+
+- Added PostgreSQL user and session tables with an operator-run, idempotent migration for the restricted app role.
+- Added one-time administrator setup, salted Identity password hashing, generic login errors, per-IP login throttling, secure opaque PostgreSQL-backed sessions, idle/absolute expiry, logout, and password change with all-session revocation.
+- Added same-origin checks and CSRF tokens for setup/login and authenticated state changes, plus initial centralized role and owner/shared authorization helpers.
+- Added Compose integration coverage and [SECURITY-FOUNDATION-B-CHECKLIST.md](SECURITY-FOUNDATION-B-CHECKLIST.md).
+- Mandatory administrator MFA, account recovery/invitations, broad resource authorization tests, and public-deployment approval remain open. Docker integration could not be run in this environment because Docker Desktop was unavailable.
+
 ## Acceptance criteria
 
 - No default administrator credentials; first administrator creation is one-time, race-safe, and persists only a modern one-way password hash.
