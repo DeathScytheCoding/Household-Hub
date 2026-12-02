@@ -11,6 +11,7 @@ services:
       ConnectionStrings__Default: Host=db;Port=5432;Database=householdhub;Username=householdhub_app;Search Path=householdhub
       DB_PASSWORD_FILE: /run/secrets/db_app_password
       RequireTrustedProxy: ${REQUIRE_TRUSTED_PROXY:-true}
+      AllowInsecureHttp: ${ALLOW_INSECURE_HTTP:-false}
       TrustedProxyIps: ${TRUSTED_PROXY_IPS:-}
       TrustedProxyCidrs: ${TRUSTED_PROXY_CIDRS:-}
     secrets:

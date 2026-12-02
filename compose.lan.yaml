@@ -1,0 +1,7 @@
+services:
+  app:
+    environment:
+      RequireTrustedProxy: "false"
+      AllowInsecureHttp: "true"
+    ports:
+      - "${LAN_BIND_IP:?Set LAN_BIND_IP to the host's LAN IPv4 address}:${LAN_PORT:-8081}:8080"

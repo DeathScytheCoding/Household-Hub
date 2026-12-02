@@ -32,7 +32,7 @@ For an existing database volume that predates authentication, apply the schema u
 ./scripts/Initialize-AuthSchema.ps1
 ```
 
-The script is safe to rerun. It applies `scripts/migrations/001-authentication.sql` as the PostgreSQL bootstrap role; the application role cannot create schema objects. The app detects the schema on the next request, so a restart is not needed. First-run setup is available only until the first administrator is created. Choose a unique email and a passphrase of at least 15 characters. Session cookies are Secure, HttpOnly, and SameSite=Strict; use HTTPS through the configured reverse proxy outside local development.
+The script is safe to rerun. It applies `scripts/migrations/001-authentication.sql` as the PostgreSQL bootstrap role; the application role cannot create schema objects. The app detects the schema on the next request, so a restart is not needed. First-run setup is available only until the first administrator is created. Choose a unique email and a passphrase of at least 15 characters. Session cookies are HttpOnly and SameSite=Strict. They are Secure over HTTPS; the LAN overlay disables the Secure attribute only for its explicitly enabled HTTP mode.
 
 If the administrator account is lost, an operator with Docker host access can run `./scripts/Reopen-FirstAdminSetup.ps1`. After typing `RESET ADMIN`, it removes administrator accounts and their sessions, then allows first-run setup again. Standard accounts and household data are retained. This recovery path is intentionally out-of-band and must only be used by a trusted host operator.
 
@@ -41,6 +41,17 @@ The existing `db_password.txt` remains the PostgreSQL bootstrap/admin credential
 Compose builds the PostgreSQL service from `Dockerfile.postgres`, which uses the official PostgreSQL 18 Trixie image and replaces its bundled `gosu` with an upstream-source build using the current pinned Go toolchain. Keep the custom image build in CI so its OS and Go components are scanned together.
 
 Open <http://localhost:8081>. The host port is bound to loopback and can be changed in `compose.dev.yaml`; the final `8080` remains the app's internal container port. Check liveness at `/health/live` and readiness (including the database connection) at `/health/ready`.
+
+To access the app from devices on your LAN without HTTPS, bind it to the host's LAN IPv4 address with the LAN overlay. This enables HTTP form submissions and non-Secure session cookies for that deployment; HTTPS requests still use Secure cookies. Keep the app on a trusted private network and choose the host's LAN address explicitly:
+
+```powershell
+$env:LAN_BIND_IP = '192.168.1.20' # replace with this computer's LAN IPv4 address
+docker compose -f compose.yaml -f compose.lan.yaml up --build -d
+```
+
+Then open `http://192.168.1.20:8081` from a LAN device. The app continues to require matching same-origin requests and account authentication. The base Compose deployment still requires a trusted HTTPS reverse proxy; the LAN overlay is an explicit opt-in for private networks.
+
+Stop LAN mode with `docker compose -f compose.yaml -f compose.lan.yaml down`.
 
 Stop the containers with `docker compose -f compose.yaml -f compose.dev.yaml down`. Persistent PostgreSQL data remains in the named `postgres_data` volume. To remove it and all household data, use `docker compose -f compose.yaml -f compose.dev.yaml down -v`.
 

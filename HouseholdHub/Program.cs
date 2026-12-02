@@ -14,6 +14,7 @@ if (args.Contains("--healthcheck", StringComparer.Ordinal))
 
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(options => { options.AddServerHeader = false; options.Limits.MaxRequestBodySize = 16 * 1024; });
+var allowInsecureHttp = builder.Configuration.GetValue("AllowInsecureHttp", false);
 var trustedProxies = TrustedProxySettings.Parse(builder.Configuration["TrustedProxyIps"], builder.Configuration["TrustedProxyCidrs"]);
 if (builder.Configuration.GetValue("RequireTrustedProxy", builder.Environment.IsProduction()) && !trustedProxies.HasTrustedProxies)
     throw new InvalidOperationException("Production requires TRUSTED_PROXY_IPS or TRUSTED_PROXY_CIDRS to trust forwarded client addresses from the reverse proxy.");
@@ -47,7 +48,8 @@ app.Use(async (context, next) =>
         var isLoopbackHost = string.Equals(hostName, "localhost", StringComparison.OrdinalIgnoreCase) ||
             (System.Net.IPAddress.TryParse(hostName, out var requestAddress) && System.Net.IPAddress.IsLoopback(requestAddress));
         var loopbackHttp = builder.Environment.IsProduction() && source?.Scheme == "http" && isLoopbackHost;
-        var expectedSchemeMatches = source is not null && (source.Scheme == "https" || (!builder.Environment.IsProduction() && source.Scheme == context.Request.Scheme) || loopbackHttp);
+        var explicitlyAllowedHttp = allowInsecureHttp && source?.Scheme == "http" && context.Request.Scheme == "http";
+        var expectedSchemeMatches = source is not null && (source.Scheme == "https" || (!builder.Environment.IsProduction() && source.Scheme == context.Request.Scheme) || loopbackHttp || explicitlyAllowedHttp);
         if (!expectedSchemeMatches || !string.Equals(source!.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
