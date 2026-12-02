@@ -2,9 +2,9 @@
 
 This backlog turns the product and security specifications into a status snapshot and a practical delivery order. Update the status here when work starts or finishes; keep the specifications as the source of detailed behavior.
 
-The next planned sprint is [Responsive App Shell and PWA Foundation](SPRINT-PLAN.md) (P1-02). The completed and reviewed account lifecycle sprint is archived at [Household Accounts and Recovery](docs/sprints/household-accounts-and-recovery.md) ([PR #3](https://github.com/DeathScytheCoding/Personal-Tracker/pull/3)). The completed authentication sprint is archived at [Security Foundation B — Authentication and Sessions](docs/sprints/security-foundation-b-authentication-and-sessions.md).
+The current sprint is [Responsive App Shell and PWA Foundation](SPRINT-PLAN.md) (P1-02). The completed and reviewed account lifecycle sprint is archived at [Household Accounts and Recovery](docs/sprints/household-accounts-and-recovery.md) ([PR #3](https://github.com/DeathScytheCoding/Personal-Tracker/pull/3)). The completed authentication sprint is archived at [Security Foundation B — Authentication and Sessions](docs/sprints/security-foundation-b-authentication-and-sessions.md).
 
-**Current product state:** the repository contains the hardened Docker/database foundation, the Security Foundation B MVP identity surface, and administrator-managed household account invitation, removal, and recovery. Liveness/readiness endpoints are available. No household data modules have been implemented yet.
+**Current product state:** the repository contains the hardened Docker/database foundation, the Security Foundation B MVP identity surface, administrator-managed household accounts, and a responsive dashboard-first app shell with PWA install metadata. Liveness/readiness endpoints are available. No household data modules have been implemented yet.
 
 ## Status key
 
@@ -37,7 +37,7 @@ Start these after the secure foundation is verified. Account, ownership, and pri
 | ID | Priority | Work item | Status | Scope / exit condition |
 |---|---|---|---|---|
 | P1-01 | P0 | Household accounts, roles, invitations, account removal/recovery, and retention | **Account lifecycle foundation done and reviewed** in merged PR #3 — invitations, enrollment, account list, removal/restoration, session revocation, recovery-window setting, and expired-account purge are implemented and verified. Each future content module still must hide personal records during recovery, purge them at expiry, and preserve shared records. | One household; configurable recovery window (30-day default); removed users cannot log in, personal content is hidden until restoration or deletion at expiry, and shared content always remains |
-| P1-02 | P0 | Responsive mobile-first app shell and navigation | **Planned** — scoped in the [current sprint plan](SPRINT-PLAN.md); implementation not started | Dashboard-first, installable PWA foundation, mobile bottom navigation, desktop sidebar, accessible touch targets |
+| P1-02 | P0 | Responsive mobile-first app shell and navigation | **In progress** — dashboard, shared role-aware navigation, responsive layouts, and PWA assets implemented; authenticated browser verification remains | Dashboard-first, installable PWA foundation, mobile bottom navigation, desktop sidebar, accessible touch targets |
 | P1-03 | P0 | Dashboard | **Not started** | Actionable today view for due/overdue tasks, calendar, reminders, alerts, and routine progress; hide irrelevant empty sections |
 | P1-04 | P0 | Todo lists and tasks | **Not started** | Multiple personal/shared lists; task fields, assignments, completion tracking, and notification preference |
 | P1-05 | P0 | Fixed-calendar recurrence and missed-occurrence history | **Not started** | Daily/weekly/monthly/yearly/custom; late completion never shifts schedule; month-end clamping; one visible task for missed occurrences with per-occurrence history |

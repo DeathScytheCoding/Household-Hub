@@ -40,7 +40,7 @@ app.Use(async (context, next) =>
     context.Response.Headers["X-Frame-Options"] = "DENY";
     // no-referrer makes browser form POSTs send Origin: null, which fails the origin check below.
     context.Response.Headers["Referrer-Policy"] = "same-origin";
-    context.Response.Headers["Content-Security-Policy"] = $"default-src 'none'; style-src 'nonce-{nonce}'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+    context.Response.Headers["Content-Security-Policy"] = $"default-src 'none'; style-src 'self' 'nonce-{nonce}'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
     if (HttpMethods.IsPost(context.Request.Method))
     {
         var origin = context.Request.Headers.Origin.ToString();
@@ -74,13 +74,18 @@ app.MapGet("/health/ready", async (AuthStore store, CancellationToken ct) =>
     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
     catch { return Results.Json(new { status = "degraded", database = "unavailable" }, statusCode: 503); }
 });
+app.MapGet("/app.css", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "app.css"), "text/css; charset=utf-8"));
+app.MapGet("/manifest.webmanifest", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "manifest.webmanifest"), "application/manifest+json"));
+app.MapGet("/icon.svg", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon.svg"), "image/svg+xml"));
+app.MapGet("/icon-192.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-192.png"), "image/png"));
+app.MapGet("/icon-512.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-512.png"), "image/png"));
 
 app.MapGet("/", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     if (!await store.SchemaReadyAsync(ct)) return Html(ctx, "Setup required", "Authentication schema is not initialized. The operator must run scripts/Initialize-AuthSchema.ps1.");
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     var setup = await store.HasAdministratorAsync(ct);
-    if (session is not null) return Results.Redirect("/account");
+    if (session is not null) return Results.Redirect("/dashboard");
     return setup ? Html(ctx, "Welcome to Household Hub", "<p>Sign in to continue.</p><p><a href='/login'>Sign in</a></p>") : Html(ctx, "Set up Household Hub", "<p>Create the first administrator account. Setup closes permanently after this account is created.</p><form method='post' action='/setup'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Email <input name='email' type='email' maxlength='254' required></label><label>Password <input name='password' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Create administrator</button></form>");
 });
 
@@ -102,10 +107,17 @@ app.MapPost("/setup", async (HttpContext ctx, AuthStore store, Microsoft.AspNetC
     if (!await store.CreateFirstAdministratorAsync(user, hash, ct)) return Results.NotFound();
     var session = await store.CreateSessionAsync(user.Id, ct);
     AuthStore.SetCookie(ctx, session.Token);
-    return Results.Redirect("/account");
+    return Results.Redirect("/dashboard");
 }).RequireRateLimiting("login");
 
 app.MapGet("/login", (HttpContext ctx) => Html(ctx, "Sign in", "<form method='post' action='/login'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Email <input name='email' type='email' maxlength='254' required autocomplete='username'></label><label>Password <input name='password' type='password' maxlength='256' required autocomplete='current-password'></label><button>Sign in</button></form>"));
+app.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
+    var body = "<section class='welcome'><p class='eyebrow'>YOUR HOUSEHOLD, IN VIEW</p><h2>A calmer place to keep life in order.</h2><p>Household tasks, calendar, and shared notes will appear here as those tools are added.</p><a class='primary' href='/account'>Manage your account</a></section><section class='next'><p class='eyebrow'>ON THE WAY</p><h2>Room for what matters</h2><p>Tasks, calendar events, and household notes are not available yet. Your account and household membership are ready.</p></section>";
+    return Html(ctx, "Dashboard", body, nav: "dashboard", session: session);
+});
 app.MapPost("/login", async (HttpContext ctx, AuthStore store, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
 {
     var form = await ctx.Request.ReadFormAsync(ct);
@@ -117,7 +129,7 @@ app.MapPost("/login", async (HttpContext ctx, AuthStore store, Microsoft.AspNetC
     if (user is null || result == Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed) return Html(ctx, "Sign in", "<p>Sign in failed. Check your details and try again.</p><p><a href='/login'>Try again</a></p>", 401);
     var session = await store.CreateSessionAsync(user.Id, ct);
     AuthStore.SetCookie(ctx, session.Token);
-    return Results.Redirect("/account");
+    return Results.Redirect("/dashboard");
 }).RequireRateLimiting("login");
 
 app.MapGet("/account", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
@@ -126,8 +138,8 @@ app.MapGet("/account", async (HttpContext ctx, AuthStore store, CancellationToke
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
     var message = $"<p>Signed in as {System.Net.WebUtility.HtmlEncode(session.Email)} ({System.Net.WebUtility.HtmlEncode(session.Role)}).</p>";
     var forms = "<form method='post' action='/account/password'><input type='hidden' name='csrf' value='" + session.Csrf + "'><h2>Change password</h2><label>Current password <input name='currentPassword' type='password' maxlength='256' required autocomplete='current-password'></label><label>New password <input name='newPassword' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Change password and sign out other sessions</button></form><form method='post' action='/logout'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out</button></form>";
-    if (!HouseholdAuthorization.CanManageHousehold(session)) return Html(ctx, "Account", message + "<p>Standard user access.</p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='"+session.Csrf+"'><button>Sign out all devices</button></form>");
-    return Html(ctx, "Administrator account", message + "<p>Administrator access.</p><p><a href='/admin/accounts'>Manage household accounts</a></p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='"+session.Csrf+"'><button>Sign out all devices</button></form>");
+    if (!HouseholdAuthorization.CanManageHousehold(session)) return Html(ctx, "Account", message + "<p>Standard user access.</p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='"+session.Csrf+"'><button>Sign out all devices</button></form>", nav: "account", session: session);
+    return Html(ctx, "Administrator account", message + "<p>Administrator access.</p><p><a href='/admin/accounts'>Manage household accounts</a></p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='"+session.Csrf+"'><button>Sign out all devices</button></form>", nav: "account", session: session);
 });
 
 app.MapGet("/admin/accounts", async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{
@@ -138,13 +150,13 @@ app.MapGet("/admin/accounts", async(HttpContext ctx,AuthStore store,Cancellation
  html+="</ul><h2>Accounts</h2><ul>";
  foreach(var u in rows){html+="<li>"+System.Net.WebUtility.HtmlEncode(u.Email)+" — "+u.Role+(u.Removed is null?" <form style='display:inline' method='post' action='/admin/remove'><input type='hidden' name='csrf' value='"+s.Csrf+"'><input type='hidden' name='id' value='"+u.Id+"'><input name='password' type='password' placeholder='Confirm password' required><label><input type='checkbox' name='confirm' value='yes' required> Remove account</label><button>Remove</button></form>":" removed "+u.Removed.Value.UtcDateTime.ToString("u")+"; recovery until "+u.Purge!.Value.UtcDateTime.ToString("u")+" <form style='display:inline' method='post' action='/admin/restore'><input type='hidden' name='csrf' value='"+s.Csrf+"'><input type='hidden' name='id' value='"+u.Id+"'><button>Restore</button></form>")+"</li>";}
  var recoveryDays=await store.RecoveryDaysAsync(ct);
- return Html(ctx,"Household accounts",html+"</ul><p>Recovery window: "+recoveryDays+(recoveryDays==1?" day.":" days.")+"</p><form method='post' action='/admin/recovery-window'><input type='hidden' name='csrf' value='"+s.Csrf+"'><label>Recovery days<input type='number' min='1' max='3650' name='days' value='"+recoveryDays+"' required></label><button>Save recovery window</button></form>");
+ return Html(ctx,"Household accounts",html+"</ul><p>Recovery window: "+recoveryDays+(recoveryDays==1?" day.":" days.")+"</p><form method='post' action='/admin/recovery-window'><input type='hidden' name='csrf' value='"+s.Csrf+"'><label>Recovery days<input type='number' min='1' max='3650' name='days' value='"+recoveryDays+"' required></label><button>Save recovery window</button></form>", nav: "admin", session: s);
 });
 app.MapPost("/admin/recovery-window",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return Results.NotFound();var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s!.Csrf||!int.TryParse(f["days"],out var days)||days is <1 or >3650)return Results.BadRequest();await store.SetRecoveryDaysAsync(days,ct);return Results.Redirect("/admin/accounts");});
 app.MapPost("/admin/invites/revoke",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return Results.NotFound();var f=await ctx.Request.ReadFormAsync(ct);var hash=f["hash"].ToString();if(f["csrf"]!=s!.Csrf||hash.Length!=64||!hash.All(Uri.IsHexDigit))return Results.BadRequest();await store.RevokeInviteAsync(hash,ct);return Results.Redirect("/admin/accounts");});
 app.MapPost("/admin/invite",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return Results.NotFound();var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s!.Csrf)return Results.BadRequest();var email=f["email"].ToString().Trim();if(!ValidEmail(email))return Results.BadRequest("Invalid email.");var token=await store.InviteAsync(s.UserId,email,ct);return token is null?Html(ctx,"Invitation unavailable","<p>This address already has an account or invitation.</p><a href='/admin/accounts'>Back</a>",409):Html(ctx,"Invitation created","<p>Share this one-time code out of band. It expires in seven days:</p><code>"+token+"</code><p>Enrollment page: <a href='/invite/claim'>/invite/claim</a></p><a href='/admin/accounts'>Back</a>");}).RequireRateLimiting("login");
 app.MapGet("/invite/claim",(HttpContext ctx)=>Html(ctx,"Join household","<form method='post'><input type='hidden' name='csrf' value='"+AuthStore.SetupCsrf+"'><label>Invitation code<input name='code' required></label><label>Password<input name='password' type='password' minlength='15' required></label><button>Join</button></form>"));
-app.MapPost("/invite/claim",async(HttpContext ctx,AuthStore store,Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher,CancellationToken ct)=>{var f=await ctx.Request.ReadFormAsync(ct);var password=f["password"].ToString();if(f["csrf"]!=AuthStore.SetupCsrf||password.Length is <15 or >256)return Results.BadRequest("Invalid invitation.");var hash=hasher.HashPassword(AuthStore.DummyUser,password);var id=await store.ClaimInviteAsync(f["code"].ToString(),hash,ct);if(id is null)return Results.BadRequest("Invitation is invalid or expired.");var session=await store.CreateSessionAsync(id.Value,ct);AuthStore.SetCookie(ctx,session.Token);return Results.Redirect("/account");}).RequireRateLimiting("login");
+app.MapPost("/invite/claim",async(HttpContext ctx,AuthStore store,Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher,CancellationToken ct)=>{var f=await ctx.Request.ReadFormAsync(ct);var password=f["password"].ToString();if(f["csrf"]!=AuthStore.SetupCsrf||password.Length is <15 or >256)return Results.BadRequest("Invalid invitation.");var hash=hasher.HashPassword(AuthStore.DummyUser,password);var id=await store.ClaimInviteAsync(f["code"].ToString(),hash,ct);if(id is null)return Results.BadRequest("Invitation is invalid or expired.");var session=await store.CreateSessionAsync(id.Value,ct);AuthStore.SetCookie(ctx,session.Token);return Results.Redirect("/dashboard");}).RequireRateLimiting("login");
 app.MapPost("/admin/remove",async(HttpContext ctx,AuthStore store,Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return Results.NotFound();var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s!.Csrf||f["confirm"]!="yes")return Results.BadRequest();var admin=await store.FindUserAsync(s.Email.ToUpperInvariant(),ct);if(admin is null||hasher.VerifyHashedPassword(admin,admin.PasswordHash,f["password"]!)==Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed)return Results.BadRequest("Confirmation failed.");if(!Guid.TryParse(f["id"],out var id)||!await store.RemoveAccountAsync(id,ct))return Results.BadRequest("Account could not be removed.");return Results.Redirect("/admin/accounts");}).RequireRateLimiting("login");
 app.MapPost("/admin/restore",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return Results.NotFound();var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s!.Csrf||!Guid.TryParse(f["id"],out var id)||!await store.RestoreAccountAsync(id,ct))return Results.BadRequest();return Results.Redirect("/admin/accounts");});
 app.MapPost("/account/revoke-sessions",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(s is null)return Results.Redirect("/login");var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s.Csrf)return Results.BadRequest();await store.RevokeAllSessionsAsync(s.UserId,ct);AuthStore.ClearCookie(ctx);return Results.Redirect("/login");});
@@ -181,13 +193,19 @@ app.MapPost("/logout", async (HttpContext ctx, AuthStore store, CancellationToke
 
 app.Run();
 
-static IResult Html(HttpContext context, string title, string body, int status = 200)
+static IResult Html(HttpContext context, string title, string body, int status = 200, string? nav = null, AuthSession? session = null)
 {
     var safeTitle = System.Net.WebUtility.HtmlEncode(title);
     var nonce = context.Items["CspNonce"];
-    var page = $"<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>{safeTitle}</title><style nonce='{nonce}'>body{{font:17px system-ui;max-width:38rem;margin:4rem auto;padding:1rem;color:#202820}}label{{display:block;margin:1rem 0}}input{{display:block;padding:.6rem;width:100%;max-width:28rem}}button{{padding:.7rem 1rem}}a{{color:#365e3b}}</style><h1>{safeTitle}</h1>{body}</html>";
+    var shell = session is null ? "" : $"<a class='skip' href='#main'>Skip to content</a><aside class='sidebar'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><nav aria-label='Main navigation'>{NavLink("/dashboard", "Dashboard", nav == "dashboard")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Household accounts", nav == "admin") : "")}</nav><div class='side-foot'>A little more in order.</div></aside><header class='mobile-head'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><a href='/account'>Your account</a></header>";
+    var mobileNav = session is null ? "" : $"<nav class='mobile-nav' aria-label='Main navigation'>{NavLink("/dashboard", "Home", nav == "dashboard")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Members", nav == "admin") : "")}</nav>";
+    var logout = session is null ? "" : $"<form class='logout' method='post' action='/logout'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Sign out</button></form>";
+    var mainClass = session is null ? "public" : "app-main";
+    var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='/app.css'><title>{safeTitle} · Household Hub</title></head><body>{shell}<div class='{mainClass}'><header class='topbar'><span>HOUSEHOLD HUB <span class='slash'>/</span> {safeTitle}</span>{logout}</header><main id='main' tabindex='-1'><h1>{safeTitle}</h1>{body}</main></div>{mobileNav}</body></html>";
     return Results.Content(page, "text/html; charset=utf-8", statusCode: status);
 }
+
+static string NavLink(string href, string label, bool active) => $"<a href='{href}'{(active ? " aria-current='page'" : "")}>{label}</a>";
 
 static bool ValidEmail(string email) => email.Length is > 3 and <= 254 && System.Net.Mail.MailAddress.TryCreate(email, out var parsed) && parsed.Address == email;
 

@@ -1,6 +1,6 @@
 # Sprint Plan: Responsive App Shell and PWA Foundation
 
-**Sprint status: Planned.** Backlog item P1-02. Start from `main` after the reviewed household account sprint. The sprint prepares a usable home for future household modules; it does not claim the dashboard, task, calendar, or notification features are complete.
+**Sprint status: In progress.** Backlog item P1-02. Implementation is on `feat/responsive-app-shell-pwa`. Build and direct public-route/PWA asset checks pass. Full authenticated UI and responsive browser verification are still outstanding because the available database is populated and the browser inventory is empty. The sprint prepares a usable home for future household modules; it does not claim the dashboard data, task, calendar, or notification features are complete.
 
 ## Starting point
 
