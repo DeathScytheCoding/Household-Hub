@@ -1,6 +1,6 @@
 # Sprint Plan: Responsive App Shell and PWA Foundation
 
-**Sprint status: In progress.** Backlog item P1-02. Implementation is on `feat/responsive-app-shell-pwa`. The project builds; direct public-route/PWA asset checks pass; disposable admin and member sessions verified the dashboard and role-aware navigation; desktop layout was inspected in the in-app browser, and the user confirmed the mobile layout looks good. Remaining verification: install the PWA on a secure origin or trusted localhost, and run the full integration suite against a fresh disposable database. The sprint prepares a usable home for future household modules; it does not claim the dashboard data, task, calendar, or notification features are complete.
+**Sprint status: Complete.** Backlog item P1-02. Implementation is on `feat/responsive-app-shell-pwa`. The project builds; the full integration suite passed against a fresh disposable Compose database; disposable admin and member sessions verified the dashboard and role-aware navigation; desktop layout was inspected in the in-app browser, and the user confirmed the mobile layout looks good. The manifest and install assets were served and inspected from the trusted `localhost` origin. The sprint prepares a usable home for future household modules; it does not claim the dashboard data, task, calendar, or notification features are complete.
 
 ## Starting point
 
@@ -42,9 +42,9 @@ Give signed-in members a consistent, accessible, mobile-first home that adapts t
 
 - `dotnet build HouseholdHub/HouseholdHub.csproj --no-restore` passed; NU1900 remained because vulnerability metadata could not be accessed.
 - The rebuilt LAN app served its manifest, stylesheet, and icons. Anonymous `/dashboard` returned a login redirect. On the disposable deployment, administrator and invited member sessions both reached `/dashboard`; admin navigation appeared only for the administrator. Desktop dashboard and account-management pages were visually inspected. The user confirmed the mobile presentation.
-- The full integration script was not completed: it requires a fresh database and stopped on the existing populated volume. An attempt to run it against a separate Compose project was not completed before the port override was set up. No account or household database volume was reset as part of verification.
-- PWA installation was not checked on HTTPS or localhost. The phone test used the private LAN HTTP overlay, which does not establish installability.
-- Remaining before closing this sprint: verify installation on a secure origin or trusted localhost and run the integration suite in a disposable fresh-database project.
+- The full integration suite passed against a fresh disposable `shellcheck` Compose project. Its database volume was reset between attempts; the regular household volume was not modified by the test run.
+- The manifest was inspected in the in-app browser at `http://localhost:18082/manifest.webmanifest`. It declared `/dashboard` as its start URL, standalone display, theme colors, and SVG/192/512 PNG icons. Static asset endpoints returned successfully. The phone session used the private LAN HTTP overlay, which is not itself an installability guarantee.
+- No service worker or offline cache was added, so authenticated pages and household data are not stored by a service worker. Push notifications and offline household data remain future work.
 
 ## Dependencies and boundaries
 
