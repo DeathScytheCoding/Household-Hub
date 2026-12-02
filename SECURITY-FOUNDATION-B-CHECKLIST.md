@@ -1,6 +1,6 @@
 # Security Foundation B — Authentication and Session Checklist
 
-This checklist records the completed authentication/session sprint for MVP scope. MFA is deferred as a possible future feature. Host-specific deployment checks remain deferred until after MVP and are required before public exposure.
+This checklist records the completed and reviewed household account lifecycle sprint (merged PR #3) alongside the authentication/session MVP scope. MFA is deferred as a possible future feature. Host-specific deployment checks remain deferred until after MVP and are required before public exposure.
 
 | Requirement | Evidence | Status |
 |---|---|---|
@@ -18,6 +18,7 @@ This checklist records the completed authentication/session sprint for MVP scope
 | Invitations and account lifecycle | Administrator-issued, seven-day, single-use codes; administrator-only account list, invitation revocation, password-confirmed removal, recovery, and configurable retention; removed accounts lose login and sessions immediately | Implemented and covered by the expanded integration suite, including duplicate and concurrent claims, expired/revoked codes, last-administrator protection, restoration, and expiry purge |
 | Content retention and administrator audit | No content modules or account audit trail exist yet | Each future module must hide personal records during recovery, purge them at expiry, and preserve shared records; broader audit logging remains open in SEC-06 |
 | Schema migration for existing DB volumes | `scripts/Initialize-AuthSchema.ps1` applies migrations `001` and `002` as the bootstrap database role | Implemented; a populated disposable volume retained its administrator through the `002` upgrade; rerunning the migrations is safe |
+| Reviewed rate-limit endpoint partitioning | Rate-limit keys use the matched endpoint identity and client IP, not the raw request path | Reviewer finding about path casing and trailing slash variants fixed in `a864c59`; PR #3 review thread resolved before merge |
 
 ## Running the integration checks
 

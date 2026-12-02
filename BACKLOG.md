@@ -2,7 +2,7 @@
 
 This backlog turns the product and security specifications into a status snapshot and a practical delivery order. Update the status here when work starts or finishes; keep the specifications as the source of detailed behavior.
 
-The completed account lifecycle sprint is [Household Accounts and Recovery](SPRINT-PLAN.md). The completed authentication sprint is archived at [Security Foundation B — Authentication and Sessions](docs/sprints/security-foundation-b-authentication-and-sessions.md).
+The completed and reviewed account lifecycle sprint is [Household Accounts and Recovery](SPRINT-PLAN.md) ([PR #3](https://github.com/DeathScytheCoding/Personal-Tracker/pull/3)). The completed authentication sprint is archived at [Security Foundation B — Authentication and Sessions](docs/sprints/security-foundation-b-authentication-and-sessions.md).
 
 **Current product state:** the repository contains the hardened Docker/database foundation, the Security Foundation B MVP identity surface, and administrator-managed household account invitation, removal, and recovery. Liveness/readiness endpoints are available. No household data modules have been implemented yet.
 
@@ -35,7 +35,7 @@ Start these after the secure foundation is verified. Account, ownership, and pri
 
 | ID | Priority | Work item | Status | Scope / exit condition |
 |---|---|---|---|---|
-| P1-01 | P0 | Household accounts, roles, invitations, account removal/recovery, and retention | **Done for account lifecycle scope** — invitation, enrollment, account list, removal/restoration, session revocation, recovery-window setting, and expired-account purge are implemented and verified. **Content retention remains in progress** for future modules, which must hide and purge personal records and preserve shared records. | One household; configurable recovery window (30-day default); removed users cannot log in, personal content is hidden until restoration or deletion at expiry, and shared content always remains |
+| P1-01 | P0 | Household accounts, roles, invitations, account removal/recovery, and retention | **Account lifecycle foundation done and reviewed** in merged PR #3 — invitations, enrollment, account list, removal/restoration, session revocation, recovery-window setting, and expired-account purge are implemented and verified. Each future content module still must hide personal records during recovery, purge them at expiry, and preserve shared records. | One household; configurable recovery window (30-day default); removed users cannot log in, personal content is hidden until restoration or deletion at expiry, and shared content always remains |
 | P1-02 | P0 | Responsive mobile-first app shell and navigation | **Not started** | Dashboard-first, installable PWA foundation, mobile bottom navigation, desktop sidebar, accessible touch targets |
 | P1-03 | P0 | Dashboard | **Not started** | Actionable today view for due/overdue tasks, calendar, reminders, alerts, and routine progress; hide irrelevant empty sections |
 | P1-04 | P0 | Todo lists and tasks | **Not started** | Multiple personal/shared lists; task fields, assignments, completion tracking, and notification preference |

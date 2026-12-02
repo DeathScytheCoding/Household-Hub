@@ -1,6 +1,6 @@
 # Sprint Plan: Household Accounts and Recovery
 
-**Sprint status: Complete (account lifecycle scope).** This sprint follows the completed [Security Foundation B sprint](docs/sprints/security-foundation-b-authentication-and-sessions.md). It advances backlog item P1-01 and the account-related parts of SEC-05 and SEC-06. Content-module retention remains a dependency of those future modules, as described below.
+**Sprint status: Complete and reviewed.** PR [#3](https://github.com/DeathScytheCoding/Personal-Tracker/pull/3) was merged to `main`; its review finding about path-variant rate-limit bypass was fixed in commit `a864c59` and the review thread was resolved. This sprint completed the account and retention-policy foundation for P1-01. Content modules remain future work and must implement the specified personal/shared retention behavior before release.
 
 ## Starting point
 
@@ -54,3 +54,4 @@ Let an administrator add a standard household member and manage that account thr
 - A populated disposable database was reverted to the prior account schema, upgraded with migration `002`, and retained its administrator account. Reapplying the migrations is safe.
 - The in-app browser at `http://10.0.0.141:18081` completed login, administrator account view, removed-account date display, and sign-out flows on an isolated test deployment. After the disposable test deployment was removed, the existing household deployment served the landing and sign-in pages at the same address and returned a healthy database readiness response.
 - `dotnet build` and the authorization checks passed. The build reported NU1900 because package vulnerability metadata was unavailable in this environment.
+- PR #3 received automated code review; the rate-limit partition finding was fixed and the thread resolved before the PR was merged.
