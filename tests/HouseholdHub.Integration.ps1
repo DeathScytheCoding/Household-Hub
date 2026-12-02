@@ -36,8 +36,8 @@ try {
     $contentSecurityPolicy = $homeResponse.Headers['Content-Security-Policy']
     $cspMatch = [regex]::Match($contentSecurityPolicy, "style-src 'nonce-([^']+)'")
     if (-not $cspMatch.Success) { throw 'CSP header lacks a style nonce.' }
-    $nonce = [regex]::Escape($cspMatch.Groups[1].Value)
-    if ($homeResponse.Content -notmatch "<style nonce=`"$nonce`">") { throw 'Inline stylesheet nonce does not match the CSP nonce.' }
+    $styleMatch = [regex]::Match($homeResponse.Content, '<style nonce=["'']([^"'']+)["'']>')
+    if (-not $styleMatch.Success -or $styleMatch.Groups[1].Value -ne $cspMatch.Groups[1].Value) { throw 'Inline stylesheet nonce does not match the CSP nonce.' }
 
     $formHeaders = @{ Origin = 'http://127.0.0.1:8081' }
     try {
@@ -76,6 +76,18 @@ try {
         if ($oldSession.Content -notmatch 'Sign in') { throw 'Password change did not revoke the prior session.' }
         $newLogin = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/login' -Method Post -Headers $formHeaders -Body @{ csrf='first-run-form-token-v1'; email='admin@example.test'; password='a-different-secure-passphrase-for-this-test' } -MaximumRedirection 0 -SkipHttpErrorCheck
         if ($newLogin.StatusCode -ne 302) { throw 'Changed password cannot be used to authenticate.' }
+        foreach ($expiry in @('absolute', 'idle')) {
+            $expiryLogin = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/login' -Method Post -Headers $formHeaders -Body @{ csrf='first-run-form-token-v1'; email='admin@example.test'; password='a-different-secure-passphrase-for-this-test' } -MaximumRedirection 0 -SkipHttpErrorCheck
+            $expiryCookieMatch = [regex]::Match([string]$expiryLogin.Headers['Set-Cookie'], 'householdhub_session=([0-9a-f]{64})')
+            if ($expiryLogin.StatusCode -ne 302 -or -not $expiryCookieMatch.Success) { throw "Could not create a session for $expiry expiry test." }
+            $expiryHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($expiryCookieMatch.Groups[1].Value))).ToLowerInvariant()
+            if ($expiry -eq 'absolute') { $expirySql = "UPDATE householdhub.sessions SET expires_at=now()-interval '1 second' WHERE token_hash='$expiryHash'" }
+            else { $expirySql = "UPDATE householdhub.sessions SET last_seen_at=now()-interval '31 minutes' WHERE token_hash='$expiryHash'" }
+            $expiryUpdate = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -c $expirySql
+            if ($LASTEXITCODE -ne 0 -or $expiryUpdate -notmatch 'UPDATE 1') { throw "Could not prepare the $expiry expiry test." }
+            $expiredAccount = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/account' -Headers @{ Cookie="householdhub_session=$($expiryCookieMatch.Groups[1].Value)" }
+            if ($expiredAccount.Content -notmatch 'Sign in') { throw "Session was not rejected after $expiry expiry." }
+        }
         $again = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/setup' -Method Post -Headers $formHeaders -Body @{ csrf='first-run-form-token-v1'; email='second@example.test'; password='another-secure-test-passphrase' } -MaximumRedirection 0 -SkipHttpErrorCheck
         if ($again.StatusCode -ne 404) { throw 'First-run setup remained available after administrator creation.' }
     } catch { throw "Authentication integration failed: $($_.Exception.Message)" }

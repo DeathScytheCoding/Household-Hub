@@ -22,6 +22,9 @@ jobs:
       - name: Restore locked .NET dependencies
         run: dotnet restore HouseholdHub/HouseholdHub.csproj --locked-mode
 
+      - name: Check centralized authorization rules
+        run: dotnet run --project tests/HouseholdHub.AuthorizationChecks.csproj --configuration Release
+
       - name: Create temporary Compose secret for validation
         run: |
           mkdir -p secrets

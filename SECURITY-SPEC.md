@@ -552,9 +552,7 @@ Requirements:
 
 Use sufficiently strong password requirements without relying on arbitrary complexity rules as the primary security control.
 
-Support multi-factor authentication, preferably TOTP and passkeys/WebAuthn.
-
-Administrator accounts should require MFA.
+Multi-factor authentication (TOTP or passkeys/WebAuthn) is a possible future feature. It is deferred from the MVP and is not a current release requirement.
 
 8.2 Account creation
 
@@ -598,7 +596,6 @@ Administrators have elevated capabilities.
 
 Implement:
 
-* Mandatory MFA.
 * Strong session controls.
 * Audit logging of administrative actions.
 * Explicit confirmation for destructive operations.
@@ -1079,7 +1076,7 @@ Initial deployment process
 8. Administrator accesses the application through HTTPS.
 9. Administrator completes first-run account creation.
 10. Application permanently disables first-run setup.
-11. Administrator configures MFA.
+11. Administrator configures MFA if that future feature has been enabled.
 12. Administrator creates invitations for household members.
 13. Administrator verifies network isolation and application security.
 
@@ -1241,7 +1238,7 @@ Security Foundation B — Application Security
 * Secure first-run administrator setup.
 * Authentication.
 * Password hashing.
-* MFA support.
+* MFA support (deferred possible future feature; excluded from MVP acceptance).
 * Server-side sessions.
 * Secure cookies.
 * CSRF protection.
@@ -1309,7 +1306,7 @@ Application
 * [ ]	No default production credentials.
 * [ ]	First-run setup cannot be reused after initialization.
 * [ ]	Secure password hashing.
-* [ ]	MFA for administrators.
+* [ ]	MFA for administrators (deferred possible future feature; excluded from MVP acceptance).
 * [ ]	Server-side authorization.
 * [ ]	Secure session management.
 * [ ]	CSRF protection.

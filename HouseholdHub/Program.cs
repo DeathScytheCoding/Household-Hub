@@ -37,8 +37,10 @@ app.Use(async (context, next) =>
         var origin = context.Request.Headers.Origin.ToString();
         var referer = context.Request.Headers.Referer.ToString();
         var source = Uri.TryCreate(origin, UriKind.Absolute, out var parsedOrigin) ? parsedOrigin : Uri.TryCreate(referer, UriKind.Absolute, out var parsedReferer) ? parsedReferer : null;
-        var expectedScheme = app.Environment.IsProduction() ? "https" : context.Request.Scheme;
-        if (source is null || !string.Equals(source.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase) || source.Scheme != expectedScheme)
+        var loopbackHttp = builder.Environment.IsProduction() && source?.Scheme == "http" &&
+            System.Net.IPAddress.TryParse(context.Request.Host.Host, out var requestAddress) && System.Net.IPAddress.IsLoopback(requestAddress);
+        var expectedSchemeMatches = source is not null && (source.Scheme == "https" || (!builder.Environment.IsProduction() && source.Scheme == context.Request.Scheme) || loopbackHttp);
+        if (!expectedSchemeMatches || !string.Equals(source!.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
