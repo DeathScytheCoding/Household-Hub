@@ -1,6 +1,6 @@
 # Sprint Plan: Household Lists and One-Time Tasks
 
-**Sprint status: Planned.** This is the first delivery slice of P1-04 (Todo lists and tasks) and P1-03 (Dashboard). The previous sprint is archived at [Responsive App Shell and PWA Foundation](docs/sprints/responsive-app-shell-and-pwa-foundation.md).
+**Sprint status: Complete for the scoped one-time task slice.** Personal/shared lists, one-time task workflows, and the dashboard due-task section are implemented and verified. P1-04 recurrence and P1-06 reminder delivery remain follow-on work. The previous sprint is archived at [Responsive App Shell and PWA Foundation](docs/sprints/responsive-app-shell-and-pwa-foundation.md).
 
 ## Starting point
 
@@ -43,3 +43,11 @@ Let a member create a personal or shared list, add and complete one-time tasks, 
 - P1-03 remains partial until calendar events, reminders, alerts, and routines can supply their sections. Do not show fabricated data or inactive links.
 - Knowledge-page links, attachments, and subtasks are outside this sprint. Knowledge-page links belong with P1-07; subtasks are excluded by the product specification.
 - Public deployment remains gated by the deferred host network-isolation and off-host restore checks plus Security Foundations C and D.
+
+## Verification record
+
+- The release Docker image and PostgreSQL image built successfully. A fresh disposable Compose project started healthy; migrations `001`–`003` were reapplied through `Initialize-AuthSchema.ps1` without errors, confirming idempotency.
+- `tests/HouseholdHub.Integration.ps1` passed against the disposable database, including personal/shared list access, task creation and assignment, dashboard inclusion and completion filtering, idempotent completion, reopen history preservation, invalid CSRF rejection, account recovery hiding, shared-content retention, and expired-account purge of personal content.
+- `dotnet run --project tests/HouseholdHub.AuthorizationChecks.csproj --configuration Release` passed for administrator, standard-user, ownership, shared-resource, anonymous, and forwarded-proxy checks.
+- `dotnet build HouseholdHub/HouseholdHub.csproj --no-restore` succeeded with zero compiler errors and zero C# warnings. NuGet emitted NU1900 because vulnerability metadata access is denied in this environment; dependency restore/build itself succeeded.
+- Docker emitted a warning that the preexisting `household-hub-proxy` network belongs to the normal project; the isolated test stack used its own backend network and disposable data volumes. The existing household stack and its persistent volume were not modified.

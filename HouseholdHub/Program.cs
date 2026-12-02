@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Npgsql;
 using System.Threading.RateLimiting;
+using System.Globalization;
 
 if (args.Contains("--healthcheck", StringComparer.Ordinal))
 {
@@ -115,8 +116,170 @@ app.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, CancellationTo
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
-    var body = "<section class='welcome'><p class='eyebrow'>YOUR HOUSEHOLD, IN VIEW</p><h2>A calmer place to keep life in order.</h2><p>Household tasks, calendar, and shared notes will appear here as those tools are added.</p><a class='primary' href='/account'>Manage your account</a></section><section class='next'><p class='eyebrow'>ON THE WAY</p><h2>Room for what matters</h2><p>Tasks, calendar events, and household notes are not available yet. Your account and household membership are ready.</p></section>";
+    var zone = HouseholdTimeZone(app.Configuration);
+    var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime);
+    var lists = await store.ListsAsync(session, ct);
+    var tasks = await store.DashboardTasksAsync(session, today, zone, ct);
+    var body = "<section class='welcome'><p class='eyebrow'>YOUR HOUSEHOLD, IN VIEW</p><h2>Tasks that need attention.</h2><p>Keep the next step clear for everyone in your household.</p><a class='primary' href='/lists'>Open your lists</a></section>";
+    if (lists.Count == 0) body += $"<section class='next'><h2>Start with a list</h2><p>Create a personal list for yourself or a shared list for the household.</p><a class='primary' href='/lists/new'>Create a list</a></section>";
+    if (tasks.Count > 0)
+    {
+        body += "<section class='task-section'><h2>Tasks due</h2><ul class='task-list'>";
+        foreach (var task in tasks) body += TaskCard(task, session, zone, referrer: "/dashboard");
+        body += "</ul></section>";
+    }
+    else if (lists.Count > 0) body += "<section class='next'><h2>Nothing due today</h2><p>Tasks due today or overdue with notifications enabled will appear here.</p><a href='/lists'>Review your lists</a></section>";
     return Html(ctx, "Dashboard", body, nav: "dashboard", session: session);
+});
+
+app.MapGet("/lists", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
+    var lists = await store.ListsAsync(session, ct);
+    var body = "<p><a class='primary' href='/lists/new'>Create a list</a></p>";
+    if (lists.Count == 0) body += "<section class='next'><h2>No lists yet</h2><p>Create a personal list or share a list with your household.</p></section>";
+    else
+    {
+        body += "<ul class='cards'>";
+        foreach (var list in lists) body += $"<li><a href='/lists/{list.Id}'><strong>{E(list.Name)}</strong></a><p>{(list.IsShared ? "Shared with household" : "Personal list")}</p>{(string.IsNullOrEmpty(list.Description) ? "" : $"<p>{E(list.Description)}</p>")}</li>";
+        body += "</ul>";
+    }
+    return Html(ctx, "Task lists", body, nav: "lists", session: session);
+});
+
+app.MapGet("/lists/new", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
+    return Html(ctx, "Create a list", ListForm(session, HouseholdTimeZone(app.Configuration)), nav: "lists", session: session);
+});
+
+app.MapPost("/lists", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) return Results.Redirect("/login");
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (!ValidCsrf(form, session) || !TryText(form["name"].ToString(), 100, out var name) || !TryText(form["description"].ToString(), 1000, out var description)) return Results.BadRequest("Invalid list details.");
+    var shared = form["shared"] == "yes";
+    await store.CreateListAsync(session, name, description, shared, ct);
+    return Results.Redirect("/lists");
+});
+
+app.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
+    var list = await store.ListAsync(session, id, ct);
+    if (list is null) return Results.NotFound();
+    var tasks = await store.ListTasksAsync(session, id, ct);
+    var zone = HouseholdTimeZone(app.Configuration);
+    var body = $"<p>{(list.IsShared ? "Shared with household" : "Personal list")}{(string.IsNullOrEmpty(list.Description) ? "" : $" · {E(list.Description)}")}</p><p>Due times use {E(zone.Id)}.</p><form method='post' action='/lists/{id}/tasks'><input type='hidden' name='csrf' value='{session.Csrf}'><h2>Add a task</h2><label>Title<input name='title' maxlength='200' required></label><label>Description<textarea name='description' maxlength='4000'></textarea></label><label>Due date<input type='date' name='dueDate'></label><label>Due time (optional)<input type='time' name='dueTime'></label><label>Priority<select name='priority'><option value='1'>High</option><option value='2' selected>Normal</option><option value='3'>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes'><span>Include in dashboard tasks due (reminders are not sent yet)</span></label>";
+    if (list.IsShared)
+    {
+        body += "<label>Assign to household member<select name='assignee'><option value=''>Unassigned</option>";
+        foreach (var member in await store.ActiveMembersAsync(ct)) body += $"<option value='{member.Id}'>{E(member.Email)}</option>";
+        body += "</select></label>";
+    }
+    body += "<button>Add task</button></form>";
+    if (tasks.Count > 0)
+    {
+        body += "<h2>Edit tasks</h2>";
+        foreach (var task in tasks) body += $"<details class='task-edit'><summary>Edit {E(task.Title)}</summary><form method='post' action='/lists/{id}/tasks/{task.Id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' value='{E(task.Title)}' maxlength='200' required></label><label>Description<textarea name='description' maxlength='4000'>{E(task.Description)}</textarea></label><label>Due date<input type='date' name='dueDate' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}'></label><label>Due time (optional)<input type='time' name='dueTime' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("HH:mm", CultureInfo.InvariantCulture))}'></label><label>Priority<select name='priority'><option value='1' {(task.Priority == 1 ? "selected" : "")}>High</option><option value='2' {(task.Priority == 2 ? "selected" : "")}>Normal</option><option value='3' {(task.Priority == 3 ? "selected" : "")}>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes' {(task.NotificationsEnabled ? "checked" : "")}><span>Include in dashboard tasks due (reminders are not sent yet)</span></label>{(list.IsShared ? $"<label>Assignee<select name='assignee'><option value=''>Unassigned</option>{string.Join("", (await store.ActiveMembersAsync(ct)).Select(m => $"<option value='{m.Id}' {(task.AssigneeId == m.Id ? "selected" : "")}>{E(m.Email)}</option>"))}</select></label>" : "")}<button>Save task</button></form></details>";
+    }
+    body += $"<form method='post' action='/lists/{id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><h2>Edit list</h2><label>Name<input name='name' value='{E(list.Name)}' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'>{E(list.Description)}</textarea></label><button>Save list</button></form>";
+    if (tasks.Count > 0) { body += "<ul class='task-list'>"; foreach (var task in tasks) body += TaskCard(task, session, zone, showCompleted: true); body += "</ul>"; }
+    else body += "<p>No tasks in this list yet.</p>";
+    body += $"<form method='post' action='/lists/{id}/delete' onsubmit=\"return confirm('Delete this list and all its tasks?')\"><input type='hidden' name='csrf' value='{session.Csrf}'><button class='danger'>Delete list and its tasks</button></form>";
+    return Html(ctx, list.Name, body, nav: "lists", session: session);
+});
+
+app.MapPost("/lists/{id:guid}/tasks", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) return Results.Redirect("/login");
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (!ValidCsrf(form, session) || !TryText(form["title"].ToString(), 200, out var title) || !TryText(form["description"].ToString(), 4000, out var description) || !int.TryParse(form["priority"], out var priority) || priority is < 1 or > 3) return Results.BadRequest("Invalid task details.");
+    DateTimeOffset? dueAt;
+    try { dueAt = ParseDue(form["dueDate"].ToString(), form["dueTime"].ToString(), HouseholdTimeZone(app.Configuration)); }
+    catch (ArgumentException) { return Results.BadRequest("Invalid due date or time."); }
+    Guid? assignee = null;
+    if (!string.IsNullOrWhiteSpace(form["assignee"]))
+    {
+        if (!Guid.TryParse(form["assignee"], out var parsed)) return Results.BadRequest("Invalid assignee.");
+        assignee = parsed;
+    }
+    if (!await store.CreateTaskAsync(session, id, title, description, dueAt, priority, assignee, form["notifications"] == "yes", ct)) return Results.NotFound();
+    return Results.Redirect($"/lists/{id}");
+});
+
+app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/complete", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) return Results.Redirect("/login");
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (!ValidCsrf(form, session)) return Results.BadRequest("Invalid request.");
+    if (!await store.SetTaskCompletedAsync(session, listId, taskId, true, ct)) return Results.NotFound();
+    return Results.Redirect(form["returnTo"] == "/dashboard" ? "/dashboard" : $"/lists/{listId}");
+});
+
+app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/edit", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) return Results.Redirect("/login");
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (!ValidCsrf(form, session) || !TryText(form["title"].ToString(), 200, out var title) || !TryText(form["description"].ToString(), 4000, out var description) || !int.TryParse(form["priority"], out var priority) || priority is < 1 or > 3) return Results.BadRequest("Invalid task details.");
+    DateTimeOffset? dueAt;
+    try { dueAt = ParseDue(form["dueDate"].ToString(), form["dueTime"].ToString(), HouseholdTimeZone(app.Configuration)); }
+    catch (ArgumentException) { return Results.BadRequest("Invalid due date or time."); }
+    Guid? assignee = null;
+    if (!string.IsNullOrWhiteSpace(form["assignee"]))
+    {
+        if (!Guid.TryParse(form["assignee"], out var parsed)) return Results.BadRequest("Invalid assignee.");
+        assignee = parsed;
+    }
+    if (!await store.UpdateTaskAsync(session, listId, taskId, title, description, dueAt, priority, form["notifications"] == "yes", assignee, ct)) return Results.NotFound();
+    return Results.Redirect($"/lists/{listId}");
+});
+
+app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/reopen", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) return Results.Redirect("/login");
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (!ValidCsrf(form, session)) return Results.BadRequest("Invalid request.");
+    if (!await store.SetTaskCompletedAsync(session, listId, taskId, false, ct)) return Results.NotFound();
+    return Results.Redirect($"/lists/{listId}");
+});
+
+app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/delete", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) return Results.Redirect("/login");
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (!ValidCsrf(form, session)) return Results.BadRequest("Invalid request.");
+    if (!await store.DeleteTaskAsync(session, listId, taskId, ct)) return Results.NotFound();
+    return Results.Redirect($"/lists/{listId}");
+});
+
+app.MapPost("/lists/{id:guid}/delete", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) return Results.Redirect("/login");
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (!ValidCsrf(form, session)) return Results.BadRequest("Invalid request.");
+    if (!await store.DeleteListAsync(session, id, ct)) return Results.NotFound();
+    return Results.Redirect("/lists");
+});
+
+app.MapPost("/lists/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) return Results.Redirect("/login");
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (!ValidCsrf(form, session) || !TryText(form["name"].ToString(), 100, out var name) || !TryText(form["description"].ToString(), 1000, out var description)) return Results.BadRequest("Invalid list details.");
+    if (!await store.UpdateListAsync(session, id, name, description, ct)) return Results.NotFound();
+    return Results.Redirect($"/lists/{id}");
 });
 app.MapPost("/login", async (HttpContext ctx, AuthStore store, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
 {
@@ -197,8 +360,8 @@ static IResult Html(HttpContext context, string title, string body, int status =
 {
     var safeTitle = System.Net.WebUtility.HtmlEncode(title);
     var nonce = context.Items["CspNonce"];
-    var shell = session is null ? "" : $"<a class='skip' href='#main'>Skip to content</a><aside class='sidebar'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><nav aria-label='Main navigation'>{NavLink("/dashboard", "Dashboard", nav == "dashboard")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Household accounts", nav == "admin") : "")}</nav><div class='side-foot'>A little more in order.</div></aside><header class='mobile-head'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><a href='/account'>Your account</a></header>";
-    var mobileNav = session is null ? "" : $"<nav class='mobile-nav' aria-label='Main navigation'>{NavLink("/dashboard", "Home", nav == "dashboard")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Members", nav == "admin") : "")}</nav>";
+    var shell = session is null ? "" : $"<a class='skip' href='#main'>Skip to content</a><aside class='sidebar'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><nav aria-label='Main navigation'>{NavLink("/dashboard", "Dashboard", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Household accounts", nav == "admin") : "")}</nav><div class='side-foot'>A little more in order.</div></aside><header class='mobile-head'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><a href='/account'>Your account</a></header>";
+    var mobileNav = session is null ? "" : $"<nav class='mobile-nav' aria-label='Main navigation'>{NavLink("/dashboard", "Home", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Members", nav == "admin") : "")}</nav>";
     var logout = session is null ? "" : $"<form class='logout' method='post' action='/logout'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Sign out</button></form>";
     var mainClass = session is null ? "public" : "app-main";
     var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='/app.css'><title>{safeTitle} · Household Hub</title></head><body>{shell}<div class='{mainClass}'><header class='topbar'><span>HOUSEHOLD HUB <span class='slash'>/</span> {safeTitle}</span>{logout}</header><main id='main' tabindex='-1'><h1>{safeTitle}</h1>{body}</main></div>{mobileNav}</body></html>";
@@ -206,6 +369,56 @@ static IResult Html(HttpContext context, string title, string body, int status =
 }
 
 static string NavLink(string href, string label, bool active) => $"<a href='{href}'{(active ? " aria-current='page'" : "")}>{label}</a>";
+
+static bool ValidCsrf(IFormCollection form, AuthSession session)
+{
+    var token = form["csrf"].ToString();
+    return token.Length == session.Csrf.Length && CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(token), System.Text.Encoding.UTF8.GetBytes(session.Csrf));
+}
+
+static bool TryText(string input, int max, out string value)
+{
+    value = input.Trim();
+    return value.Length > 0 && value.Length <= max;
+}
+
+static string E(string value) => System.Net.WebUtility.HtmlEncode(value);
+
+static TimeZoneInfo HouseholdTimeZone(IConfiguration configuration)
+{
+    var zoneName = configuration["HouseholdTimeZone"] ?? "America/Indianapolis";
+    try { return TimeZoneInfo.FindSystemTimeZoneById(zoneName); }
+    catch (TimeZoneNotFoundException) when (OperatingSystem.IsWindows() && zoneName == "America/Indianapolis") { return TimeZoneInfo.FindSystemTimeZoneById("US Eastern Standard Time"); }
+}
+
+static DateTimeOffset? ParseDue(string dateText, string timeText, TimeZoneInfo zone)
+{
+    if (string.IsNullOrWhiteSpace(dateText))
+    {
+        if (!string.IsNullOrWhiteSpace(timeText)) throw new ArgumentException("A time requires a date.");
+        return null;
+    }
+    if (!DateOnly.TryParseExact(dateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) throw new ArgumentException("Invalid date.");
+    var time = TimeOnly.MinValue;
+    if (!string.IsNullOrWhiteSpace(timeText) && !TimeOnly.TryParseExact(timeText, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out time)) throw new ArgumentException("Invalid time.");
+    var local = DateTime.SpecifyKind(date.ToDateTime(time), DateTimeKind.Unspecified);
+    if (zone.IsInvalidTime(local)) throw new ArgumentException("This time does not exist because of a clock change.");
+    if (zone.IsAmbiguousTime(local)) throw new ArgumentException("This time occurs twice because of a clock change. Choose another time.");
+    return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, zone), TimeSpan.Zero);
+}
+
+static string ListForm(AuthSession session, TimeZoneInfo zone) => $"<p>Due times use {E(zone.Id)}. Create a personal list or make it available to everyone in the household.</p><form method='post' action='/lists'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'></textarea></label><label class='check-label'><input type='checkbox' name='shared' value='yes'><span>Share with household</span></label><button>Create list</button></form>";
+
+static string TaskCard(TaskItem task, AuthSession session, TimeZoneInfo zone, bool showCompleted = false, string? referrer = null)
+{
+    var completed = task.CompletedAt is not null;
+    var due = task.DueAt is null ? "No due date" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("ddd, MMM d · h:mm tt", CultureInfo.InvariantCulture);
+    var form = completed
+        ? $"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/reopen'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Reopen</button></form>"
+        : $"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/complete' class='inline'><input type='hidden' name='csrf' value='{session.Csrf}'><input type='hidden' name='returnTo' value='{referrer ?? ""}'><button>Complete</button></form>";
+    if (!showCompleted && completed) return "";
+    return $"<li class='task-row {(completed ? "completed" : "")}'><div><a href='/lists/{task.ListId}'><strong>{E(task.Title)}</strong></a><p>{E(task.ListName)} · {E(due)} · Priority {task.Priority}{(task.AssigneeEmail is null ? "" : $" · Assigned to {E(task.AssigneeEmail)}")}</p>{(task.Description.Length == 0 ? "" : $"<p>{E(task.Description)}</p>")}{(completed ? $"<p>Completed {TimeZoneInfo.ConvertTime(task.CompletedAt!.Value, zone).ToString("g", CultureInfo.InvariantCulture)}</p>" : "")}</div>{form}</li>";
+}
 
 static bool ValidEmail(string email) => email.Length is > 3 and <= 254 && System.Net.Mail.MailAddress.TryCreate(email, out var parsed) && parsed.Address == email;
 
