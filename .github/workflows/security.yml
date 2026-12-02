@@ -1,0 +1,84 @@
+name: Security checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Restore locked .NET dependencies
+        run: dotnet restore HouseholdHub/HouseholdHub.csproj --locked-mode
+
+      - name: Create temporary Compose secret for validation
+        run: |
+          mkdir -p secrets
+          printf 'ci-only-secret' > secrets/db_password.txt
+
+      - name: Validate Compose configuration
+        run: docker compose -f compose.yaml -f compose.dev.yaml config --quiet
+
+      - name: Test backup and restore workflow
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: Lint Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+
+      - name: Scan repository for secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Scan application dependencies
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          ignore-unfixed: true
+
+      - name: Build production image
+        run: docker build --tag household-hub:ci .
+
+      - name: Scan built application image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: household-hub:ci
+          scan-type: image
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          ignore-unfixed: true
+
+      - name: Scan PostgreSQL image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: postgres:18.1-bookworm
+          scan-type: image
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          ignore-unfixed: true
+
+      - name: Start Compose stack and verify app
+        run: |
+          docker compose -f compose.yaml -f compose.dev.yaml up --build -d --wait --wait-timeout 120
+          pwsh -File tests/HouseholdHub.Integration.ps1
+
+      - name: Stop Compose stack
+        if: always()
+        run: docker compose -f compose.yaml -f compose.dev.yaml down -v

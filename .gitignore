@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+.vs/
+.vscode/
+secrets/
+backups/
+.env
+.nuget/
+__pycache__/
+*.py[cod]
