@@ -27,7 +27,7 @@ builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IPasswordHasher<AppU
         new Microsoft.AspNetCore.Identity.PasswordHasherOptions { IterationCount = 600_000 })));
 builder.Services.AddRateLimiter(options => options.AddPolicy("login", context =>
     RateLimitPartition.GetFixedWindowLimiter(
-        (context.Connection.RemoteIpAddress?.ToString() ?? "unknown") + context.Request.Path.Value,
+        (context.Connection.RemoteIpAddress?.ToString() ?? "unknown") + (context.GetEndpoint()?.DisplayName ?? "unmatched-endpoint"),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true })));
 
 var app = builder.Build();
