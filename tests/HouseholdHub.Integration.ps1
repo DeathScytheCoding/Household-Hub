@@ -59,6 +59,7 @@ try {
 
     $homeResponse = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/'
     if ($homeResponse.StatusCode -ne 200) { throw 'Home page request failed.' }
+    if ($homeResponse.Headers['Referrer-Policy'] -ne 'same-origin') { throw 'Form submissions need a same-origin referrer policy.' }
     $contentSecurityPolicy = $homeResponse.Headers['Content-Security-Policy']
     $cspMatch = [regex]::Match($contentSecurityPolicy, "style-src 'nonce-([^']+)'")
     if (-not $cspMatch.Success) { throw 'CSP header lacks a style nonce.' }

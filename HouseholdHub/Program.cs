@@ -37,7 +37,8 @@ app.Use(async (context, next) =>
     context.Items["CspNonce"] = nonce;
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     context.Response.Headers["X-Frame-Options"] = "DENY";
-    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    // no-referrer makes browser form POSTs send Origin: null, which fails the origin check below.
+    context.Response.Headers["Referrer-Policy"] = "same-origin";
     context.Response.Headers["Content-Security-Policy"] = $"default-src 'none'; style-src 'nonce-{nonce}'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
     if (HttpMethods.IsPost(context.Request.Method))
     {
@@ -52,6 +53,11 @@ app.Use(async (context, next) =>
         var expectedSchemeMatches = source is not null && (source.Scheme == "https" || (!builder.Environment.IsProduction() && source.Scheme == context.Request.Scheme) || loopbackHttp || explicitlyAllowedHttp);
         if (!expectedSchemeMatches || !string.Equals(source!.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase))
         {
+            app.Logger.LogWarning(
+                "Rejected POST origin: path={Path}, sourceScheme={SourceScheme}, sourceAuthority={SourceAuthority}, requestScheme={RequestScheme}, requestHost={RequestHost}, originPresent={OriginPresent}, refererPresent={RefererPresent}, fetchSite={FetchSite}, insecureHttpAllowed={InsecureHttpAllowed}",
+                context.Request.Path, source?.Scheme, source?.Authority, context.Request.Scheme,
+                context.Request.Host.Value, !string.IsNullOrEmpty(origin), !string.IsNullOrEmpty(referer),
+                context.Request.Headers["Sec-Fetch-Site"].ToString(), allowInsecureHttp);
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
         }
