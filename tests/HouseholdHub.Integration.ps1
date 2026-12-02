@@ -193,6 +193,13 @@ try {
         $memberPrivateCreate = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/lists' -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$memberListCsrf.Groups[1].Value; name='Member private list'; description='Recovery test'; shared='no' }
         if ($memberPrivateCreate.StatusCode -ne 302) { throw 'Member could not create personal list.' }
         $memberPrivateListId = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.task_lists WHERE name='Member private list'"
+        $memberSharedCreate = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/lists' -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$memberListCsrf.Groups[1].Value; name='Member shared list'; description=''; shared='yes' }
+        if ($memberSharedCreate.StatusCode -ne 302) { throw 'A shared list with an optional blank description could not be created.' }
+        $memberSharedListId = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.task_lists WHERE name='Member shared list'"
+        $memberSharedPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        $memberTaskCsrf = [regex]::Match($memberSharedPage.Content, "action='/lists/$($memberSharedListId.Trim())/tasks'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
+        $blankTask = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())/tasks" -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$memberTaskCsrf.Groups[1].Value; title='Blank description task'; description=''; priority='2' }
+        if ($blankTask.StatusCode -ne 302) { throw 'A task with an optional blank description could not be created.' }
         $completeCsrf = [regex]::Match($ownerCanReadShared.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/complete'.*?name='csrf' value='([0-9a-f]{64})'")
         if (-not $completeCsrf.Success) { throw 'Task completion form omitted CSRF token.' }
         $completed = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/complete" -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$completeCsrf.Groups[1].Value }
@@ -229,6 +236,10 @@ try {
         $memberSharedDuringRecovery = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck
         $memberPrivateDuringRecovery = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberPrivateListId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck
         if ($privateDuringRecovery.Trim() -ne '1' -or $sharedDuringRecovery.Trim() -ne '1' -or $memberSharedDuringRecovery.Content -notmatch 'Sign in' -or $memberPrivateDuringRecovery.Content -notmatch 'Sign in' -or $memberSharedDuringRecovery.Content -match 'Take out bins' -or $memberPrivateDuringRecovery.Content -match 'Member private list') { throw 'Account recovery did not hide personal content or preserve shared content.' }
+        $retainedSharedPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        $retainedEditCsrf = [regex]::Match($retainedSharedPage.Content, "action='/lists/$($memberSharedListId.Trim())/edit'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
+        $retainedEdit = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())/edit" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$retainedEditCsrf.Groups[1].Value; name='Member shared list renamed'; description='' }
+        if (-not $retainedEditCsrf.Success -or $retainedEdit.StatusCode -ne 302) { throw 'An active member could not edit a shared list after its owner was removed.' }
         $duplicateRecoverable = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$inviteCsrf.Groups[1].Value; email='member@example.test' }
         if ($duplicateRecoverable.StatusCode -ne 409) { throw 'Recoverable account received another invitation.' }
         $removedLogin = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/login' -Headers $formHeaders -Fields @{ csrf='first-run-form-token-v1'; email='member@example.test'; password='a-member-secure-passphrase-with-15-chars' }
@@ -260,7 +271,13 @@ try {
         $remaining = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.users WHERE id='$($memberId.Trim())'"
         $sharedSurvivedPurge = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_lists WHERE id='$($sharedListId.Trim())'"
         $privatePurged = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_lists WHERE id='$($memberPrivateListId.Trim())'"
-        if ($adminPageAfterPurge.StatusCode -ne 200 -or $LASTEXITCODE -ne 0 -or $remaining.Trim() -ne '0' -or $sharedSurvivedPurge.Trim() -ne '1' -or $privatePurged.Trim() -ne '0') { throw 'Expired account purge did not remove personal data and preserve shared data.' }
+        $orphanedShared = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_lists WHERE id='$($memberSharedListId.Trim())' AND owner_id IS NULL"
+        if ($adminPageAfterPurge.StatusCode -ne 200 -or $LASTEXITCODE -ne 0 -or $remaining.Trim() -ne '0' -or $sharedSurvivedPurge.Trim() -ne '1' -or $privatePurged.Trim() -ne '0' -or $orphanedShared.Trim() -ne '1') { throw 'Expired account purge did not remove personal data and preserve shared data.' }
+        $orphanedPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        if ($orphanedPage.Content -notmatch 'Member shared list renamed' -or $orphanedPage.Content -notmatch 'Blank description task') { throw 'Shared content became inaccessible after its creator was purged.' }
+        $orphanedDeleteCsrf = [regex]::Match($orphanedPage.Content, "action='/lists/$($memberSharedListId.Trim())/delete'.*?name='csrf' value='([0-9a-f]{64})'")
+        $orphanedDelete = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())/delete" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$orphanedDeleteCsrf.Groups[1].Value }
+        if (-not $orphanedDeleteCsrf.Success -or $orphanedDelete.StatusCode -ne 302) { throw 'An active member could not delete an orphaned shared list.' }
         $lateRestore = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/restore' -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$restoreCsrf.Groups[1].Value; id=$memberId.Trim() }
         if ($lateRestore.StatusCode -ne 400) { throw 'Expired account could still be restored.' }
         $csrfMatch = [regex]::Match($account.Content, "action='/logout'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")

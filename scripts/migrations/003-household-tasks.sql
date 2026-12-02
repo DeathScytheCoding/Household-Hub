@@ -3,13 +3,18 @@
 BEGIN;
 CREATE TABLE IF NOT EXISTS householdhub.task_lists (
     id uuid PRIMARY KEY,
-    owner_id uuid NOT NULL REFERENCES householdhub.users(id) ON DELETE RESTRICT,
+    owner_id uuid REFERENCES householdhub.users(id) ON DELETE SET NULL,
     name text NOT NULL CHECK (length(name) BETWEEN 1 AND 100),
     description text NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
     is_shared boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE householdhub.task_lists ALTER COLUMN owner_id DROP NOT NULL;
+ALTER TABLE householdhub.task_lists DROP CONSTRAINT IF EXISTS task_lists_owner_id_fkey;
+ALTER TABLE householdhub.task_lists ADD CONSTRAINT task_lists_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES householdhub.users(id) ON DELETE SET NULL;
+ALTER TABLE householdhub.task_lists DROP CONSTRAINT IF EXISTS task_lists_personal_owner_check;
+ALTER TABLE householdhub.task_lists ADD CONSTRAINT task_lists_personal_owner_check CHECK (is_shared OR owner_id IS NOT NULL);
 CREATE INDEX IF NOT EXISTS task_lists_owner_idx ON householdhub.task_lists(owner_id);
 CREATE INDEX IF NOT EXISTS task_lists_shared_idx ON householdhub.task_lists(is_shared) WHERE is_shared;
 

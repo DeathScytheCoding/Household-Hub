@@ -170,7 +170,7 @@ app.MapPost("/lists", async (HttpContext ctx, AuthStore store, CancellationToken
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
     var form = await ctx.Request.ReadFormAsync(ct);
-    if (!ValidCsrf(form, session) || !TryText(form["name"].ToString(), 100, out var name) || !TryText(form["description"].ToString(), 1000, out var description)) return Results.BadRequest("Invalid list details.");
+    if (!ValidCsrf(form, session) || !TryText(form["name"].ToString(), 100, out var name) || !TryOptionalText(form["description"].ToString(), 1000, out var description)) return Results.BadRequest("Invalid list details.");
     var shared = form["shared"] == "yes";
     await store.CreateListAsync(session, name, description, shared, ct);
     return Results.Redirect("/lists");
@@ -199,7 +199,7 @@ app.MapPost("/lists/{id:guid}/tasks", async (Guid id, HttpContext ctx, AuthStore
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
     var form = await ctx.Request.ReadFormAsync(ct);
-    if (!ValidCsrf(form, session) || !TryText(form["title"].ToString(), 200, out var title) || !TryText(form["description"].ToString(), 4000, out var description) || !int.TryParse(form["priority"], out var priority) || priority is < 1 or > 3) return Results.BadRequest("Invalid task details.");
+    if (!ValidCsrf(form, session) || !TryText(form["title"].ToString(), 200, out var title) || !TryOptionalText(form["description"].ToString(), 4000, out var description) || !int.TryParse(form["priority"], out var priority) || priority is < 1 or > 3) return Results.BadRequest("Invalid task details.");
     DateTimeOffset? dueAt;
     try { dueAt = ParseDue(form["dueDate"].ToString(), form["dueTime"].ToString(), HouseholdTimeZone(app.Configuration)); }
     catch (ArgumentException) { return Results.BadRequest("Invalid due date or time."); }
@@ -228,7 +228,7 @@ app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/edit", async (Guid listId,
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
     var form = await ctx.Request.ReadFormAsync(ct);
-    if (!ValidCsrf(form, session) || !TryText(form["title"].ToString(), 200, out var title) || !TryText(form["description"].ToString(), 4000, out var description) || !int.TryParse(form["priority"], out var priority) || priority is < 1 or > 3) return Results.BadRequest("Invalid task details.");
+    if (!ValidCsrf(form, session) || !TryText(form["title"].ToString(), 200, out var title) || !TryOptionalText(form["description"].ToString(), 4000, out var description) || !int.TryParse(form["priority"], out var priority) || priority is < 1 or > 3) return Results.BadRequest("Invalid task details.");
     DateTimeOffset? dueAt;
     try { dueAt = ParseDue(form["dueDate"].ToString(), form["dueTime"].ToString(), HouseholdTimeZone(app.Configuration)); }
     catch (ArgumentException) { return Results.BadRequest("Invalid due date or time."); }
@@ -277,7 +277,7 @@ app.MapPost("/lists/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore 
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
     var form = await ctx.Request.ReadFormAsync(ct);
-    if (!ValidCsrf(form, session) || !TryText(form["name"].ToString(), 100, out var name) || !TryText(form["description"].ToString(), 1000, out var description)) return Results.BadRequest("Invalid list details.");
+    if (!ValidCsrf(form, session) || !TryText(form["name"].ToString(), 100, out var name) || !TryOptionalText(form["description"].ToString(), 1000, out var description)) return Results.BadRequest("Invalid list details.");
     if (!await store.UpdateListAsync(session, id, name, description, ct)) return Results.NotFound();
     return Results.Redirect($"/lists/{id}");
 });
@@ -380,6 +380,12 @@ static bool TryText(string input, int max, out string value)
 {
     value = input.Trim();
     return value.Length > 0 && value.Length <= max;
+}
+
+static bool TryOptionalText(string input, int max, out string value)
+{
+    value = input.Trim();
+    return value.Length <= max;
 }
 
 static string E(string value) => System.Net.WebUtility.HtmlEncode(value);
