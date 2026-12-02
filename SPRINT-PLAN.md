@@ -1,57 +1,46 @@
-# Sprint Plan: Household Accounts and Recovery
+# Sprint Plan: Responsive App Shell and PWA Foundation
 
-**Sprint status: Complete and reviewed.** PR [#3](https://github.com/DeathScytheCoding/Personal-Tracker/pull/3) was merged to `main`; its review finding about path-variant rate-limit bypass was fixed in commit `a864c59` and the review thread was resolved. This sprint completed the account and retention-policy foundation for P1-01. Content modules remain future work and must implement the specified personal/shared retention behavior before release.
+**Sprint status: Planned.** Backlog item P1-02. Start from `main` after the reviewed household account sprint. The sprint prepares a usable home for future household modules; it does not claim the dashboard, task, calendar, or notification features are complete.
 
 ## Starting point
 
-The app has one-time administrator setup, password login, server-side sessions, password change, logout, and initial role/visibility helpers. The database supports administrator and standard roles, but the application has no way to invite another member, list accounts, disable an account, or restore one. There are no household content modules yet. The runtime database role cannot change schema; the migration must run through the operator-controlled administrative path.
+The application has sign-in, account management, and administrator account controls, rendered as standalone server-generated pages. There is no authenticated dashboard route, shared navigation, responsive app layout, web app manifest, or installable icon set. The account and authorization boundary is already in place, so the shell can require an active session without changing the database schema.
 
 ## Sprint goal
 
-Let an administrator add a standard household member and manage that account through removal and recovery, while preserving the existing authentication boundary. Establish explicit account and ownership rules that future personal/shared data modules can use.
-
-## Product decisions for this sprint
-
-- **Invitation:** An administrator creates an invitation for a specific email address. The app shows a one-time enrollment code for the administrator to share out of band; it does not send email. The code expires after seven days, is stored only as a hash, and can be used once. The invited user chooses a password during enrollment. Public self-registration remains closed.
-- **Roles:** New members are standard users. This sprint adds no self-service role changes or administrator promotion. Preserve the first administrator; the last active administrator cannot be removed.
-- **Removal and recovery:** Removing an account immediately revokes all its sessions and blocks login. The recovery window is configurable and defaults to 30 days. An administrator can restore the account within that window; restoration returns its held personal content to the user but does not restore sessions. Show removal and expiry dates in the administrator UI. After expiry, the account cannot be restored through the normal recovery flow.
-- **Content retention:** Shared content always remains available after its creator's removal. Personal content is hidden from everyone, including administrators, throughout the recovery window and is deleted when that window expires. Future modules must enforce this rule for records and attachments and preserve shared content when the creator's personal content is purged. No content records exist yet, so this sprint establishes the account state, retention timing, and cleanup contract; each content module must implement and verify its own purge path before release.
+Give signed-in members a consistent, accessible, mobile-first home that adapts to desktop and can be installed as a PWA over a secure origin. Keep account management available through the shell and make future modules easy to add without presenting unfinished features as working destinations.
 
 ## Work
 
-1. **Schema and upgrade**
-   - Add a versioned, repeatable administrative migration for invitation records, account removal/recovery timestamps, and the configurable recovery window. Preserve existing users, sessions, and the PostgreSQL volume; do not grant schema creation to the app role.
-   - Ensure active-account checks are enforced in login and session lookup so removing an account invalidates access immediately. Keep setup closed while a recoverable administrator exists, and prevent removing the last active administrator.
-2. **Administrator account management**
-   - Add an authenticated administrator view to list active and removed members, issue and revoke invitations, remove a member with reauthentication and explicit confirmation, and restore a member within the recovery window.
-   - Reject duplicate active/recoverable emails and concurrent invitation claims safely. Avoid exposing enrollment codes, password hashes, or unnecessary personal data in logs or routine responses.
-3. **Enrollment and member controls**
-   - Add a rate-limited invitation claim flow with the same origin and CSRF protections as other account mutations. Require a strong password, consume the code atomically, and issue a fresh session after successful enrollment.
-   - Let an authenticated user revoke all their own sessions. Preserve the current password-change behavior and generic login failures.
-4. **Verification and documentation**
-   - Cover administrator-only actions, standard-user denial, single-use/expired/revoked invitations, duplicate/concurrent claims, removed-account login and session rejection, restoration, last-administrator protection, CSRF, and migration of an existing volume.
-   - Update the README, backlog, and security checklist with the implemented behavior, migration/recovery instructions, and the content-retention contract for future modules.
+1. **Shared authenticated layout**
+   - Add a reusable page layout for authenticated routes with a skip link, clear page title, main landmark, account access, and sign-out.
+   - Route successful setup, sign-in, and invitation enrollment to `/dashboard`; redirect `/` there for an active session. Require an active session for the dashboard and preserve administrator-only checks on account management.
+   - Give `/account` and `/admin/accounts` the shared layout while preserving their existing forms, CSRF controls, and behavior. Keep public setup, sign-in, and enrollment pages usable on small screens.
+2. **Responsive navigation**
+   - Make Dashboard the primary destination. Use a bottom navigation bar on narrow screens and a sidebar on wider screens, with the current destination identified visually and with `aria-current="page"`.
+   - Include only routes that work in this sprint: Dashboard, Account, and administrator-only household account management. Do not offer dead links for future modules. Provide keyboard and touch access with readable focus states and suitably large targets.
+   - Account for device safe areas, text enlargement, reduced motion, and viewport changes. Treat horizontal swipe as an enhancement only where it can be added without interfering with scrolling or assistive technology; direct tap and keyboard navigation must always work.
+3. **Dashboard landing and installability**
+   - Create an honest dashboard landing state that explains which household views are coming and offers the available account actions. Do not invent task, event, or reminder data or show empty feature sections.
+   - Add a web app manifest, appropriate icons, theme color, and display settings. Serve these assets with the existing CSP and security headers intact. If a service worker is needed for the chosen install path, keep it limited to public shell assets and exclude authenticated HTML, API responses, and account data from caches.
+   - Document that installation requires HTTPS or a browser-trusted local origin; the optional LAN HTTP mode is not a general installability guarantee. Push delivery and offline household data are later work.
+4. **Verification and docs**
+   - Check anonymous redirects, signed-in navigation, standard-user versus administrator links and endpoint access, sign-out, and existing account mutations.
+   - Inspect narrow and wide layouts, keyboard and screen-reader semantics, text zoom, focus visibility, safe-area spacing, and the manifest/install path in a browser. Run the existing build and integration checks.
+   - Update the README and backlog with delivered behavior and remaining PWA limitations when implementation is complete.
 
 ## Acceptance criteria
 
-- A new standard user can enroll only through a valid administrator-issued invitation; an invitation cannot be reused, and unrestricted registration remains unavailable.
-- Standard users cannot manage accounts, change roles, or view another member's personal information. Only an active administrator can manage invitations and account lifecycle.
-- Removing a member immediately ends their sessions and prevents login; an authorized restore within the configured recovery window re-enables login without reviving old sessions.
-- The account state and retention timing support hiding personal content during recovery and deleting it at expiry. Future content modules must prove their personal records and attachments follow that rule while shared content survives; there are no content records to delete in this sprint.
-- An administrator cannot remove the last active administrator or reopen first-run setup through ordinary account management.
-- The schema upgrade works on a populated existing volume without deleting users or changing the restricted app role's privileges.
-- Automated checks and operator docs cover the flows above. The backlog records any remaining work accurately.
+- An active member lands on `/dashboard` after authentication and can reach every available member page through the shell. An anonymous visitor cannot view authenticated pages.
+- Mobile presents a bottom bar; desktop presents a sidebar. Both identify the current destination, remain usable by touch and keyboard, and avoid links to unimplemented modules.
+- Standard members never see administrator navigation, and direct requests to administrator endpoints remain denied. Existing account forms continue to work with origin and CSRF protections.
+- The dashboard has a useful, truthful empty state and does not imply that tasks, calendar, reminders, or alerts already exist.
+- The manifest and icons are valid, and installation is verified on a secure origin or trusted localhost. Sensitive authenticated responses are not stored by a service worker.
+- Automated checks pass and manual browser evidence covers small and wide viewports and core accessibility interactions.
 
-## Boundaries and dependencies
+## Dependencies and boundaries
 
-- Household content is excluded. Each future content module must implement the specified personal-content holding and deletion behavior and preserve shared content; end-to-end content deletion cannot be exercised before those modules exist.
-- Email delivery, password reset by email, MFA, general administrator promotion, and a full settings UI are outside this sprint.
-- The deferred target-host network-isolation matrix and off-host backup recovery exercise remain required before public exposure. This sprint does not approve public deployment or complete Security Foundations C and D.
-
-## Verification
-
-- Fresh isolated Compose deployments passed the expanded integration suite for enrollment, single use, revoked and expired codes, duplicate invitations, concurrent claims, role denial, removal and session invalidation, recovery, rejection of late restoration, expiry purge, self-revocation of every session, CSRF, health, and production startup guards.
-- A populated disposable database was reverted to the prior account schema, upgraded with migration `002`, and retained its administrator account. Reapplying the migrations is safe.
-- The in-app browser at `http://10.0.0.141:18081` completed login, administrator account view, removed-account date display, and sign-out flows on an isolated test deployment. After the disposable test deployment was removed, the existing household deployment served the landing and sign-in pages at the same address and returned a healthy database readiness response.
-- `dotnet build` and the authorization checks passed. The build reported NU1900 because package vulnerability metadata was unavailable in this environment.
-- PR #3 received automated code review; the rate-limit partition finding was fixed and the thread resolved before the PR was merged.
+- This sprint uses the current server-rendered ASP.NET Core app and existing session model. No schema migration or frontend framework is required by the plan.
+- P1-03 dashboard data, P1-04 tasks, P1-08 calendar, P1-10 push notifications, and offline household data remain separate backlog work. Add navigation for them when their routes become real.
+- Quick task creation and quick capture depend on their respective modules. The shell should leave room for those actions without showing nonfunctional controls.
+- Public deployment still requires the deferred host network-isolation and off-host backup recovery checks plus Security Foundations C and D.
