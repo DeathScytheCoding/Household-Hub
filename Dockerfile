@@ -9,7 +9,7 @@ RUN dotnet publish HouseholdHub/HouseholdHub.csproj -c Release -o /out --no-rest
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
+    && apt-get install -y --no-install-recommends libgssapi-krb5-2=1.20.1-6ubuntu2.10 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV ASPNETCORE_URLS=http://+:8080 \
