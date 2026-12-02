@@ -1,7 +1,5 @@
 $ErrorActionPreference = 'Stop'
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$headersFile = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
-$bodyFile = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 
 try {
     $composeArgs = @('-f', (Join-Path $root 'compose.yaml'), '-f', (Join-Path $root 'compose.dev.yaml'))
@@ -25,20 +23,23 @@ try {
     $runtimeCanCreate = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT has_schema_privilege('householdhub_app', 'householdhub', 'CREATE')"
     if ($LASTEXITCODE -ne 0 -or $runtimeCanCreate.Trim() -ne 'f') { throw 'Runtime DB role can create schema objects.' }
 
-    $readyBody = curl.exe -fsS http://127.0.0.1:8081/health/ready
-    if ($LASTEXITCODE -ne 0 -or $readyBody -notmatch '"database":"connected"') { throw "Readiness failed: $readyBody" }
+    $readyResponse = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/health/ready'
+    if ($readyResponse.StatusCode -ne 200 -or $readyResponse.Content -notmatch '"database":"connected"') {
+        throw "Readiness failed: $($readyResponse.Content)"
+    }
 
-    curl.exe -fsS -D $headersFile -o $bodyFile http://127.0.0.1:8081/
-    if ($LASTEXITCODE -ne 0) { throw 'Home page request failed.' }
-    $headers = Get-Content $headersFile -Raw
-    $html = Get-Content $bodyFile -Raw
-    $cspMatch = [regex]::Match($headers, "style-src 'nonce-([^']+)'")
+    $homeResponse = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/'
+    if ($homeResponse.StatusCode -ne 200) { throw 'Home page request failed.' }
+    $contentSecurityPolicy = $homeResponse.Headers['Content-Security-Policy']
+    $cspMatch = [regex]::Match($contentSecurityPolicy, "style-src 'nonce-([^']+)'")
     if (-not $cspMatch.Success) { throw 'CSP header lacks a style nonce.' }
     $nonce = [regex]::Escape($cspMatch.Groups[1].Value)
-    if ($html -notmatch "<style nonce=`"$nonce`">") { throw 'Inline stylesheet nonce does not match the CSP nonce.' }
+    if ($homeResponse.Content -notmatch "<style nonce=`"$nonce`">") { throw 'Inline stylesheet nonce does not match the CSP nonce.' }
 
-    $liveBody = curl.exe -fsS http://127.0.0.1:8081/health/live
-    if ($LASTEXITCODE -ne 0 -or $liveBody -notmatch '"status":"ok"') { throw "Liveness failed: $liveBody" }
+    $liveResponse = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/health/live'
+    if ($liveResponse.StatusCode -ne 200 -or $liveResponse.Content -notmatch '"status":"ok"') {
+        throw "Liveness failed: $($liveResponse.Content)"
+    }
 
     $previousErrorAction = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -52,5 +53,5 @@ try {
     Write-Output 'PASS: app and database health, readiness, per-response CSP nonce, and fail-closed production startup.'
 }
 finally {
-    Remove-Item $headersFile, $bodyFile -Force -ErrorAction SilentlyContinue
+    # HTTP responses are kept in memory; no temporary files need cleanup.
 }
