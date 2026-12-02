@@ -71,14 +71,14 @@ Never silently expose personal information.
 
 Account removal and recovery
 
-* Removing a user should not remove shared household content.
-* Personal data should be retained for a configurable period.
-* Default account recovery period: 30 days.
-* Administrators can restore accounts during the retention period.
-* After the retention period, eligible personal information may be permanently purged.
-* Administrators should be able to see what information is retained and what will be deleted.
+* Removing a user immediately blocks login and invalidates their sessions.
+* Shared content always remains available to the household after its creator is removed and after the retention window expires.
+* Personal content enters a private holding state on removal. Nobody, including administrators, can view or use it during that state.
+* The retention window is configurable and defaults to 30 days. Administrators can restore an account during that window; restoration returns its held personal content to the user without restoring old sessions.
+* When the retention window expires, the held personal content is deleted. The removed account cannot be restored through the normal recovery flow after expiry.
+* Administrators should be able to see retention dates and what categories of information will be deleted without gaining access to the personal content itself.
 
-The exact treatment of orphaned personal content and ownership transfers requires further technical specification.
+Each future content module must implement these visibility and deletion rules for its records and attachments. References to shared content must survive the creator's removal and personal-content purge. The handling of shared assignments to removed users still needs a module-specific rule.
 
 ⸻
 
@@ -846,8 +846,6 @@ These are decisions that still need to be made before or during detailed technic
 
 Users and ownership
 
-* What should happen to personal content when an account is permanently deleted?
-* Should an administrator be able to transfer ownership of personal content?
 * How should shared content assigned to a removed user be handled?
 
 Tasks and recurrence

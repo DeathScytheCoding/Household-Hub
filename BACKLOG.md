@@ -2,7 +2,9 @@
 
 This backlog turns the product and security specifications into a status snapshot and a practical delivery order. Update the status here when work starts or finishes; keep the specifications as the source of detailed behavior.
 
-**Current product state:** the repository contains the Docker foundation, a welcome page, and liveness/readiness endpoints. No household product module has been implemented yet.
+The completed account lifecycle sprint is [Household Accounts and Recovery](SPRINT-PLAN.md). The completed authentication sprint is archived at [Security Foundation B — Authentication and Sessions](docs/sprints/security-foundation-b-authentication-and-sessions.md).
+
+**Current product state:** the repository contains the hardened Docker/database foundation, the Security Foundation B MVP identity surface, and administrator-managed household account invitation, removal, and recovery. Liveness/readiness endpoints are available. No household data modules have been implemented yet.
 
 ## Status key
 
@@ -23,7 +25,7 @@ This backlog turns the product and security specifications into a status snapsho
 | SEC-03 | P0 | Verify off-host encrypted backup retention, recovery-key protection, and a restore exercise against a disposable deployment | **Deferred until after MVP** at operator direction | SEC-01; complete before public exposure |
 | SEC-04 | P0 | First-run administrator setup, secure password hashing, optional future MFA, server-side sessions, secure cookies, CSRF protection, and session invalidation | **Done for MVP scope** — one-time admin setup, ASP.NET Identity password hashing, login/logout/password change, operator recovery procedure, secure server-side sessions, origin/CSRF checks, per-IP login throttling, and tests implemented; MFA is a possible future feature | SEC-01; review again before public exposure |
 | SEC-05 | P0 | Central authorization and ownership enforcement for administrator/standard-user roles and personal/shared visibility | **In progress** — centralized authorization helpers and role/owner/shared/anonymous checks are implemented; apply the policy to each resource endpoint as MVP modules are added | SEC-04; keep cross-user access and role-escalation checks with each data module |
-| SEC-06 | P1 | API validation, rate limiting, safe errors, security headers, and audit logging | **Not started** | SEC-04; avoid logging secrets or unnecessary personal data |
+| SEC-06 | P1 | API validation, rate limiting, safe errors, security headers, and audit logging | **In progress** — login/password endpoints have rate limits and baseline security headers are set; broader input validation, safe-error handling, and audit logging remain | SEC-04; avoid logging secrets or unnecessary personal data |
 | SEC-07 | P1 | Security assurance pipeline: tests, static analysis, dependency/image/secret scans, Compose and Dockerfile checks, SBOM, provenance, and documented release gates | **In progress** — CI has build, integration, secret/dependency/image scans, Hadolint, and Compose validation; other specified controls remain | SEC-01 and SEC-04/05; map each required check to CI evidence |
 | SEC-08 | P1 | Public deployment approval: manual security review, auth/authorization and network isolation testing, reverse-proxy review, and resolution or approved exceptions for critical/high findings | **Blocked** until SEC-02 through SEC-07 are complete | No public exposure before this item is complete |
 
@@ -33,7 +35,7 @@ Start these after the secure foundation is verified. Account, ownership, and pri
 
 | ID | Priority | Work item | Status | Scope / exit condition |
 |---|---|---|---|---|
-| P1-01 | P0 | Household accounts, roles, invitations, account removal/recovery, and retention | **Not started** | One household; administrator and standard user; 30-day recovery default; define orphaned personal content and ownership transfer before implementation |
+| P1-01 | P0 | Household accounts, roles, invitations, account removal/recovery, and retention | **Done for account lifecycle scope** — invitation, enrollment, account list, removal/restoration, session revocation, recovery-window setting, and expired-account purge are implemented and verified. **Content retention remains in progress** for future modules, which must hide and purge personal records and preserve shared records. | One household; configurable recovery window (30-day default); removed users cannot log in, personal content is hidden until restoration or deletion at expiry, and shared content always remains |
 | P1-02 | P0 | Responsive mobile-first app shell and navigation | **Not started** | Dashboard-first, installable PWA foundation, mobile bottom navigation, desktop sidebar, accessible touch targets |
 | P1-03 | P0 | Dashboard | **Not started** | Actionable today view for due/overdue tasks, calendar, reminders, alerts, and routine progress; hide irrelevant empty sections |
 | P1-04 | P0 | Todo lists and tasks | **Not started** | Multiple personal/shared lists; task fields, assignments, completion tracking, and notification preference |
@@ -81,6 +83,7 @@ Start these after the secure foundation is verified. Account, ownership, and pri
 Track these with the owning feature rather than as separate product silos:
 
 - Personal/shared visibility and server-side authorization apply to every content module.
+- On account removal, hide personal content from everyone until restoration or retention expiry; delete it at expiry. Shared content remains available throughout.
 - Keep common actions fast on mobile and avoid burdensome setup or upkeep.
 - Use a modular monolith and preserve the PostgreSQL boundary; do not introduce microservices without a specific need.
 - Keep task completion history independent from configurable activity-log retention.
@@ -89,12 +92,11 @@ Track these with the owning feature rather than as separate product silos:
 
 ## Open product decisions to resolve before the affected work
 
-- How personal content is handled when its owner is removed: transfer, retain, or purge after the recovery period.
-- Exact ownership transfer and administrator visibility rules for retained personal data.
+- How shared content assigned to a removed member should be reassigned or shown in each affected module.
 - Detailed recurrence representation and timezone policy for tasks, calendar events, and notification delivery.
 - Notification quiet hours, delivery retries, and cleanup/retention policy.
 - Attachment storage, upload limits, scanning, backup behavior, and deletion policy.
-- Which invitation flow fits a small self-hosted household; MFA remains a possible future feature and is deferred from MVP.
+- Account enrollment uses administrator-issued, single-use codes shared out of band; revisit delivery only if the household needs automated invitations. MFA remains a possible future feature and is deferred from MVP.
 
 ## Updating this backlog
 

@@ -1,63 +1,56 @@
-# Sprint Plan: Security Foundation B — Authentication and Sessions
+# Sprint Plan: Household Accounts and Recovery
 
-**Sprint status: Complete for the agreed MVP scope.** MFA is deferred as a possible future feature; remaining host-specific security checks are deferred until after MVP and remain required before public exposure.
+**Sprint status: Complete (account lifecycle scope).** This sprint follows the completed [Security Foundation B sprint](docs/sprints/security-foundation-b-authentication-and-sessions.md). It advances backlog item P1-01 and the account-related parts of SEC-05 and SEC-06. Content-module retention remains a dependency of those future modules, as described below.
 
-## Assessment
+## Starting point
 
-The repository has a hardened container and database foundation, but the web app is still a public welcome page with health endpoints. No account, authentication, session, CSRF, or authorization implementation exists. The security specification requires these controls before household data modules are developed. Security Foundation A's target-host network isolation matrix and off-host backup recovery remain operator verification items; this sprint does not claim to close them or approve public deployment.
+The app has one-time administrator setup, password login, server-side sessions, password change, logout, and initial role/visibility helpers. The database supports administrator and standard roles, but the application has no way to invite another member, list accounts, disable an account, or restore one. There are no household content modules yet. The runtime database role cannot change schema; the migration must run through the operator-controlled administrative path.
 
 ## Sprint goal
 
-Deliver the first usable application identity boundary: securely initialize the first administrator, authenticate users, maintain revocable server-side sessions, protect cookie-authenticated state changes against CSRF, and enforce centralized administrator/standard-user authorization. Keep product data modules out of scope.
+Let an administrator add a standard household member and manage that account through removal and recovery, while preserving the existing authentication boundary. Establish explicit account and ownership rules that future personal/shared data modules can use.
 
-## Proposed work
+## Product decisions for this sprint
 
-1. **Account and first-run setup**
-   - Add persistent account records with unique normalized identifiers, administrator/standard-user roles, and secure password hashes using Argon2id or an equivalently reviewed modern password-hashing scheme.
-   - Provide a one-time first-run administrator setup flow with no default password; make setup unavailable after an administrator exists and safe under concurrent requests.
-   - Add password change and document a host-operator-only recovery procedure. Do not add a weak default or public recovery backdoor.
-2. **Authentication and server-side sessions**
-   - Add login and logout with generic failure responses, bounded authentication attempts, and no credential or token logging.
-   - Store opaque, high-entropy session identifiers server-side; rotate on login and privilege change; set Secure, HttpOnly, and appropriate SameSite cookies; enforce idle/absolute expiry and logout/password-change invalidation.
-   - Keep session state in PostgreSQL so it survives app restarts and can be revoked centrally.
-3. **CSRF and authorization boundary**
-   - Add antiforgery protection to every cookie-authenticated state-changing request; do not rely on SameSite alone.
-   - Implement centralized role/ownership authorization primitives for administrator and standard-user access, with deny-by-default behavior and protection against self-service role escalation.
-   - Add a minimal authenticated account surface to exercise the boundary; do not begin household feature modules.
-4. **Security verification and documentation**
-   - Add automated coverage for first-run uniqueness, password-hash verification, authentication failures, session rotation/expiry/revocation, CSRF rejection, role enforcement, and cross-user access denial through the centralized policy.
-   - Document schema migration, first-run setup, cookie/proxy assumptions, recovery, and operational session invalidation.
-   - Update the backlog and security checklist with evidence and remaining gaps; do not imply public-deployment approval while deferred Foundation A/C/D checks remain open.
+- **Invitation:** An administrator creates an invitation for a specific email address. The app shows a one-time enrollment code for the administrator to share out of band; it does not send email. The code expires after seven days, is stored only as a hash, and can be used once. The invited user chooses a password during enrollment. Public self-registration remains closed.
+- **Roles:** New members are standard users. This sprint adds no self-service role changes or administrator promotion. Preserve the first administrator; the last active administrator cannot be removed.
+- **Removal and recovery:** Removing an account immediately revokes all its sessions and blocks login. The recovery window is configurable and defaults to 30 days. An administrator can restore the account within that window; restoration returns its held personal content to the user but does not restore sessions. Show removal and expiry dates in the administrator UI. After expiry, the account cannot be restored through the normal recovery flow.
+- **Content retention:** Shared content always remains available after its creator's removal. Personal content is hidden from everyone, including administrators, throughout the recovery window and is deleted when that window expires. Future modules must enforce this rule for records and attachments and preserve shared content when the creator's personal content is purged. No content records exist yet, so this sprint establishes the account state, retention timing, and cleanup contract; each content module must implement and verify its own purge path before release.
 
-5. **Operator-directed deferrals**
-   - Defer MFA as a possible future feature, outside MVP acceptance.
-   - Defer the remaining target-host network-isolation matrix and off-host backup recovery exercise until after MVP; keep them required before public exposure.
+## Work
 
-## Implementation delivered on this branch
-
-- Added PostgreSQL user and session tables with an operator-run, idempotent migration for the restricted app role.
-- Added one-time administrator setup, salted Identity password hashing, generic login errors, per-IP login throttling, secure opaque PostgreSQL-backed sessions, idle/absolute expiry, logout, password change with all-session revocation, and an operator-only first-administrator recovery script.
-- Added same-origin checks and CSRF tokens for setup/login and authenticated state changes, plus initial centralized role and owner/shared authorization helpers.
-- Added Compose integration coverage and [SECURITY-FOUNDATION-B-CHECKLIST.md](SECURITY-FOUNDATION-B-CHECKLIST.md).
-- MFA is deferred as a possible future feature. The host-specific isolation and off-host backup checks are deferred until after MVP and remain required before public exposure. Broader resource authorization must be applied as modules are added. Docker integration could not be run in this environment because Docker Desktop was unavailable.
+1. **Schema and upgrade**
+   - Add a versioned, repeatable administrative migration for invitation records, account removal/recovery timestamps, and the configurable recovery window. Preserve existing users, sessions, and the PostgreSQL volume; do not grant schema creation to the app role.
+   - Ensure active-account checks are enforced in login and session lookup so removing an account invalidates access immediately. Keep setup closed while a recoverable administrator exists, and prevent removing the last active administrator.
+2. **Administrator account management**
+   - Add an authenticated administrator view to list active and removed members, issue and revoke invitations, remove a member with reauthentication and explicit confirmation, and restore a member within the recovery window.
+   - Reject duplicate active/recoverable emails and concurrent invitation claims safely. Avoid exposing enrollment codes, password hashes, or unnecessary personal data in logs or routine responses.
+3. **Enrollment and member controls**
+   - Add a rate-limited invitation claim flow with the same origin and CSRF protections as other account mutations. Require a strong password, consume the code atomically, and issue a fresh session after successful enrollment.
+   - Let an authenticated user revoke all their own sessions. Preserve the current password-change behavior and generic login failures.
+4. **Verification and documentation**
+   - Cover administrator-only actions, standard-user denial, single-use/expired/revoked invitations, duplicate/concurrent claims, removed-account login and session rejection, restoration, last-administrator protection, CSRF, and migration of an existing volume.
+   - Update the README, backlog, and security checklist with the implemented behavior, migration/recovery instructions, and the content-retention contract for future modules.
 
 ## Acceptance criteria
 
-- No default administrator credentials; first administrator creation is one-time, race-safe, and persists only a modern one-way password hash.
-- Login errors do not reveal whether an account exists, and authentication attempts are rate-limited.
-- Session tokens are opaque, high entropy, server-side, rotated at authentication, protected by secure cookie attributes, expire, and are invalidated by logout and password changes.
-- All state-changing cookie-authenticated requests require a valid antiforgery token.
-- Central authorization rules distinguish administrator and standard-user capabilities, reject anonymous access, and deny cross-user access to private resources; no user role-editing endpoint exists.
-- Tests exercise the central role/ownership rules and auth flows; schema, setup, and operator recovery are documented for existing deployments.
-- No household data module is introduced and no public-deployment approval is implied.
+- A new standard user can enroll only through a valid administrator-issued invitation; an invitation cannot be reused, and unrestricted registration remains unavailable.
+- Standard users cannot manage accounts, change roles, or view another member's personal information. Only an active administrator can manage invitations and account lifecycle.
+- Removing a member immediately ends their sessions and prevents login; an authorized restore within the configured recovery window re-enables login without reviving old sessions.
+- The account state and retention timing support hiding personal content during recovery and deleting it at expiry. Future content modules must prove their personal records and attachments follow that rule while shared content survives; there are no content records to delete in this sprint.
+- An administrator cannot remove the last active administrator or reopen first-run setup through ordinary account management.
+- The schema upgrade works on a populated existing volume without deleting users or changing the restricted app role's privileges.
+- Automated checks and operator docs cover the flows above. The backlog records any remaining work accurately.
 
-## Out of scope
+## Boundaries and dependencies
 
-Household invitations/removal and recovery lifecycle beyond the documented first-administrator procedure, MFA enrollment (deferred possible future feature), household ownership/content modules, full OWASP ASVS Level 2 closure, Foundation C/D sign-off, target-host network isolation and off-host backup drills (deferred until after MVP and required before public exposure), and public exposure.
+- Household content is excluded. Each future content module must implement the specified personal-content holding and deletion behavior and preserve shared content; end-to-end content deletion cannot be exercised before those modules exist.
+- Email delivery, password reset by email, MFA, general administrator promotion, and a full settings UI are outside this sprint.
+- The deferred target-host network-isolation matrix and off-host backup recovery exercise remain required before public exposure. This sprint does not approve public deployment or complete Security Foundations C and D.
 
-## Risks and dependencies
+## Verification
 
-- The runtime database role cannot create schema objects. Account/session schema changes need an explicit controlled administrative migration path that preserves the existing-volume upgrade guarantees.
-- The operator recovery script is intentionally destructive to administrator accounts and sessions; it is appropriate only for the current MVP identity model and must be revisited when invitations, multiple administrators, or household-owned data are added.
-- Reverse-proxy HTTPS and forwarded-header trust assumptions affect secure-cookie behavior and must be documented and tested.
-- Authentication and authorization defects have high impact. Passing tests support this sprint's scope but do not establish that the app is ready for public exposure.
+- Fresh isolated Compose deployments passed the expanded integration suite for enrollment, single use, revoked and expired codes, duplicate invitations, concurrent claims, role denial, removal and session invalidation, recovery, rejection of late restoration, expiry purge, self-revocation of every session, CSRF, health, and production startup guards.
+- A populated disposable database was reverted to the prior account schema, upgraded with migration `002`, and retained its administrator account. Reapplying the migrations is safe.
+- The in-app browser at `http://10.0.0.141:18081` completed login, administrator account view, removed-account date display, and sign-out flows on an isolated test deployment. After the disposable test deployment was removed, the existing household deployment served the landing and sign-in pages at the same address and returned a healthy database readiness response.
+- `dotnet build` and the authorization checks passed. The build reported NU1900 because package vulnerability metadata was unavailable in this environment.
