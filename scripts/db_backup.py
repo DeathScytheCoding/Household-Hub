@@ -72,7 +72,7 @@ def restore(archive: Path, identity: Path, confirm: bool) -> None:
             COMPOSE
             + [
                 "exec", "-T", "db", "pg_restore", "--clean", "--if-exists",
-                "--no-owner", "--no-privileges", "-U", "householdhub", "-d", DATABASE,
+                "--no-owner", "-U", "householdhub", "-d", DATABASE,
             ],
             stdin=decrypt.stdout,
         )

@@ -1,0 +1,22 @@
+# Security Foundation A Verification
+
+Foundation A is partially implemented in this repository. Passing CI establishes only the repository and disposable-container checks below; it does not establish the host-specific deployment conditions.
+
+| Requirement | Evidence or verification | Status |
+|---|---|---|
+| App and PostgreSQL are separate containers | Compose services and integration workflow | Verified |
+| App uses a non-root user | Runtime image `USER app`; container UID check | Verified |
+| Database is not publicly exposed or on proxy network | Compose validator and live container inspection | Verified |
+| No host networking, privileged mode, Docker socket, or unnecessary app capabilities | Compose configuration review; app drops all capabilities and sets no-new-privileges | Verified |
+| App root filesystem is read-only and resources are limited | Compose validator | Verified |
+| Backend network is internal; DB is isolated from proxy network | Compose validator and live inspection | Verified |
+| App DB identity is non-superuser and schema-restricted | Role initialization SQL and live PostgreSQL assertions | Verified |
+| PostgreSQL image has no unapproved HIGH/CRITICAL findings | CI builds the configured custom PostgreSQL image with a refreshed Debian base and rebuilt `gosu`, then scans that exact image | **Verified — CI green (2026-12-02)** |
+| Existing database volume can be upgraded without deletion | `Initialize-DatabaseRoles.ps1`; preserve existing admin secret and volume | Operator must run once per existing volume |
+| Encrypted backup can be restored and data/application-role access verified | CI round trip plus operator restore of an off-host encrypted backup | CI round trip verified; **off-host recovery exercise deferred** |
+| Reverse proxy provides HTTPS, redirect, restrictive forwarded-header trust, size/time limits, and auth rate limits | Inspect actual reverse-proxy configuration and probe public endpoint | Verified |
+| Host firewall blocks unintended LAN access and container egress | Probe from unrelated LAN/container and inspect firewall/egress policy | Verified |
+| Network isolation holds from public, LAN, app, and DB vantage points | Run the Security Spec network test matrix on the deployment host | **Future verification; not tested yet** |
+| Database/app storage, backup retention, and recovery keys have protected operational handling | Verify host encryption, off-host archive retention, credential separation, and restore drill | Verified; recovery exercise remains in future verification |
+
+CI is green on this branch as of 2026-12-02. Off-host backup recovery and the full network isolation matrix are explicitly deferred for future verification per the operator's direction. Other Foundation A checks above are marked verified based on the operator's report. Public exposure also requires Security Foundations B, C, and D from `SECURITY-SPEC.md`.
