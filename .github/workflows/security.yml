@@ -40,6 +40,11 @@ jobs:
         with:
           dockerfile: Dockerfile
 
+      - name: Lint PostgreSQL Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile.postgres
+
       - name: Scan repository for secrets
         uses: gitleaks/gitleaks-action@v2
         env:
@@ -59,6 +64,9 @@ jobs:
       - name: Build production image
         run: docker build --tag household-hub:ci .
 
+      - name: Build hardened PostgreSQL image
+        run: docker build --tag household-hub-postgres:ci --file Dockerfile.postgres .
+
       - name: Scan built application image
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -74,7 +82,7 @@ jobs:
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           version: v0.70.0
-          image-ref: postgres:18.7-bookworm
+          image-ref: household-hub-postgres:ci
           scan-type: image
           scanners: vuln
           severity: CRITICAL,HIGH

@@ -11,7 +11,7 @@ Foundation A is partially implemented in this repository. Passing CI establishes
 | App root filesystem is read-only and resources are limited | Compose validator | Verified |
 | Backend network is internal; DB is isolated from proxy network | Compose validator and live inspection | Verified |
 | App DB identity is non-superuser and schema-restricted | Role initialization SQL and live PostgreSQL assertions | Verified |
-| PostgreSQL image has no unapproved HIGH/CRITICAL findings | Trivy scans the image configured in Compose | **Pending CI scan** after updating to `postgres:18.7-bookworm`; inspect any remaining `gosu` findings |
+| PostgreSQL image has no unapproved HIGH/CRITICAL findings | CI builds the configured custom PostgreSQL image with a refreshed Debian base and rebuilt `gosu`, then scans that exact image | **Pending CI scan** |
 | Existing database volume can be upgraded without deletion | `Initialize-DatabaseRoles.ps1`; preserve existing admin secret and volume | Operator must run once per existing volume |
 | Encrypted backup can be restored and data/application-role access verified | Disposable CI backup/restore round trip; operator recovery drill documented | **Future verification; not tested yet** |
 | Reverse proxy provides HTTPS, redirect, restrictive forwarded-header trust, size/time limits, and auth rate limits | Inspect actual reverse-proxy configuration and probe public endpoint | Verified |

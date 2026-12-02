@@ -1,0 +1,10 @@
+# Rebuild gosu with a current Go toolchain. The upstream official image's
+# gosu binary is built with an older Go stdlib that Trivy flags.
+FROM golang:1.26.10-bookworm AS gosu-build
+ARG TARGETARCH
+WORKDIR /src
+RUN git clone --depth 1 --branch 1.20 https://github.com/tianon/gosu.git . \
+    && CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath -buildvcs=false -o /gosu .
+
+FROM postgres:18.7-trixie
+COPY --from=gosu-build /gosu /usr/local/bin/gosu

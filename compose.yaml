@@ -36,7 +36,10 @@ services:
       start_period: 15s
 
   db:
-    image: postgres:18.7-bookworm
+    image: household-hub-postgres:ci
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: householdhub

@@ -28,6 +28,8 @@ docker compose -f compose.yaml -f compose.dev.yaml up --build -d
 
 The existing `db_password.txt` remains the PostgreSQL bootstrap/admin credential. The application receives only `db_app_password.txt` and connects as `householdhub_app`. Existing `postgres_data` is retained; do not remove it as part of this upgrade. The runtime role can connect and use the application schema, but cannot create schema objects. Schema changes must be applied by a controlled administrative migration step.
 
+Compose builds the PostgreSQL service from `Dockerfile.postgres`, which uses the official PostgreSQL 18 Trixie image and replaces its bundled `gosu` with an upstream-source build using the current pinned Go toolchain. Keep the custom image build in CI so its OS and Go components are scanned together.
+
 Open <http://localhost:8081>. The host port is bound to loopback and can be changed in `compose.dev.yaml`; the final `8080` remains the app's internal container port. Check liveness at `/health/live` and readiness (including the database connection) at `/health/ready`.
 
 Stop the containers with `docker compose -f compose.yaml -f compose.dev.yaml down`. Persistent PostgreSQL data remains in the named `postgres_data` volume. To remove it and all household data, use `docker compose -f compose.yaml -f compose.dev.yaml down -v`.
