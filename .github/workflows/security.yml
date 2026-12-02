@@ -91,7 +91,10 @@ jobs:
 
       - name: Start Compose stack and verify app
         run: |
-          docker compose -f compose.yaml -f compose.dev.yaml up --build -d --wait --wait-timeout 120
+          docker compose -f compose.yaml -f compose.dev.yaml up --build -d --wait --wait-timeout 120 || {
+            docker compose -f compose.yaml -f compose.dev.yaml logs --no-color db
+            exit 1
+          }
           pwsh -File tests/HouseholdHub.Integration.ps1
 
       - name: Install age for recovery exercise
