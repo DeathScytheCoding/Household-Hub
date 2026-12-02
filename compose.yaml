@@ -55,7 +55,7 @@ services:
       - postgres_data:/var/lib/postgresql
       - postgres_runtime:/var/run/postgresql
       - ./scripts/postgres-init/10-create-runtime-role.sh:/docker-entrypoint-initdb.d/10-create-runtime-role.sh:ro
-      - ./scripts/postgres-init/10-create-runtime-role.sql:/docker-entrypoint-initdb.d/10-create-runtime-role.sql:ro
+      - ./scripts/postgres-init/10-create-runtime-role.sql:/docker-entrypoint-initdb.d/10-create-runtime-role.sql.template:ro
       - ./scripts/migrations/001-authentication.sql:/docker-entrypoint-initdb.d/20-authentication.sql:ro
     networks:
       - backend

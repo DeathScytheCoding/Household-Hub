@@ -32,6 +32,11 @@ try {
     $appUserId = docker exec $appId id -u
     if ($LASTEXITCODE -ne 0 -or $appUserId -eq '0') { throw 'Application container is running as root.' }
 
+    $initialHome = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/'
+    if ($initialHome.StatusCode -ne 200 -or $initialHome.Content -notmatch 'Create the first administrator') {
+        throw 'Fresh PostgreSQL initialization did not enable first-administrator setup.'
+    }
+
     # Reapplying the migration confirms it remains safe for existing volumes too.
     & (Join-Path $root 'scripts/Initialize-AuthSchema.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Authentication schema setup failed.' }
