@@ -32,6 +32,7 @@ try {
     $appUserId = docker exec $appId id -u
     if ($LASTEXITCODE -ne 0 -or $appUserId -eq '0') { throw 'Application container is running as root.' }
 
+    # Reapplying the migration confirms it remains safe for existing volumes too.
     & (Join-Path $root 'scripts/Initialize-AuthSchema.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Authentication schema setup failed.' }
 

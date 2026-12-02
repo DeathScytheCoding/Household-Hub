@@ -9,4 +9,4 @@ docker cp $migration "${databaseId}:/tmp/001-authentication.sql"
 if ($LASTEXITCODE -ne 0) { throw 'Could not copy authentication schema migration into the database container.' }
 docker exec $databaseId psql --username householdhub --dbname householdhub --set=ON_ERROR_STOP=1 --file=/tmp/001-authentication.sql
 if ($LASTEXITCODE -ne 0) { throw 'Authentication schema migration failed.' }
-Write-Host 'Authentication schema is initialized. Restart the app to enable first-run setup.'
+Write-Host 'Authentication schema is initialized. First-run setup is available on the next app request.'

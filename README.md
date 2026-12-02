@@ -18,7 +18,7 @@ Start the app and PostgreSQL with a loopback-only development port:
 docker compose -f compose.yaml -f compose.dev.yaml up --build -d
 ```
 
-On a fresh volume, PostgreSQL creates the restricted `householdhub_app` role during initialization. For an existing database volume, run the idempotent role upgrade once before starting the app with the new configuration:
+On a fresh volume, PostgreSQL creates the restricted `householdhub_app` role and authentication schema during initialization. For an existing database volume, run the idempotent role upgrade once before starting the app with the new configuration:
 
 ```powershell
 docker compose -f compose.yaml up -d db
@@ -26,14 +26,13 @@ docker compose -f compose.yaml up -d db
 docker compose -f compose.yaml -f compose.dev.yaml up --build -d
 ```
 
-Before first use, apply the authentication schema as the database administrator, then restart the app and open the site to create the first administrator:
+For an existing database volume that predates authentication, apply the schema upgrade as the database administrator:
 
 ```powershell
 ./scripts/Initialize-AuthSchema.ps1
-docker compose -f compose.yaml -f compose.dev.yaml restart app
 ```
 
-The script is safe to rerun. It applies `scripts/migrations/001-authentication.sql` as the PostgreSQL bootstrap role; the application role cannot create schema objects. First-run setup is available only until the first administrator is created. Choose a unique email and a passphrase of at least 15 characters. Session cookies are Secure, HttpOnly, and SameSite=Strict; use HTTPS through the configured reverse proxy outside local development.
+The script is safe to rerun. It applies `scripts/migrations/001-authentication.sql` as the PostgreSQL bootstrap role; the application role cannot create schema objects. The app detects the schema on the next request, so a restart is not needed. First-run setup is available only until the first administrator is created. Choose a unique email and a passphrase of at least 15 characters. Session cookies are Secure, HttpOnly, and SameSite=Strict; use HTTPS through the configured reverse proxy outside local development.
 
 If the administrator account is lost, an operator with Docker host access can run `./scripts/Reopen-FirstAdminSetup.ps1`. After typing `RESET ADMIN`, it removes administrator accounts and their sessions, then allows first-run setup again. Standard accounts and household data are retained. This recovery path is intentionally out-of-band and must only be used by a trusted host operator.
 
