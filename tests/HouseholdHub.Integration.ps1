@@ -61,10 +61,10 @@ try {
     if ($homeResponse.StatusCode -ne 200) { throw 'Home page request failed.' }
     if ($homeResponse.Headers['Referrer-Policy'] -ne 'same-origin') { throw 'Form submissions need a same-origin referrer policy.' }
     $contentSecurityPolicy = $homeResponse.Headers['Content-Security-Policy']
-    $cspMatch = [regex]::Match($contentSecurityPolicy, "style-src 'nonce-([^']+)'")
-    if (-not $cspMatch.Success) { throw 'CSP header lacks a style nonce.' }
-    $styleMatch = [regex]::Match($homeResponse.Content, '<style nonce=["'']([^"'']+)["'']>')
-    if (-not $styleMatch.Success -or $styleMatch.Groups[1].Value -ne $cspMatch.Groups[1].Value) { throw 'Inline stylesheet nonce does not match the CSP nonce.' }
+    if ($contentSecurityPolicy -notmatch "style-src 'self' 'nonce-[^']+'") { throw 'CSP must allow the same-origin stylesheet and preserve its nonce source.' }
+    if ($homeResponse.Content -notmatch "<link rel='stylesheet' href='/app.css'>") { throw 'Page did not reference the app stylesheet.' }
+    $appCss = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/app.css'
+    if ($appCss.StatusCode -ne 200 -or $appCss.Content -notmatch '\.sidebar') { throw 'Public app stylesheet was missing or incomplete.' }
 
     $formHeaders = @{ Origin = 'http://127.0.0.1:8081' }
     $httpHandler = [System.Net.Http.HttpClientHandler]::new()

@@ -1,6 +1,6 @@
 # Household Hub
 
-A self-hosted household management app with a hardened Docker foundation and an initial identity boundary: one-time administrator setup, sign-in, server-side sessions, account/password management, and liveness/readiness endpoints. Household product modules are not implemented yet.
+A self-hosted household management app with a hardened Docker foundation, account lifecycle controls, and a responsive app shell with PWA install metadata. Household tasks, calendar, notes, and notification modules are not implemented yet.
 
 ## Run locally
 
