@@ -36,7 +36,7 @@ services:
       start_period: 15s
 
   db:
-    image: postgres:18.1-bookworm
+    image: postgres:18.7-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_DB: householdhub
@@ -78,4 +78,4 @@ secrets:
   db_password:
     file: ./secrets/db_password.txt
   db_app_password:
-    file: ./secrets/runtime_db_password.txt
+    file: ./secrets/db_app_password.txt
