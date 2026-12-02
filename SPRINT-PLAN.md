@@ -42,6 +42,7 @@ Let a member create a personal or shared list, add and complete one-time tasks, 
 - This sprint completes **one-time task behavior**, not all of P1-04. P1-05 adds fixed-calendar recurrence, missed-occurrence history, and schedule-specific timezone rules. P1-06 adds reminder scheduling and delivery. The notification-enabled setting controls dashboard inclusion now; no reminder is sent in this sprint, and the UI must say so clearly.
 - P1-03 remains partial until calendar events, reminders, alerts, and routines can supply their sections. Do not show fabricated data or inactive links.
 - Knowledge-page links, attachments, and subtasks are outside this sprint. Knowledge-page links belong with P1-07; subtasks are excluded by the product specification.
+- A dedicated task detail view is follow-on task work under P1-04. Keep task titles as the future entry point, with Complete and Edit as distinct actions. Add wiki-page relationships and the linked-page picker with P1-07, where private-page access checks can be implemented together with page visibility.
 - Public deployment remains gated by the deferred host network-isolation and off-host restore checks plus Security Foundations C and D.
 
 ## Verification record
