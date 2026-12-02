@@ -51,6 +51,10 @@ If the database repeatedly fails during its first start with data-directory owne
 
 The base Compose file publishes no host ports. Connect the app to the existing reverse proxy's Docker network by setting `PROXY_NETWORK` to its name and `PROXY_NETWORK_EXTERNAL=true`, then deploy with `docker compose up -d --build`. The database remains exclusively on the internal backend network. Terminate HTTPS at the proxy and configure the proxy to forward to `app:8080`.
 
+Production requires an explicit trusted-proxy address or CIDR. Set `TRUSTED_PROXY_IPS` to the reverse proxy container's fixed IP, or `TRUSTED_PROXY_CIDRS` to the narrow Docker subnet containing only trusted proxy addresses. The app accepts only one `X-Forwarded-For`/`X-Forwarded-Proto` hop from those configured sources and uses the forwarded client IP for login throttling; it ignores forwarded host headers. Production startup fails when neither setting is provided. Keep the proxy's address stable or set a narrow subnet that contains it.
+
+With Caddy, `reverse_proxy app:8080` supplies `X-Forwarded-For` and `X-Forwarded-Proto` by default. Configure the Caddy container's address/CIDR in the Household Hub environment. If Caddy itself sits behind a CDN or another proxy, configure Caddy's own trusted proxies so its forwarded client address is authoritative. See [Caddy's reverse_proxy header behavior](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) and [ASP.NET Core trusted proxy configuration](https://learn.microsoft.com/en-us/aspnet/core/host-and-deploy/proxy-load-balancer?view=aspnetcore-10.0).
+
 This is a development foundation, not a public-release security sign-off. Before public exposure, an operator must verify the following on the target host; Compose validation and CI cannot establish these host-specific facts:
 
 - The reverse proxy redirects HTTP to HTTPS, has valid certificates, enforces modern TLS, and forwards only the expected host and scheme.

@@ -71,7 +71,7 @@ try {
         $invalidCsrf = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/setup' -Headers $formHeaders -Fields @{ csrf='invalid'; email='admin@example.test'; password='a-secure-test-passphrase-with-15-chars' }
         if ($invalidCsrf.StatusCode -ne 400) { throw 'Invalid setup CSRF token was not rejected.' }
         $authStage = 'first administrator setup'
-        $setupResponse = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/setup' -Headers $formHeaders -Fields @{ csrf='first-run-form-token-v1'; email='admin@example.test'; password='a-secure-test-passphrase-with-15-chars' }
+        $setupResponse = Invoke-HouseholdForm -Uri 'http://localhost:8081/setup' -Headers @{ Origin = 'http://localhost:8081' } -Fields @{ csrf='first-run-form-token-v1'; email='admin@example.test'; password='a-secure-test-passphrase-with-15-chars' }
         if ($setupResponse.StatusCode -ne 302) { throw "First-run setup did not create administrator (HTTP $($setupResponse.StatusCode))." }
         $sessionCookie = [string]$setupResponse.Headers['Set-Cookie']
         $sessionCookieMatch = [regex]::Match($sessionCookie, 'householdhub_session=([0-9a-f]{64})')
@@ -132,7 +132,13 @@ try {
 
     $previousErrorAction = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    $startupOutput = docker run --rm --network none -e ASPNETCORE_ENVIRONMENT=Production -e 'ConnectionStrings__Default=Host=localhost;Database=test;Username=test' --entrypoint dotnet household-hub-app HouseholdHub.dll 2>&1 | Out-String
+    $proxyStartupOutput = docker run --rm --network none -e ASPNETCORE_ENVIRONMENT=Production -e 'ConnectionStrings__Default=Host=localhost;Database=test;Username=test' --entrypoint dotnet household-hub-app HouseholdHub.dll 2>&1 | Out-String
+    $proxyStartupExitCode = $LASTEXITCODE
+    if ($proxyStartupExitCode -eq 0 -or $proxyStartupOutput -notmatch 'TRUSTED_PROXY_IPS') {
+        $ErrorActionPreference = $previousErrorAction
+        throw 'Production startup did not fail when trusted proxy addresses are missing.'
+    }
+    $startupOutput = docker run --rm --network none -e ASPNETCORE_ENVIRONMENT=Production -e RequireTrustedProxy=false -e 'ConnectionStrings__Default=Host=localhost;Database=test;Username=test' --entrypoint dotnet household-hub-app HouseholdHub.dll 2>&1 | Out-String
     $startupExitCode = $LASTEXITCODE
     $ErrorActionPreference = $previousErrorAction
     if ($startupExitCode -eq 0 -or $startupOutput -notmatch 'DB_PASSWORD_FILE') {

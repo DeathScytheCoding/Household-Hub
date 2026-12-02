@@ -10,6 +10,9 @@ services:
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__Default: Host=db;Port=5432;Database=householdhub;Username=householdhub_app;Search Path=householdhub
       DB_PASSWORD_FILE: /run/secrets/db_app_password
+      RequireTrustedProxy: ${REQUIRE_TRUSTED_PROXY:-true}
+      TrustedProxyIps: ${TRUSTED_PROXY_IPS:-}
+      TrustedProxyCidrs: ${TRUSTED_PROXY_CIDRS:-}
     secrets:
       - db_app_password
     depends_on:

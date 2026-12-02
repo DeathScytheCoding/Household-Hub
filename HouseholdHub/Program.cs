@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Npgsql;
 using System.Threading.RateLimiting;
 
@@ -13,8 +14,12 @@ if (args.Contains("--healthcheck", StringComparer.Ordinal))
 
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(options => { options.AddServerHeader = false; options.Limits.MaxRequestBodySize = 16 * 1024; });
+var trustedProxies = TrustedProxySettings.Parse(builder.Configuration["TrustedProxyIps"], builder.Configuration["TrustedProxyCidrs"]);
+if (builder.Configuration.GetValue("RequireTrustedProxy", builder.Environment.IsProduction()) && !trustedProxies.HasTrustedProxies)
+    throw new InvalidOperationException("Production requires TRUSTED_PROXY_IPS or TRUSTED_PROXY_CIDRS to trust forwarded client addresses from the reverse proxy.");
 var configuredConnection = await GetConnectionStringAsync(builder.Configuration, builder.Environment.IsProduction(), CancellationToken.None);
 builder.Services.AddSingleton(new AuthStore(configuredConnection));
+builder.Services.Configure<ForwardedHeadersOptions>(options => trustedProxies.Configure(options));
 builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser>>(_ =>
     new Microsoft.AspNetCore.Identity.PasswordHasher<AppUser>(Microsoft.Extensions.Options.Options.Create(
         new Microsoft.AspNetCore.Identity.PasswordHasherOptions { IterationCount = 600_000 })));
@@ -24,6 +29,7 @@ builder.Services.AddRateLimiter(options => options.AddPolicy("login", context =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true })));
 
 var app = builder.Build();
+app.UseForwardedHeaders();
 app.Use(async (context, next) =>
 {
     var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
@@ -37,8 +43,10 @@ app.Use(async (context, next) =>
         var origin = context.Request.Headers.Origin.ToString();
         var referer = context.Request.Headers.Referer.ToString();
         var source = Uri.TryCreate(origin, UriKind.Absolute, out var parsedOrigin) ? parsedOrigin : Uri.TryCreate(referer, UriKind.Absolute, out var parsedReferer) ? parsedReferer : null;
-        var loopbackHttp = builder.Environment.IsProduction() && source?.Scheme == "http" &&
-            System.Net.IPAddress.TryParse(context.Request.Host.Host, out var requestAddress) && System.Net.IPAddress.IsLoopback(requestAddress);
+        var hostName = context.Request.Host.Host;
+        var isLoopbackHost = string.Equals(hostName, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            (System.Net.IPAddress.TryParse(hostName, out var requestAddress) && System.Net.IPAddress.IsLoopback(requestAddress));
+        var loopbackHttp = builder.Environment.IsProduction() && source?.Scheme == "http" && isLoopbackHost;
         var expectedSchemeMatches = source is not null && (source.Scheme == "https" || (!builder.Environment.IsProduction() && source.Scheme == context.Request.Scheme) || loopbackHttp);
         if (!expectedSchemeMatches || !string.Equals(source!.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase))
         {

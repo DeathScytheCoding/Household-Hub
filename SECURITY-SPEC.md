@@ -590,6 +590,8 @@ A user must not be able to access another user’s personal records by changing 
 
 Use centralized authorization logic rather than implementing permissions independently in every module.
 
+When deployed behind a reverse proxy, configure the application to accept `X-Forwarded-For` and `X-Forwarded-Proto` only from explicitly trusted proxy IPs or CIDRs. Keep the forwarding hop limit bounded and do not consume forwarded host headers unless there is a separately validated requirement. Use the trusted forwarded client IP for authentication throttling.
+
 8.4 Administrator protection
 
 Administrators have elevated capabilities.
