@@ -155,6 +155,16 @@ app.MapGet("/lists/new", async (HttpContext ctx, AuthStore store, CancellationTo
     return Html(ctx, "Create a list", ListForm(session, HouseholdTimeZone(app.Configuration)), nav: "lists", session: session);
 });
 
+app.MapGet("/lists/{id:guid}/tasks/new", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
+    var list = await store.ListAsync(session, id, ct);
+    if (list is null) return Results.NotFound();
+    var members = list.IsShared ? await store.ActiveMembersAsync(ct) : [];
+    return Html(ctx, "New task", TaskForm(id, session, members), nav: "lists", session: session);
+});
+
 app.MapPost("/lists", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
@@ -174,23 +184,12 @@ app.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore store,
     if (list is null) return Results.NotFound();
     var tasks = await store.ListTasksAsync(session, id, ct);
     var zone = HouseholdTimeZone(app.Configuration);
-    var body = $"<p>{(list.IsShared ? "Shared with household" : "Personal list")}{(string.IsNullOrEmpty(list.Description) ? "" : $" · {E(list.Description)}")}</p><p>Due times use {E(zone.Id)}.</p><form method='post' action='/lists/{id}/tasks'><input type='hidden' name='csrf' value='{session.Csrf}'><h2>Add a task</h2><label>Title<input name='title' maxlength='200' required></label><label>Description<textarea name='description' maxlength='4000'></textarea></label><label>Due date<input type='date' name='dueDate'></label><label>Due time (optional)<input type='time' name='dueTime'></label><label>Priority<select name='priority'><option value='1'>High</option><option value='2' selected>Normal</option><option value='3'>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes'><span>Include in dashboard tasks due (reminders are not sent yet)</span></label>";
-    if (list.IsShared)
-    {
-        body += "<label>Assign to household member<select name='assignee'><option value=''>Unassigned</option>";
-        foreach (var member in await store.ActiveMembersAsync(ct)) body += $"<option value='{member.Id}'>{E(member.Email)}</option>";
-        body += "</select></label>";
-    }
-    body += "<button>Add task</button></form>";
-    if (tasks.Count > 0)
-    {
-        body += "<h2>Edit tasks</h2>";
-        foreach (var task in tasks) body += $"<details class='task-edit'><summary>Edit {E(task.Title)}</summary><form method='post' action='/lists/{id}/tasks/{task.Id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' value='{E(task.Title)}' maxlength='200' required></label><label>Description<textarea name='description' maxlength='4000'>{E(task.Description)}</textarea></label><label>Due date<input type='date' name='dueDate' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}'></label><label>Due time (optional)<input type='time' name='dueTime' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("HH:mm", CultureInfo.InvariantCulture))}'></label><label>Priority<select name='priority'><option value='1' {(task.Priority == 1 ? "selected" : "")}>High</option><option value='2' {(task.Priority == 2 ? "selected" : "")}>Normal</option><option value='3' {(task.Priority == 3 ? "selected" : "")}>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes' {(task.NotificationsEnabled ? "checked" : "")}><span>Include in dashboard tasks due (reminders are not sent yet)</span></label>{(list.IsShared ? $"<label>Assignee<select name='assignee'><option value=''>Unassigned</option>{string.Join("", (await store.ActiveMembersAsync(ct)).Select(m => $"<option value='{m.Id}' {(task.AssigneeId == m.Id ? "selected" : "")}>{E(m.Email)}</option>"))}</select></label>" : "")}<button>Save task</button></form></details>";
-    }
-    body += $"<form method='post' action='/lists/{id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><h2>Edit list</h2><label>Name<input name='name' value='{E(list.Name)}' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'>{E(list.Description)}</textarea></label><button>Save list</button></form>";
-    if (tasks.Count > 0) { body += "<ul class='task-list'>"; foreach (var task in tasks) body += TaskCard(task, session, zone, showCompleted: true); body += "</ul>"; }
-    else body += "<p>No tasks in this list yet.</p>";
-    body += $"<form method='post' action='/lists/{id}/delete' onsubmit=\"return confirm('Delete this list and all its tasks?')\"><input type='hidden' name='csrf' value='{session.Csrf}'><button class='danger'>Delete list and its tasks</button></form>";
+    var members = list.IsShared ? await store.ActiveMembersAsync(ct) : [];
+    var taskForm = TaskForm(id, session, members);
+    var body = $"<header class='list-heading'><div><p>{(list.IsShared ? "Shared with household" : "Personal list")}</p>{(string.IsNullOrEmpty(list.Description) ? "" : $"<p>{E(list.Description)}</p>")}</div><div class='list-actions'><a class='button-link mobile-add-task' href='/lists/{id}/tasks/new'>Add task</a><button type='button' class='desktop-add-task' onclick=\"document.getElementById('task-composer').hidden=false\">Add task</button></div></header><div class='list-layout'><section class='list-content' aria-label='Tasks'>";
+    if (tasks.Count > 0) { body += "<ul class='task-list'>"; foreach (var task in tasks) body += TaskCard(task, session, zone, showCompleted: true, editable: true, shared: list.IsShared, members: members); body += "</ul>"; }
+    else body += "<p>No tasks yet.</p>";
+    body += $"</section><aside id='task-composer' class='task-composer' hidden><h2>New task</h2>{taskForm}</aside></div><details id='list-settings' class='list-settings'><summary>Settings</summary><form method='post' action='/lists/{id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' value='{E(list.Name)}' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'>{E(list.Description)}</textarea></label><button>Save</button></form><form method='post' action='/lists/{id}/delete' onsubmit=\"return confirm('Delete this list and all its tasks?')\"><input type='hidden' name='csrf' value='{session.Csrf}'><button class='danger'>Delete list and its tasks</button></form></details>";
     return Html(ctx, list.Name, body, nav: "lists", session: session);
 });
 
@@ -409,15 +408,20 @@ static DateTimeOffset? ParseDue(string dateText, string timeText, TimeZoneInfo z
 
 static string ListForm(AuthSession session, TimeZoneInfo zone) => $"<p>Due times use {E(zone.Id)}. Create a personal list or make it available to everyone in the household.</p><form method='post' action='/lists'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'></textarea></label><label class='check-label'><input type='checkbox' name='shared' value='yes'><span>Share with household</span></label><button>Create list</button></form>";
 
-static string TaskCard(TaskItem task, AuthSession session, TimeZoneInfo zone, bool showCompleted = false, string? referrer = null)
+static string TaskForm(Guid listId, AuthSession session, IReadOnlyList<(Guid Id, string Email)> members) => $"<form method='post' action='/lists/{listId}/tasks'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' maxlength='200' required autofocus></label><label>Description<textarea name='description' maxlength='4000'></textarea></label><label>Due date<input type='date' name='dueDate'></label><label>Due time<input type='time' name='dueTime'></label><label>Priority<select name='priority'><option value='1'>High</option><option value='2' selected>Normal</option><option value='3'>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes'><span>Show on dashboard (reminders are not sent yet)</span></label>{(members.Count > 0 ? $"<label>Assign to<select name='assignee'><option value=''>Unassigned</option>{string.Join("", members.Select(m => $"<option value='{m.Id}'>{E(m.Email)}</option>"))}</select></label>" : "")}<div class='form-actions'><button>Add task</button><a class='button-link secondary' href='/lists/{listId}'>Cancel</a></div></form>";
+
+static string TaskCard(TaskItem task, AuthSession session, TimeZoneInfo zone, bool showCompleted = false, string? referrer = null, bool editable = false, bool shared = false, IReadOnlyList<(Guid Id, string Email)>? members = null)
 {
     var completed = task.CompletedAt is not null;
-    var due = task.DueAt is null ? "No due date" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("ddd, MMM d · h:mm tt", CultureInfo.InvariantCulture);
+    var due = task.DueAt is null ? "No due date" : $"<span class='task-due'>{E(TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("ddd, MMM d", CultureInfo.InvariantCulture))} · <span class='task-time'>{E(TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("h:mm tt", CultureInfo.InvariantCulture))}</span></span>";
     var form = completed
         ? $"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/reopen'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Reopen</button></form>"
         : $"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/complete' class='inline'><input type='hidden' name='csrf' value='{session.Csrf}'><input type='hidden' name='returnTo' value='{referrer ?? ""}'><button>Complete</button></form>";
     if (!showCompleted && completed) return "";
-    return $"<li class='task-row {(completed ? "completed" : "")}'><div><a href='/lists/{task.ListId}'><strong>{E(task.Title)}</strong></a><p>{E(task.ListName)} · {E(due)} · Priority {task.Priority}{(task.AssigneeEmail is null ? "" : $" · Assigned to {E(task.AssigneeEmail)}")}</p>{(task.Description.Length == 0 ? "" : $"<p>{E(task.Description)}</p>")}{(completed ? $"<p>Completed {TimeZoneInfo.ConvertTime(task.CompletedAt!.Value, zone).ToString("g", CultureInfo.InvariantCulture)}</p>" : "")}</div>{form}</li>";
+    var edit = editable ? $"<details class='task-edit'><summary class='secondary-button'>Edit</summary><form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' value='{E(task.Title)}' maxlength='200' required></label><label>Description<textarea name='description' maxlength='4000'>{E(task.Description)}</textarea></label><label>Due date<input type='date' name='dueDate' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}'></label><label>Due time<input type='time' name='dueTime' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("HH:mm", CultureInfo.InvariantCulture))}'></label><label>Priority<select name='priority'><option value='1' {(task.Priority == 1 ? "selected" : "")}>High</option><option value='2' {(task.Priority == 2 ? "selected" : "")}>Normal</option><option value='3' {(task.Priority == 3 ? "selected" : "")}>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes' {(task.NotificationsEnabled ? "checked" : "")}><span>Show on dashboard</span></label>{(shared ? $"<label>Assign to<select name='assignee'><option value=''>Unassigned</option>{string.Join("", (members ?? []).Select(m => $"<option value='{m.Id}' {(task.AssigneeId == m.Id ? "selected" : "")}>{E(m.Email)}</option>"))}</select></label>" : "")}<button>Save task</button></form></details>" : "";
+    var date = task.DueAt is null ? "No due date" : E(TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("ddd, MMM d", CultureInfo.InvariantCulture));
+    var time = task.DueAt is null ? "" : E(TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("h:mm tt", CultureInfo.InvariantCulture));
+    return $"<li class='task-row {(completed ? "completed" : "")}'><div class='task-summary'><strong>{E(task.Title)}</strong><p class='task-date'>{date}</p><p class='task-time-line'>{(time.Length == 0 ? "" : $"<span class='task-time'>{time}</span> · ")}Priority {task.Priority}{(task.AssigneeEmail is null ? "" : $" · {E(task.AssigneeEmail)}")}</p>{(task.Description.Length == 0 ? "" : $"<p>{E(task.Description)}</p>")}{(completed ? $"<p>Completed {TimeZoneInfo.ConvertTime(task.CompletedAt!.Value, zone).ToString("g", CultureInfo.InvariantCulture)}</p>" : "")}</div><div class='task-actions'>{form}{edit}</div></li>";
 }
 
 static bool ValidEmail(string email) => email.Length is > 3 and <= 254 && System.Net.Mail.MailAddress.TryCreate(email, out var parsed) && parsed.Address == email;
