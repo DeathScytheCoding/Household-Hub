@@ -78,4 +78,4 @@ secrets:
   db_password:
     file: ./secrets/db_password.txt
   db_app_password:
-    file: ./secrets/db_app_password.txt
+    file: ./secrets/runtime_db_password.txt
