@@ -7,12 +7,9 @@ RUN git clone --depth 1 --branch 1.20 https://github.com/tianon/gosu.git . \
     && CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath -buildvcs=false -o /gosu .
 
 FROM postgres:18.7-trixie
-# Time zone rules are required for household-local due dates and CI date checks.
-# hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libzstd1=1.5.7+dfsg-1+deb13u1 \
         zstd=1.5.7+dfsg-1+deb13u1 \
-        tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=gosu-build /gosu /usr/local/bin/gosu
