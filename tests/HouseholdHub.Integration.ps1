@@ -172,7 +172,8 @@ try {
         $taskCsrf = [regex]::Match($sharedDetail.Content, "action='/lists/$($sharedListId.Trim())/tasks'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         if (-not $taskCsrf.Success) { throw 'Task form omitted CSRF token.' }
         $memberIdForTask = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.users WHERE email_normalized='MEMBER@EXAMPLE.TEST'"
-        $todayLocal = [TimeZoneInfo]::ConvertTime([DateTimeOffset]::UtcNow, [TimeZoneInfo]::FindSystemTimeZoneById('US Eastern Standard Time')).ToString('yyyy-MM-dd')
+        $todayLocal = (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT (now() AT TIME ZONE 'America/Indianapolis')::date").Trim()
+        if ($LASTEXITCODE -ne 0 -or $todayLocal -notmatch '^\d{4}-\d{2}-\d{2}$') { throw 'Could not determine the household date.' }
         $taskCreate = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$taskCsrf.Groups[1].Value; title='Take out bins'; description='Weekly household task'; dueDate=$todayLocal; dueTime='09:00'; priority='1'; notifications='yes'; assignee=$memberIdForTask.Trim() }
         if ($taskCreate.StatusCode -ne 302) { throw 'Could not create shared task.' }
         $sharedDetail = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
