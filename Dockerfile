@@ -12,7 +12,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 # becomes unavailable as the base advances, so install its current patched candidate.
 # hadolint ignore=DL3008
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
+    && apt-get install -y --no-install-recommends libgssapi-krb5-2 tzdata \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV ASPNETCORE_URLS=http://+:8080 \

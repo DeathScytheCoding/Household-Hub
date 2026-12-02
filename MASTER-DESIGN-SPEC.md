@@ -146,6 +146,13 @@ Task fields
 
 Do not implement subtasks. Detailed instructions and procedures should live in linked knowledge pages.
 
+Task interaction and linked knowledge pages
+
+* Keep task lists compact. The task title opens a dedicated task detail view; completing or editing a task remains a separate action.
+* The detail view should show the title, description, due date/time, priority, assignee, completion history, and any linked knowledge pages.
+* Link knowledge pages through an explicit page picker and stored page relationships, then render page titles as normal links. Do not require users to type Markdown links into task descriptions.
+* Add the picker and link rendering with the knowledge base, not the initial task-list implementation. Before displaying a link from a shared task, check that active household members can access the target page; warn when it is personal/private.
+
 Recurring tasks
 
 Support:
