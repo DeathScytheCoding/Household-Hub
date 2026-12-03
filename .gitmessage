@@ -1,0 +1,8 @@
+# Commit title: type(optional-scope): imperative summary (72 characters max)
+# Types: build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test
+#
+# Leave one blank line, then add at least one past tense bullet.
+# Example:
+# fix: correct recurrence validation
+#
+# - Fixed the stopped recurrence dashboard assertion.
