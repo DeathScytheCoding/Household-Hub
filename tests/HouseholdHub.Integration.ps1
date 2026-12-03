@@ -171,21 +171,88 @@ try {
         $sharedDetail = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
         $taskCsrf = [regex]::Match($sharedDetail.Content, "action='/lists/$($sharedListId.Trim())/tasks'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         if (-not $taskCsrf.Success) { throw 'Task form omitted CSRF token.' }
+        $invalidRecurrence = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$taskCsrf.Groups[1].Value; title='Invalid recurring task'; recurrence='weekly'; interval='1'; priority='2' }
+        if ($invalidRecurrence.StatusCode -ne 400) { throw 'A recurring task without an anchor date was accepted.' }
         $memberIdForTask = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.users WHERE email_normalized='MEMBER@EXAMPLE.TEST'"
         $todayLocal = (docker compose @composeArgs exec -T -e TZ=America/Indianapolis app date +%F).Trim()
         if ($LASTEXITCODE -ne 0 -or $todayLocal -notmatch '^\d{4}-\d{2}-\d{2}$') { throw 'Could not determine the household date.' }
-        $taskCreate = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$taskCsrf.Groups[1].Value; title='Take out bins'; description='Weekly household task'; dueDate=$todayLocal; dueTime='09:00'; priority='1'; notifications='yes'; assignee=$memberIdForTask.Trim() }
+        $taskCreate = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$taskCsrf.Groups[1].Value; title='Take out bins'; description='Weekly household task'; dueDate=$todayLocal; dueTime='09:00'; recurrence='weekly'; interval='1'; priority='1'; notifications='yes'; assignee=$memberIdForTask.Trim() }
         if ($taskCreate.StatusCode -ne 302) { throw 'Could not create shared task.' }
+        $taskId = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.tasks WHERE title='Take out bins'"
+        $scheduleCount = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_recurrences WHERE task_id='$($taskId.Trim())' AND frequency='weekly'"
+        $occurrenceCount = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_occurrences WHERE task_id='$($taskId.Trim())' AND schedule_version=1"
+        if ($scheduleCount.Trim() -ne '1' -or [int]$occurrenceCount.Trim() -lt 1) { throw 'Recurring rule or initial occurrence was not stored.' }
         $sharedDetail = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
         $dashboardTasks = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/dashboard' -Headers @{ Cookie="householdhub_session=$sessionToken" }
         if ($dashboardTasks.Content -notmatch 'Take out bins' -or $dashboardTasks.Content -notmatch 'Tasks due') { throw 'Dashboard omitted a due notification-enabled task.' }
-        $taskId = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.tasks WHERE title='Take out bins'"
         $editTaskCsrf = [regex]::Match($sharedDetail.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/edit'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         if (-not $editTaskCsrf.Success) { throw 'Task edit form was missing.' }
-        $editTask = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/edit" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$editTaskCsrf.Groups[1].Value; title='Take out bins'; description='Weekly household task edited'; dueDate=$todayLocal; dueTime='09:00'; priority='1'; notifications='yes'; assignee=$memberIdForTask.Trim() }
+        $editTask = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/edit" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$editTaskCsrf.Groups[1].Value; title='Take out bins'; description='Weekly household task edited'; dueDate=$todayLocal; dueTime='09:00'; recurrence='weekly'; interval='1'; priority='1'; notifications='yes'; assignee=$memberIdForTask.Trim() }
         if ($editTask.StatusCode -ne 302) { throw 'Task could not be edited.' }
+        $oneTimeTaskCreate = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$taskCsrf.Groups[1].Value; title='Feed the cat'; description='One-time task'; priority='2'; notifications='yes' }
+        if ($oneTimeTaskCreate.StatusCode -ne 302) { throw 'Could not create a one-time shared task.' }
+        $oneTimeTaskId = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.tasks WHERE title='Feed the cat'"
         $ownerCanReadShared = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" }
         if ($ownerCanReadShared.StatusCode -ne 200 -or $ownerCanReadShared.Content -notmatch 'Take out bins') { throw 'Other active household member could not read shared list/task.' }
+        $occurrencePage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($occurrencePage.Content -notmatch 'Every week' -or $occurrencePage.Content -notmatch 'Occurrence history') { throw 'Recurring task details omitted the schedule or history.' }
+        $occurrenceCsrf = [regex]::Match($occurrencePage.Content, "occurrences/[0-9a-f-]+/complete'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
+        $occurrenceId = [regex]::Match($occurrencePage.Content, 'occurrences/([0-9a-f-]+)/complete').Groups[1].Value
+        if (-not $occurrenceCsrf.Success -or -not $occurrenceId) { throw 'Pending occurrence omitted its completion action.' }
+        $occurrenceUri = "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/occurrences/$occurrenceId/complete"
+        $occurrenceDone = Invoke-HouseholdForm -Uri $occurrenceUri -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$occurrenceCsrf.Groups[1].Value }
+        $occurrenceRetry = Invoke-HouseholdForm -Uri $occurrenceUri -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$occurrenceCsrf.Groups[1].Value }
+        if ($occurrenceDone.StatusCode -ne 302 -or $occurrenceRetry.StatusCode -ne 404) { throw 'Occurrence completion retry was not idempotent.' }
+        $detailAfterOccurrence = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($detailAfterOccurrence.Content -notmatch 'Completed .* by member@example.test') { throw 'Occurrence history omitted its actor.' }
+        $earlyAnchorDate = ([DateOnly]::ParseExact($todayLocal, 'yyyy-MM-dd').AddDays(1)).ToString('yyyy-MM-dd')
+        $earlyEditPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        $earlyEditCsrf = [regex]::Match($earlyEditPage.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/edit'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
+        $earlyEdit = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/edit" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$earlyEditCsrf.Groups[1].Value; title='Take out bins'; description='Edited recurrence'; dueDate=$earlyAnchorDate; dueTime='09:00'; recurrence='weekly'; interval='1'; resetAnchor='yes'; priority='1'; notifications='yes'; assignee=$memberIdForTask.Trim() }
+        $earlyPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        $earlyCsrf = [regex]::Match($earlyPage.Content, "occurrences/[0-9a-f-]+/complete'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
+        $earlyOccurrenceId = [regex]::Match($earlyPage.Content, 'occurrences/([0-9a-f-]+)/complete').Groups[1].Value
+        if ($earlyEdit.StatusCode -ne 302 -or -not $earlyCsrf.Success -or -not $earlyOccurrenceId) { throw 'Could not prepare early completion for the next recurrence.' }
+        $earlyComplete = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/occurrences/$earlyOccurrenceId/complete" -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$earlyCsrf.Groups[1].Value }
+        $earlyNextSequence = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_occurrences WHERE task_id='$($taskId.Trim())' AND schedule_version=2 AND sequence_no=1 AND state='pending'"
+        if ($earlyComplete.StatusCode -ne 302 -or $earlyNextSequence.Trim() -ne '1') { throw 'Early completion did not advance to the next fixed calendar occurrence.' }
+        $scheduleEditPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        $scheduleEditCsrf = [regex]::Match($scheduleEditPage.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/edit'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
+        $catchupDate = ([DateOnly]::ParseExact($todayLocal, 'yyyy-MM-dd').AddDays(-300)).ToString('yyyy-MM-dd')
+        $scheduleEdit = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/edit" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$scheduleEditCsrf.Groups[1].Value; title='Take out bins'; description='Edited recurrence'; dueDate=$catchupDate; dueTime='09:00'; recurrence='custom-days'; interval='1'; resetAnchor='yes'; priority='1'; notifications='yes'; assignee=$memberIdForTask.Trim() }
+        $editedVersionHistory = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_occurrences WHERE task_id='$($taskId.Trim())' AND schedule_version=1 AND state='completed'"
+        $editedScheduleVersion = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT schedule_version FROM householdhub.task_recurrences WHERE task_id='$($taskId.Trim())' AND frequency='custom-days' AND interval_count=1"
+        $earlyVersionHistory = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_occurrences WHERE task_id='$($taskId.Trim())' AND schedule_version=2 AND state='completed'"
+        if ($scheduleEdit.StatusCode -ne 302 -or $editedVersionHistory.Trim() -ne '1' -or $earlyVersionHistory.Trim() -ne '1' -or $editedScheduleVersion.Trim() -ne '3') { throw 'Schedule edits did not preserve completed history and create a new recurrence version.' }
+        $restart = docker compose @composeArgs restart app
+        if ($LASTEXITCODE -ne 0) { throw 'Could not restart the app for recurrence catch-up verification.' }
+        $restartReady = $false
+        for ($attempt = 0; $attempt -lt 30; $attempt++) { $health = docker inspect --format '{{.State.Health.Status}}' $appId; if ($health -eq 'healthy') { $restartReady = $true; break }; Start-Sleep -Seconds 1 }
+        if (-not $restartReady) { throw 'App did not become healthy after its recurrence scheduler restart.' }
+        $generationUri = "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())"
+        $generationCookie = "householdhub_session=$sessionToken"
+        $generationJobs = @()
+        for ($worker = 0; $worker -lt 3; $worker++) { $generationJobs += Start-Job -ScriptBlock { param($url,$cookie) $r=Invoke-WebRequest -Uri $url -Headers @{ Cookie=$cookie }; [int]$r.StatusCode } -ArgumentList $generationUri,$generationCookie }
+        $generationJobs | Wait-Job | Out-Null
+        $generationStatuses = @($generationJobs | Receive-Job)
+        $generationJobs | Remove-Job
+        if ($generationStatuses.Count -ne 3 -or @($generationStatuses | Where-Object { $_ -ne 200 }).Count -gt 0) { throw 'Concurrent generation requests did not all complete.' }
+        for ($pass = 0; $pass -lt 4; $pass++) {
+            $null = Invoke-WebRequest -Uri $generationUri -Headers @{ Cookie=$generationCookie }
+            $catchupCount = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_occurrences WHERE task_id='$($taskId.Trim())' AND schedule_version=3"
+            if ([int]$catchupCount.Trim() -ge 301) { break }
+        }
+        $catchupCount = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_occurrences WHERE task_id='$($taskId.Trim())' AND schedule_version=3"
+        $duplicateSequences = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*)-count(DISTINCT sequence_no) FROM householdhub.task_occurrences WHERE task_id='$($taskId.Trim())' AND schedule_version=3"
+        if ([int]$catchupCount.Trim() -lt 301 -or $duplicateSequences.Trim() -ne '0') { throw 'Restart catch-up or concurrent generation did not produce a complete unique occurrence sequence.' }
+        $stopPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        $stopCsrf = [regex]::Match($stopPage.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/edit'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
+        $stopped = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/edit" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$stopCsrf.Groups[1].Value; title='Take out bins'; description='Edited recurrence'; dueDate=''; dueTime=''; recurrence='none'; interval='1'; priority='1'; notifications='yes'; assignee=$memberIdForTask.Trim() }
+        $stoppedScheduleCount = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_recurrences WHERE task_id='$($taskId.Trim())'"
+        $stoppedHistoryCount = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_occurrences WHERE task_id='$($taskId.Trim())' AND state='completed'"
+        if ($stopped.StatusCode -ne 302 -or $stoppedScheduleCount.Trim() -ne '0' -or [int]$stoppedHistoryCount.Trim() -lt 1) { throw 'Stopping recurrence removed completed occurrence history or left the schedule active.' }
+        $privateDetailDenied = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($privateListId.Trim())/tasks/$($taskId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck
+        if ($privateDetailDenied.StatusCode -ne 404) { throw 'Task detail exposed data across personal-list authorization.' }
         $ownerCannotReadPrivate = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($privateListId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck
         if ($ownerCannotReadPrivate.StatusCode -ne 404) { throw "Member accessed another user's personal list." }
         $memberListPage = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/lists/new' -Headers @{ Cookie="householdhub_session=$memberToken" }
@@ -201,19 +268,21 @@ try {
         $memberTaskCsrf = [regex]::Match($memberSharedPage.Content, "action='/lists/$($memberSharedListId.Trim())/tasks'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         $blankTask = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())/tasks" -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$memberTaskCsrf.Groups[1].Value; title='Blank description task'; description=''; priority='2' }
         if ($blankTask.StatusCode -ne 302) { throw 'A task with an optional blank description could not be created.' }
-        $completeCsrf = [regex]::Match($ownerCanReadShared.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/complete'.*?name='csrf' value='([0-9a-f]{64})'")
+        $completeCsrf = [regex]::Match($ownerCanReadShared.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())/complete'.*?name='csrf' value='([0-9a-f]{64})'")
         if (-not $completeCsrf.Success) { throw 'Task completion form omitted CSRF token.' }
-        $completed = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/complete" -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$completeCsrf.Groups[1].Value }
+        $completed = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())/complete" -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$completeCsrf.Groups[1].Value }
         if ($completed.StatusCode -ne 302) { throw 'Shared task could not be completed by a household member.' }
-        $historyCount = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_completions WHERE task_id='$($taskId.Trim())' AND reopened_at IS NULL"
+        $historyCount = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_completions WHERE task_id='$($oneTimeTaskId.Trim())' AND reopened_at IS NULL"
+        $oneTimeDetail = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($oneTimeDetail.Content -notmatch 'Completion history' -or $oneTimeDetail.Content -notmatch 'member@example.test') { throw 'One-time task details omitted completion history or its actor.' }
         $dashboardAfterComplete = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/dashboard' -Headers @{ Cookie="householdhub_session=$sessionToken" }
         if ($historyCount.Trim() -ne '1' -or $dashboardAfterComplete.Content -match 'Take out bins') { throw 'Completion history or dashboard filtering failed.' }
-        $reopenPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
-        $reopenCsrf = [regex]::Match($reopenPage.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/reopen'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
+        $reopenPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        $reopenCsrf = [regex]::Match($reopenPage.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())/reopen'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         if (-not $reopenCsrf.Success) { throw 'Completed task omitted the reopen action.' }
-        $reopened = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/reopen" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$reopenCsrf.Groups[1].Value }
-        $historyTotal = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_completions WHERE task_id='$($taskId.Trim())'"
-        if ($reopened.StatusCode -ne 302 -or $historyTotal.Trim() -ne '1') { throw 'Reopening task discarded or duplicated completion history.' }
+        $reopened = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())/reopen" -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$reopenCsrf.Groups[1].Value }
+        $historyTotal = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_completions WHERE task_id='$($oneTimeTaskId.Trim())'"
+        if ($reopened.StatusCode -ne 302 -or $historyTotal.Trim() -ne '1') { throw "Reopening task failed (HTTP $($reopened.StatusCode), history rows $($historyTotal.Trim()))." }
         $noCsrf = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/lists' -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf='invalid'; name='Should not persist'; description=''; shared='yes' }
         if ($noCsrf.StatusCode -ne 400) { throw 'List mutation accepted an invalid CSRF token.' }
         $standardDenied = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/admin/accounts' -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck

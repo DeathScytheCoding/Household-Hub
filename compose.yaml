@@ -60,6 +60,7 @@ services:
       - ./scripts/migrations/001-authentication.sql:/docker-entrypoint-initdb.d/20-authentication.sql:ro
       - ./scripts/migrations/002-household-accounts.sql:/docker-entrypoint-initdb.d/21-household-accounts.sql:ro
       - ./scripts/migrations/003-household-tasks.sql:/docker-entrypoint-initdb.d/22-household-tasks.sql:ro
+      - ./scripts/migrations/004-task-recurrence.sql:/docker-entrypoint-initdb.d/23-task-recurrence.sql:ro
     networks:
       - backend
     # The official image needs its entrypoint's initial root phase to repair

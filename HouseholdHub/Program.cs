@@ -22,6 +22,7 @@ if (builder.Configuration.GetValue("RequireTrustedProxy", builder.Environment.Is
 var configuredConnection = await GetConnectionStringAsync(builder.Configuration, builder.Environment.IsProduction(), CancellationToken.None);
 builder.Services.AddSingleton(new AuthStore(configuredConnection));
 builder.Services.AddHostedService<AccountPurgeService>();
+builder.Services.AddHostedService<OccurrenceGenerationService>();
 builder.Services.Configure<ForwardedHeadersOptions>(options => trustedProxies.Configure(options));
 builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser>>(_ =>
     new Microsoft.AspNetCore.Identity.PasswordHasher<AppUser>(Microsoft.Extensions.Options.Options.Create(
@@ -162,7 +163,7 @@ app.MapGet("/lists/{id:guid}/tasks/new", async (Guid id, HttpContext ctx, AuthSt
     var list = await store.ListAsync(session, id, ct);
     if (list is null) return Results.NotFound();
     var members = list.IsShared ? await store.ActiveMembersAsync(ct) : [];
-    return Html(ctx, "New task", TaskForm(id, session, members), nav: "lists", session: session);
+    return Html(ctx, "New task", TaskForm(id, session, members, HouseholdTimeZone(app.Configuration)), nav: "lists", session: session);
 });
 
 app.MapPost("/lists", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
@@ -185,13 +186,36 @@ app.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore store,
     var tasks = await store.ListTasksAsync(session, id, ct);
     var zone = HouseholdTimeZone(app.Configuration);
     var members = list.IsShared ? await store.ActiveMembersAsync(ct) : [];
-    var taskForm = TaskForm(id, session, members);
+    var taskForm = TaskForm(id, session, members, HouseholdTimeZone(app.Configuration));
     var showTaskComposer = ctx.Request.Query.ContainsKey("newTask");
     var body = $"<header class='list-heading'><div><p>{(list.IsShared ? "Shared with household" : "Personal list")}</p>{(string.IsNullOrEmpty(list.Description) ? "" : $"<p>{E(list.Description)}</p>")}</div><div class='list-actions'><a class='button-link mobile-add-task' href='/lists/{id}/tasks/new'>Add task</a><a class='button-link desktop-add-task' href='/lists/{id}?newTask=1'>Add task</a></div></header><div class='list-layout'><section class='list-content' aria-label='Tasks'>";
     if (tasks.Count > 0) { body += "<ul class='task-list'>"; foreach (var task in tasks) body += TaskCard(task, session, zone, showCompleted: true, editable: true, shared: list.IsShared, members: members); body += "</ul>"; }
     else body += "<p>No tasks yet.</p>";
     body += $"</section><aside id='task-composer' class='task-composer' {(showTaskComposer ? "" : "hidden")}><h2>New task</h2>{taskForm}</aside></div><details id='list-settings' class='list-settings'><summary>Settings</summary><form method='post' action='/lists/{id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' value='{E(list.Name)}' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'>{E(list.Description)}</textarea></label><button>Save</button></form><form method='post' action='/lists/{id}/delete' onsubmit=\"return confirm('Delete this list and all its tasks?')\"><input type='hidden' name='csrf' value='{session.Csrf}'><button class='danger'>Delete list and its tasks</button></form></details>";
     return Html(ctx, list.Name, body, nav: "lists", session: session);
+});
+
+app.MapGet("/lists/{listId:guid}/tasks/{taskId:guid}", async (Guid listId,Guid taskId,HttpContext ctx,AuthStore store,CancellationToken ct)=>
+{
+    var session=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(session is null)return Results.Redirect("/login");
+    await store.GenerateOccurrencesAsync(ct);
+    var task=await store.TaskAsync(session,listId,taskId,ct);if(task is null)return Results.NotFound();
+    var zone=HouseholdTimeZone(app.Configuration);var body=TaskDetail(task,session,zone);
+    return Html(ctx,"Task details",body,nav:"lists",session:session);
+});
+
+app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/occurrences/{occurrenceId:guid}/complete",async(Guid listId,Guid taskId,Guid occurrenceId,HttpContext ctx,AuthStore store,CancellationToken ct)=>
+{
+    var session=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(session is null)return Results.Redirect("/login");
+    var form=await ctx.Request.ReadFormAsync(ct);if(!ValidCsrf(form,session))return Results.BadRequest("Invalid request.");
+    if(!await store.SetOccurrenceCompletedAsync(session,listId,taskId,occurrenceId,true,ct))return Results.NotFound();return Results.Redirect($"/lists/{listId}/tasks/{taskId}");
+});
+
+app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/occurrences/{occurrenceId:guid}/reopen",async(Guid listId,Guid taskId,Guid occurrenceId,HttpContext ctx,AuthStore store,CancellationToken ct)=>
+{
+    var session=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(session is null)return Results.Redirect("/login");
+    var form=await ctx.Request.ReadFormAsync(ct);if(!ValidCsrf(form,session))return Results.BadRequest("Invalid request.");
+    if(!await store.SetOccurrenceCompletedAsync(session,listId,taskId,occurrenceId,false,ct))return Results.NotFound();return Results.Redirect($"/lists/{listId}/tasks/{taskId}");
 });
 
 app.MapPost("/lists/{id:guid}/tasks", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
@@ -203,13 +227,17 @@ app.MapPost("/lists/{id:guid}/tasks", async (Guid id, HttpContext ctx, AuthStore
     DateTimeOffset? dueAt;
     try { dueAt = ParseDue(form["dueDate"].ToString(), form["dueTime"].ToString(), HouseholdTimeZone(app.Configuration)); }
     catch (ArgumentException) { return Results.BadRequest("Invalid due date or time."); }
+    var schedule=ParseRecurrence(form,HouseholdTimeZone(app.Configuration),dueAt);if(schedule.Error is not null)return Results.BadRequest(schedule.Error);
     Guid? assignee = null;
     if (!string.IsNullOrWhiteSpace(form["assignee"]))
     {
         if (!Guid.TryParse(form["assignee"], out var parsed)) return Results.BadRequest("Invalid assignee.");
         assignee = parsed;
     }
-    if (!await store.CreateTaskAsync(session, id, title, description, dueAt, priority, assignee, form["notifications"] == "yes", ct)) return Results.NotFound();
+    var taskId = await store.CreateTaskAsync(session, id, title, description, dueAt, priority, assignee, form["notifications"] == "yes", ct);
+    if(taskId is null)return Results.NotFound();
+    if(schedule.Rule is not null&&!await store.SetRecurrenceAsync(session,id,taskId.Value,schedule.Rule,ct))return Results.BadRequest("Could not save recurrence.");
+    if(schedule.Rule is null)await store.SeedOneTimeOccurrenceAsync(session,id,taskId.Value,dueAt,HouseholdTimeZone(app.Configuration),ct);
     return Results.Redirect($"/lists/{id}");
 });
 
@@ -238,7 +266,15 @@ app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/edit", async (Guid listId,
         if (!Guid.TryParse(form["assignee"], out var parsed)) return Results.BadRequest("Invalid assignee.");
         assignee = parsed;
     }
+    var task=await store.TaskAsync(session,listId,taskId,ct);if(task is null)return Results.NotFound();
+    var editZone=task.Recurrence is null?HouseholdTimeZone(app.Configuration):TimeZoneInfo.FindSystemTimeZoneById(task.Recurrence.TimeZoneId);
+    var schedule=ParseRecurrence(form,editZone,dueAt,task.Recurrence);
+    if(schedule.Error is not null)return Results.BadRequest(schedule.Error);
     if (!await store.UpdateTaskAsync(session, listId, taskId, title, description, dueAt, priority, form["notifications"] == "yes", assignee, ct)) return Results.NotFound();
+    if(task.Recurrence is null&&schedule.Rule is not null){if(!await store.SetRecurrenceAsync(session,listId,taskId,schedule.Rule,ct))return Results.BadRequest("Could not save recurrence.");}
+    else if(task.Recurrence is not null&&schedule.Rule is null&&!await store.StopRecurrenceAsync(session,listId,taskId,dueAt,HouseholdTimeZone(app.Configuration),ct))return Results.BadRequest("Could not stop recurrence.");
+    else if(task.Recurrence is not null&&schedule.Rule is not null&&(!schedule.Rule.Equals(task.Recurrence)||form["resetAnchor"]=="yes")&&!await store.SetRecurrenceAsync(session,listId,taskId,schedule.Rule,ct,form["resetAnchor"]=="yes"))return Results.BadRequest("Could not save recurrence.");
+    else if(task.Recurrence is null)await store.SeedOneTimeOccurrenceAsync(session,listId,taskId,dueAt,HouseholdTimeZone(app.Configuration),ct);
     return Results.Redirect($"/lists/{listId}");
 });
 
@@ -415,20 +451,70 @@ static DateTimeOffset? ParseDue(string dateText, string timeText, TimeZoneInfo z
 
 static string ListForm(AuthSession session, TimeZoneInfo zone) => $"<p>Due times use {E(zone.Id)}. Create a personal list or make it available to everyone in the household.</p><form method='post' action='/lists'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'></textarea></label><label class='check-label'><input type='checkbox' name='shared' value='yes'><span>Share with household</span></label><button>Create list</button></form>";
 
-static string TaskForm(Guid listId, AuthSession session, IReadOnlyList<(Guid Id, string Email)> members) => $"<form method='post' action='/lists/{listId}/tasks'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' maxlength='200' required autofocus></label><label>Description<textarea name='description' maxlength='4000'></textarea></label><label>Due date<input type='date' name='dueDate'></label><label>Due time<input type='time' name='dueTime'></label><label>Priority<select name='priority'><option value='1'>High</option><option value='2' selected>Normal</option><option value='3'>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes'><span>Show on dashboard (reminders are not sent yet)</span></label>{(members.Count > 0 ? $"<label>Assign to<select name='assignee'><option value=''>Unassigned</option>{string.Join("", members.Select(m => $"<option value='{m.Id}'>{E(m.Email)}</option>"))}</select></label>" : "")}<div class='form-actions'><button>Add task</button><a class='button-link secondary' href='/lists/{listId}'>Cancel</a></div></form>";
+static string TaskForm(Guid listId, AuthSession session, IReadOnlyList<(Guid Id, string Email)> members, TimeZoneInfo zone) => $"<form method='post' action='/lists/{listId}/tasks'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' maxlength='200' required autofocus></label><label>Description<textarea name='description' maxlength='4000'></textarea></label><label>Due date<input type='date' name='dueDate'></label><label>Due time<input type='time' name='dueTime'></label>{RecurrenceFields(null,zone)}<label>Priority<select name='priority'><option value='1'>High</option><option value='2' selected>Normal</option><option value='3'>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes'><span>Show on dashboard (reminders are not sent yet)</span></label>{(members.Count > 0 ? $"<label>Assign to<select name='assignee'><option value=''>Unassigned</option>{string.Join("", members.Select(m => $"<option value='{m.Id}'>{E(m.Email)}</option>"))}</select></label>" : "")}<div class='form-actions'><button>Add task</button><a class='button-link secondary' href='/lists/{listId}'>Cancel</a></div></form>";
+
+static string RecurrenceFields(RecurrenceRule? rule,TimeZoneInfo zone)
+{
+    var freq=rule?.Frequency??"none";var interval=rule?.Interval??1;
+    return $"<fieldset class='recurrence'><legend>Repeat</legend><label>Schedule<select name='recurrence'><option value='none' {Sel(freq,"none")}>Does not repeat</option><option value='daily' {Sel(freq,"daily")}>Daily</option><option value='weekly' {Sel(freq,"weekly")}>Weekly</option><option value='monthly' {Sel(freq,"monthly")}>Monthly</option><option value='yearly' {Sel(freq,"yearly")}>Yearly</option><option value='custom-days' {Sel(freq,"custom-days")}>Every N days</option><option value='custom-weeks' {Sel(freq,"custom-weeks")}>Every N weeks</option><option value='custom-months' {Sel(freq,"custom-months")}>Every N months</option><option value='custom-years' {Sel(freq,"custom-years")}>Every N years</option></select></label><label>Interval<input name='interval' type='number' min='1' max='999' value='{interval}'></label><label>Stop after (optional)<input name='untilDate' type='date' value='{(rule?.UntilDate is null?"":rule.UntilDate.Value.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture))}'></label>{(rule is null?"":$"<label class='check-label'><input type='checkbox' name='resetAnchor' value='yes'><span>Start a new schedule from the edited due date</span></label>")}<p>Uses {E(zone.Id)} calendar time. Monthly dates clamp to that month’s last day.</p></fieldset>";
+}
+static string Sel(string value,string option)=>value==option?"selected":"";
+static (RecurrenceRule? Rule,string? Error) ParseRecurrence(IFormCollection form,TimeZoneInfo zone,DateTimeOffset? due,RecurrenceRule? previous=null)
+{
+    var frequency=form["recurrence"].ToString();if(string.IsNullOrEmpty(frequency))frequency=previous is null?"none":previous.Frequency;
+    if(frequency=="none")return (null,null);
+    var resetAnchor=form["resetAnchor"]=="yes";
+    if(!int.TryParse(form["interval"],NumberStyles.None,CultureInfo.InvariantCulture,out var interval))return(null,"Enter a valid repeat interval.");
+    DateOnly? anchor=null;if(previous is not null&&!resetAnchor)anchor=previous.AnchorDate;else if(due is not null)anchor=DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(due.Value,zone).DateTime);
+    TimeOnly? time=null;if(previous is not null&&!resetAnchor)time=previous.AnchorTime;else if(due is not null){var dt=TimeZoneInfo.ConvertTime(due.Value,zone).DateTime;var tm=TimeOnly.FromDateTime(dt);time=tm==TimeOnly.MinValue?null:tm;}
+    DateOnly? until=null;var raw=form["untilDate"].ToString();if(raw.Length>0){if(!DateOnly.TryParseExact(raw,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var d))return(null,"Invalid recurrence end date.");until=d;}else if(previous is not null)until=previous.UntilDate;
+    var error=Recurrence.Validate(frequency,interval,anchor,time,until);if(error.Length>0)return(null,error);
+    return(new RecurrenceRule(frequency,interval,anchor!.Value,time,zone.Id,until),null);
+}
+
+static string TaskDetail(TaskItem task,AuthSession session,TimeZoneInfo displayZone)
+{
+    var body=$"<p><a href='/lists/{task.ListId}'>Back to {E(task.ListName)}</a></p><section class='task-detail'><h2>{E(task.Title)}</h2><p>{(task.Description.Length==0?"":E(task.Description))}</p><p>Priority {task.Priority}{(task.AssigneeEmail is null?"":$" · Assigned to {E(task.AssigneeEmail)}")}</p><p>Schedule: {E(Recurrence.Describe(task.Recurrence))}{(task.Recurrence is null?"":$" · {E(task.Recurrence.TimeZoneId)}")}</p>";
+    var now=DateTimeOffset.UtcNow;var outstanding=task.Occurrences.Where(o=>o.State=="pending"&&o.DueAt<=now).OrderBy(o=>o.DueAt).ToList();
+    var nextToComplete=task.Occurrences.Where(o=>o.State=="pending").OrderBy(o=>o.DueAt).FirstOrDefault();
+    if(outstanding.Count>0)body+=$"<p class='overdue'>Overdue by {E(Overdue(outstanding[0].DueAt,now,displayZone))}; {outstanding.Count} missed occurrence{(outstanding.Count==1?"":"s")}.</p>";
+    if(task.Occurrences.Count>0)
+    {
+        body+="<h3>Occurrence history</h3><ol class='occurrence-history'>";
+        foreach(var occurrence in task.Occurrences.OrderByDescending(o=>o.DueAt))
+        {
+            var local=TimeZoneInfo.ConvertTime(occurrence.DueAt,TimeZoneInfo.FindSystemTimeZoneById(occurrence.TimeZoneId));var late=occurrence.CompletedAt is not null&&occurrence.CompletedAt>occurrence.DueAt;
+            var action=occurrence.State=="completed"?$"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/occurrences/{occurrence.Id}/reopen'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Reopen this occurrence</button></form>":nextToComplete?.Id==occurrence.Id?$"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/occurrences/{occurrence.Id}/complete'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Complete this occurrence</button></form>":"<span>Pending</span>";
+            body+=$"<li class='{(occurrence.State=="pending"&&occurrence.DueAt<=now?"overdue":"")}'><strong>{E(occurrence.ScheduledDate.ToString("ddd, MMM d yyyy",CultureInfo.InvariantCulture))}{(occurrence.ScheduledTime is null?"":$" · {E(occurrence.ScheduledTime.Value.ToString("h:mm tt",CultureInfo.InvariantCulture))}")}</strong><p>Due in {E(occurrence.TimeZoneId)} · {E(local.ToString("g",CultureInfo.InvariantCulture))} · {(occurrence.State=="completed"?$"Completed {TimeZoneInfo.ConvertTime(occurrence.CompletedAt!.Value,displayZone).ToString("g",CultureInfo.InvariantCulture)} by {E(occurrence.CompletedBy??"Former member")}{(late?" · Late":"")}":"Pending")}{(occurrence.ReopenedAt is null?"":$" · Reopened {TimeZoneInfo.ConvertTime(occurrence.ReopenedAt.Value,displayZone).ToString("g",CultureInfo.InvariantCulture)}")}</p>{action}</li>";
+        }
+        body+="</ol>";
+    }
+    else if(task.DueAt is not null)body+=$"<p>Due {E(TimeZoneInfo.ConvertTime(task.DueAt.Value,displayZone).ToString("g",CultureInfo.InvariantCulture))}</p>";
+    var priorCompletions=task.Completions.Where(c=>!task.Occurrences.Any(o=>o.CompletedAt==c.CompletedAt&&o.CompletedBy==c.CompletedBy)).ToList();
+    if(priorCompletions.Count>0){body+="<h3>Completion history</h3><ol class='occurrence-history'>";foreach(var completion in priorCompletions)body+=$"<li><strong>Completed {TimeZoneInfo.ConvertTime(completion.CompletedAt,displayZone).ToString("g",CultureInfo.InvariantCulture)}</strong><p>By {E(completion.CompletedBy)}{(completion.ReopenedAt is null?"":$" · Reopened {TimeZoneInfo.ConvertTime(completion.ReopenedAt.Value,displayZone).ToString("g",CultureInfo.InvariantCulture)}")}</p></li>";body+="</ol>";}
+    return body+="</section>";
+}
+
+static string Overdue(DateTimeOffset from,DateTimeOffset to,TimeZoneInfo zone)
+{var elapsed=to-from;if(elapsed.TotalDays>=1)return $"{(int)elapsed.TotalDays} day{(elapsed.TotalDays>=2?"s":"")}";if(elapsed.TotalHours>=1)return $"{(int)elapsed.TotalHours} hour{(elapsed.TotalHours>=2?"s":"")}";return $"{Math.Max(1,(int)elapsed.TotalMinutes)} minute(s)";}
 
 static string TaskCard(TaskItem task, AuthSession session, TimeZoneInfo zone, bool showCompleted = false, string? referrer = null, bool editable = false, bool shared = false, IReadOnlyList<(Guid Id, string Email)>? members = null)
 {
-    var completed = task.CompletedAt is not null;
+    var now=DateTimeOffset.UtcNow;var pending=task.Occurrences.Where(o=>o.State=="pending").OrderBy(o=>o.DueAt).ToList();var overdue=pending.Where(o=>o.DueAt<=now).ToList();var completed=task.Recurrence is null?task.CompletedAt is not null:task.Recurrence.Enabled&&pending.Count==0;
     var due = task.DueAt is null ? "No due date" : $"<span class='task-due'>{E(TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("ddd, MMM d", CultureInfo.InvariantCulture))} · <span class='task-time'>{E(TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("h:mm tt", CultureInfo.InvariantCulture))}</span></span>";
-    var form = completed
+    var form = task.Recurrence is not null
+        ? pending.Count==0?"":$"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/occurrences/{pending[0].Id}/complete'><input type='hidden' name='csrf' value='{session.Csrf}'><input type='hidden' name='returnTo' value='{referrer??""}'><button>Complete</button></form>"
+        : completed
         ? $"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/reopen'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Reopen</button></form>"
         : $"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/complete' class='inline'><input type='hidden' name='csrf' value='{session.Csrf}'><input type='hidden' name='returnTo' value='{referrer ?? ""}'><button>Complete</button></form>";
     if (!showCompleted && completed) return "";
-    var edit = editable ? $"<details class='task-edit'><summary class='secondary-button'>Edit</summary><form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' value='{E(task.Title)}' maxlength='200' required></label><label>Description<textarea name='description' maxlength='4000'>{E(task.Description)}</textarea></label><label>Due date<input type='date' name='dueDate' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}'></label><label>Due time<input type='time' name='dueTime' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("HH:mm", CultureInfo.InvariantCulture))}'></label><label>Priority<select name='priority'><option value='1' {(task.Priority == 1 ? "selected" : "")}>High</option><option value='2' {(task.Priority == 2 ? "selected" : "")}>Normal</option><option value='3' {(task.Priority == 3 ? "selected" : "")}>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes' {(task.NotificationsEnabled ? "checked" : "")}><span>Show on dashboard</span></label>{(shared ? $"<label>Assign to<select name='assignee'><option value=''>Unassigned</option>{string.Join("", (members ?? []).Select(m => $"<option value='{m.Id}' {(task.AssigneeId == m.Id ? "selected" : "")}>{E(m.Email)}</option>"))}</select></label>" : "")}<button>Save task</button></form></details>" : "";
-    var date = task.DueAt is null ? "No due date" : E(TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("ddd, MMM d", CultureInfo.InvariantCulture));
-    var time = task.DueAt is null ? "" : E(TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("h:mm tt", CultureInfo.InvariantCulture));
-    return $"<li class='task-row {(completed ? "completed" : "")}'><div class='task-summary'><strong>{E(task.Title)}</strong><p class='task-date'>{date}</p><p class='task-time-line'>{(time.Length == 0 ? "" : $"<span class='task-time'>{time}</span> · ")}Priority {task.Priority}{(task.AssigneeEmail is null ? "" : $" · {E(task.AssigneeEmail)}")}</p>{(task.Description.Length == 0 ? "" : $"<p>{E(task.Description)}</p>")}{(completed ? $"<p>Completed {TimeZoneInfo.ConvertTime(task.CompletedAt!.Value, zone).ToString("g", CultureInfo.InvariantCulture)}</p>" : "")}</div><div class='task-actions'>{form}{edit}</div></li>";
+    var edit = editable ? $"<details class='task-edit'><summary class='secondary-button'>Edit</summary><form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' value='{E(task.Title)}' maxlength='200' required></label><label>Description<textarea name='description' maxlength='4000'>{E(task.Description)}</textarea></label><label>Due date<input type='date' name='dueDate' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}'></label><label>Due time<input type='time' name='dueTime' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, zone).ToString("HH:mm", CultureInfo.InvariantCulture))}'></label>{RecurrenceFields(task.Recurrence,zone)}<label>Priority<select name='priority'><option value='1' {(task.Priority == 1 ? "selected" : "")}>High</option><option value='2' {(task.Priority == 2 ? "selected" : "")}>Normal</option><option value='3' {(task.Priority == 3 ? "selected" : "")}>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes' {(task.NotificationsEnabled ? "checked" : "")}><span>Show on dashboard</span></label>{(shared ? $"<label>Assign to<select name='assignee'><option value=''>Unassigned</option>{string.Join("", (members ?? []).Select(m => $"<option value='{m.Id}' {(task.AssigneeId == m.Id ? "selected" : "")}>{E(m.Email)}</option>"))}</select></label>" : "")}<button>Save task</button></form></details>" : "";
+    var displayDue=task.Recurrence is null?task.DueAt:pending.FirstOrDefault()?.DueAt??task.DueAt;
+    var date = displayDue is null ? "No due date" : E(TimeZoneInfo.ConvertTime(displayDue.Value, zone).ToString("ddd, MMM d", CultureInfo.InvariantCulture));
+    var time = displayDue is null ? "" : E(TimeZoneInfo.ConvertTime(displayDue.Value, zone).ToString("h:mm tt", CultureInfo.InvariantCulture));
+    var count=overdue.Count;var overdueDisplay=count>0?$"<p class='overdue' aria-label='Overdue'>{count} missed occurrence{(count==1?"":"s")} · overdue {Overdue(overdue[0].DueAt,now,zone)}</p>":"";
+    var recurrence=task.Recurrence is null?"":$"<p>{E(Recurrence.Describe(task.Recurrence))}{(pending.Count>0&&pending[0].DueAt>now?$" · Next {TimeZoneInfo.ConvertTime(pending[0].DueAt,zone).ToString("ddd, MMM d",CultureInfo.InvariantCulture)}":"")}</p>";
+    return $"<li class='task-row {(completed ? "completed" : "")} {(count>0?"overdue-row":"")}'><div class='task-summary'><strong><a href='/lists/{task.ListId}/tasks/{task.Id}'>{E(task.Title)}</a></strong><p class='task-date'>{date}</p><p class='task-time-line'>{(time.Length == 0 ? "" : $"<span class='task-time'>{time}</span> · ")}Priority {task.Priority}{(task.AssigneeEmail is null ? "" : $" · {E(task.AssigneeEmail)}")}</p>{recurrence}{overdueDisplay}{(task.Description.Length == 0 ? "" : $"<p>{E(task.Description)}</p>")}{(completed ? $"<p>Completed {TimeZoneInfo.ConvertTime(task.CompletedAt!.Value, zone).ToString("g", CultureInfo.InvariantCulture)}</p>" : "")}</div><div class='task-actions'>{form}{edit}</div></li>";
 }
 
 static bool ValidEmail(string email) => email.Length is > 3 and <= 254 && System.Net.Mail.MailAddress.TryCreate(email, out var parsed) && parsed.Address == email;

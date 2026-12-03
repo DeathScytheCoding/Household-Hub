@@ -1,6 +1,6 @@
 # Sprint Plan: Fixed-Calendar Recurrence and Occurrence History
 
-**Sprint status: Planned.** Backlog item P1-05. Implementation branch: `feat/fixed-calendar-recurrence`, based on `main` after the household lists and one-time tasks merge. The prior sprint is archived at [Household Lists and One-Time Tasks](docs/sprints/household-lists-and-one-time-tasks.md).
+**Sprint status: Complete.** Backlog item P1-05. Implementation branch: `feat/fixed-calendar-recurrence`. The prior sprint is archived at [Household Lists and One-Time Tasks](docs/sprints/household-lists-and-one-time-tasks.md).
 
 ## Starting point
 
@@ -44,3 +44,12 @@ Let members repeat tasks on a fixed local-calendar schedule, complete individual
 - Intentional skip, moving a single occurrence, and per-occurrence snooze are unresolved product choices and are excluded. Completing an occurrence is the only action that clears it; stopping the schedule prevents future occurrences without erasing history.
 - Knowledge-page links and the linked-page picker remain P1-07. The minimal task detail view in this sprint shows recurrence history only.
 - Public deployment remains gated by the deferred host network-isolation and off-host restore checks plus Security Foundations C and D.
+
+## Verification record
+
+- `dotnet build HouseholdHub/HouseholdHub.csproj --no-restore -p:NuGetAudit=false` — passed with 0 warnings and 0 errors.
+- `dotnet test tests/recurrence-checks/HouseholdHub.RecurrenceChecks.csproj --configuration Release --no-restore -p:NuGetAudit=false` — passed, 10 recurrence checks. Covers weekly/daily/custom calendar arithmetic, month-end/leap-year clamping, date-only occurrences, invalid dates, and daylight-saving gaps/overlaps.
+- `dotnet run --project tests/HouseholdHub.AuthorizationChecks.csproj --configuration Release --no-restore -p:NuGetAudit=false` — passed administrator, standard-user, ownership, shared-resource, anonymous, and trusted-proxy checks.
+- `tests/HouseholdHub.Integration.ps1` — passed against a fresh disposable Compose database. Reapplied migrations `001`–`004`; verified invalid anchor rejection, recurring creation, late and early completion, same-ID idempotency, next-date preservation, schedule versioning and immutable prior history, a 300-day restart catch-up over the 250-row batch limit, concurrent generation with unique sequence keys, recurrence stop with history retained, personal/shared access, one-time completion/reopen/detail history, account recovery/purge, CSRF/origin checks, and security headers.
+- Reviewed the task list, detail, and recurrence form in the desktop viewport and at a 390px mobile viewport. The mobile form kept native labeled controls and the detail page exposed only the oldest pending occurrence as actionable.
+- `git diff --check` — passed.
