@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="recurrence-checks/**/*.cs" />
     <ProjectReference Include="../HouseholdHub/HouseholdHub.csproj" />
   </ItemGroup>
 </Project>

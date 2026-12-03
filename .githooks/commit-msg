@@ -1,0 +1,42 @@
+#!/bin/sh
+
+message=$(git stripspace --strip-comments < "$1") || exit 1
+
+printf '%s\n' "$message" | awk '
+function fail(reason) {
+    print "Commit message rejected: " reason > "/dev/stderr"
+    invalid = 1
+}
+NR == 1 {
+    title = $0
+    if (length(title) > 72)
+        fail("title must be 72 characters or fewer")
+    if (title !~ /^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9][a-z0-9-]*\))?: [a-z][^[:cntrl:]]*$/ || title ~ /\.$/)
+        fail("use a Conventional Commit title with a lowercase imperative summary")
+    next
+}
+NR == 2 {
+    if ($0 != "")
+        fail("leave a blank line after the title")
+    next
+}
+{
+    if ($0 !~ /^- [A-Z][A-Za-z]* /)
+        fail("each body line must be a bullet beginning with a past tense verb")
+    else {
+        split($0, words, " ")
+        verb = words[2]
+        if (verb !~ /ed$/ && verb !~ /^(Built|Bought|Brought|Caught|Chose|Did|Found|Got|Had|Kept|Made|Met|Put|Ran|Read|Sent|Set|Sought|Spent|Taught|Took|Wrote)$/)
+            fail("bullet verbs must be past tense (for example: Added, Fixed, Ran, Wrote)")
+    }
+    bullets++
+}
+END {
+    if (NR < 1 || title == "")
+        fail("add a Conventional Commit title")
+    if (bullets < 1)
+        fail("add at least one past tense bullet after a blank line")
+    if (invalid)
+        exit 1
+}
+'
