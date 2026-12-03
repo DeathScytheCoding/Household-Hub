@@ -474,7 +474,7 @@ static (RecurrenceRule? Rule,string? Error) ParseRecurrence(IFormCollection form
 
 static string TaskDetail(TaskItem task,AuthSession session,TimeZoneInfo displayZone)
 {
-    var body=$"<p><a href='/lists/{task.ListId}'>Back to {E(task.ListName)}</a></p><section class='task-detail'><h2>{E(task.Title)}</h2><p>{(task.Description.Length==0?"":E(task.Description))}</p><p>Priority {task.Priority}{(task.AssigneeEmail is null?"":$" · Assigned to {E(task.AssigneeEmail)}")}</p><p>Schedule: {E(Recurrence.Describe(task.Recurrence))}{(task.Recurrence is null?"":$" · {E(task.Recurrence.TimeZoneId)}")}</p>";
+    var body=$"<p><a href='/lists/{task.ListId}'>Back to {E(task.ListName)}</a></p><section class='task-detail'><h2>{E(task.Title)}</h2><p>{(task.Description.Length==0?"":E(task.Description))}</p><p>{PriorityBadge(task.Priority)}{(task.AssigneeEmail is null?"":$" · Assigned to {E(task.AssigneeEmail)}")}</p><p>Schedule: {E(Recurrence.Describe(task.Recurrence))}{(task.Recurrence is null?"":$" · {E(task.Recurrence.TimeZoneId)}")}</p>";
     var now=DateTimeOffset.UtcNow;var outstanding=task.Occurrences.Where(o=>o.State=="pending"&&o.DueAt<=now).OrderBy(o=>o.DueAt).ToList();
     var nextToComplete=task.Occurrences.Where(o=>o.State=="pending").OrderBy(o=>o.DueAt).FirstOrDefault();
     if(outstanding.Count>0)body+=$"<p class='overdue'>Overdue by {E(Overdue(outstanding[0].DueAt,now,displayZone))}; {outstanding.Count} missed occurrence{(outstanding.Count==1?"":"s")}.</p>";
@@ -514,8 +514,15 @@ static string TaskCard(TaskItem task, AuthSession session, TimeZoneInfo zone, bo
     var time = displayDue is null ? "" : E(TimeZoneInfo.ConvertTime(displayDue.Value, zone).ToString("h:mm tt", CultureInfo.InvariantCulture));
     var count=overdue.Count;var overdueDisplay=count>0?$"<p class='overdue' aria-label='Overdue'>{count} missed occurrence{(count==1?"":"s")} · overdue {Overdue(overdue[0].DueAt,now,zone)}</p>":"";
     var recurrence=task.Recurrence is null?"":$"<p>{E(Recurrence.Describe(task.Recurrence))}{(pending.Count>0&&pending[0].DueAt>now?$" · Next {TimeZoneInfo.ConvertTime(pending[0].DueAt,zone).ToString("ddd, MMM d",CultureInfo.InvariantCulture)}":"")}</p>";
-    return $"<li class='task-row {(completed ? "completed" : "")} {(count>0?"overdue-row":"")}'><div class='task-summary'><strong><a href='/lists/{task.ListId}/tasks/{task.Id}'>{E(task.Title)}</a></strong><p class='task-date'>{date}</p><p class='task-time-line'>{(time.Length == 0 ? "" : $"<span class='task-time'>{time}</span> · ")}Priority {task.Priority}{(task.AssigneeEmail is null ? "" : $" · {E(task.AssigneeEmail)}")}</p>{recurrence}{overdueDisplay}{(task.Description.Length == 0 ? "" : $"<p>{E(task.Description)}</p>")}{(completed ? $"<p>Completed {TimeZoneInfo.ConvertTime(task.CompletedAt!.Value, zone).ToString("g", CultureInfo.InvariantCulture)}</p>" : "")}</div><div class='task-actions'>{form}{edit}</div></li>";
+    return $"<li class='task-row {(completed ? "completed" : "")} {(count>0?"overdue-row":"")}'><div class='task-summary'><strong><a href='/lists/{task.ListId}/tasks/{task.Id}'>{E(task.Title)}</a></strong><p class='task-date'>{date}</p><p class='task-time-line'>{(time.Length == 0 ? "" : $"<span class='task-time'>{time}</span> · ")}{PriorityBadge(task.Priority)}{(task.AssigneeEmail is null ? "" : $" · {E(task.AssigneeEmail)}")}</p>{recurrence}{overdueDisplay}{(task.Description.Length == 0 ? "" : $"<p>{E(task.Description)}</p>")}{(completed ? $"<p>Completed {TimeZoneInfo.ConvertTime(task.CompletedAt!.Value, zone).ToString("g", CultureInfo.InvariantCulture)}</p>" : "")}</div><div class='task-actions'>{form}{edit}</div></li>";
 }
+
+static string PriorityBadge(int priority) => priority switch
+{
+    1 => "<span class='priority-badge priority-high' aria-label='Priority: High'>High</span>",
+    2 => "<span class='priority-badge priority-normal' aria-label='Priority: Normal'>Normal</span>",
+    _ => "<span class='priority-badge priority-low' aria-label='Priority: Low'>Low</span>"
+};
 
 static bool ValidEmail(string email) => email.Length is > 3 and <= 254 && System.Net.Mail.MailAddress.TryCreate(email, out var parsed) && parsed.Address == email;
 
