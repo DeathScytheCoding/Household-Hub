@@ -11,4 +11,4 @@ foreach ($name in @('001-authentication.sql', '002-household-accounts.sql', '003
     docker exec $databaseId psql --username householdhub --dbname householdhub --set=ON_ERROR_STOP=1 --file="/tmp/$name"
     if ($LASTEXITCODE -ne 0) { throw "Migration $name failed." }
 }
-Write-Host 'Authentication, household account, task, and recurrence schemas are initialized. The app detects changes on the next request.'
+Write-Host 'Authentication, household account, task, recurrence, and reminder schemas are initialized. The app detects changes on the next request.'

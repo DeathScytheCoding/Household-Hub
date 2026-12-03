@@ -83,10 +83,10 @@ public sealed class AuthStore(string? connectionString)
         try
         {
             await using var c = await OpenAsync(ct);
-            await using var cmd = new NpgsqlCommand("SELECT to_regclass('householdhub.users') IS NOT NULL AND to_regclass('householdhub.sessions') IS NOT NULL AND to_regclass('householdhub.task_lists') IS NOT NULL AND to_regclass('householdhub.task_occurrences') IS NOT NULL AND to_regclass('householdhub.task_occurrence_events') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='task_recurrences' AND column_name='sequence_offset')", c);
+            await using var cmd = new NpgsqlCommand("SELECT to_regclass('householdhub.users') IS NOT NULL AND to_regclass('householdhub.sessions') IS NOT NULL AND to_regclass('householdhub.task_lists') IS NOT NULL AND to_regclass('householdhub.task_occurrences') IS NOT NULL AND to_regclass('householdhub.task_occurrence_events') IS NOT NULL AND to_regclass('householdhub.task_reminders') IS NOT NULL AND to_regclass('householdhub.push_devices') IS NOT NULL AND to_regclass('householdhub.push_deliveries') IS NOT NULL AND to_regclass('householdhub.push_delivery_items') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='task_recurrences' AND column_name='sequence_offset') AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='tasks' AND column_name='created_by') AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='tasks' AND column_name='reminder_offset_minutes') AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='users' AND column_name='notification_time_zone')", c);
             return (bool)(await cmd.ExecuteScalarAsync(ct) ?? false);
         }
-        catch (PostgresException) { return false; }
+        catch (NpgsqlException) { return false; }
     }
 
     public async Task<bool> HasAdministratorAsync(CancellationToken ct)
@@ -588,11 +588,22 @@ public sealed class ReminderPushDeliveryService(AuthStore store,WebPushSender se
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer=new PeriodicTimer(TimeSpan.FromMinutes(1));
+        while(!stoppingToken.IsCancellationRequested&&!await store.SchemaReadyAsync(stoppingToken))
+        {
+            logger.LogInformation("Reminder schema is not ready; delivery will resume after migrations are applied.");
+            try{await timer.WaitForNextTickAsync(stoppingToken);}catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){return;}
+        }
         try{await store.MarkInterruptedPushAttemptsAsync(stoppingToken);}catch(Exception ex) when(ex is not OperationCanceledException){logger.LogError(ex,"Could not reconcile interrupted push attempts.");}
         while(!stoppingToken.IsCancellationRequested)
         {
             try
             {
+                if(!await store.SchemaReadyAsync(stoppingToken))
+                {
+                    logger.LogInformation("Reminder schema is not ready; delivery will resume after migrations are applied.");
+                    await timer.WaitForNextTickAsync(stoppingToken);
+                    continue;
+                }
                 if(!sender.IsConfigured){await timer.WaitForNextTickAsync(stoppingToken);continue;}
                 await store.PreparePushDeliveriesAsync(stoppingToken);
                 for(var processed=0;processed<100;processed++)
