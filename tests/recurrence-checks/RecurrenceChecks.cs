@@ -1,7 +1,89 @@
 using Xunit;
+using System.Reflection;
+using System.Text;
 
 public sealed class RecurrenceChecks
 {
+    [Fact]
+    public void WebPushEncryptionMatchesRfc8291TestVector()
+    {
+        static byte[] B64(string value)=>Convert.FromBase64String(value.Replace('-','+').Replace('_','/')+new string('=',(4-value.Length%4)%4));
+        var uaPublic=B64("BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4");
+        var asPublic=B64("BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8");
+        var method=typeof(WebPushSender).GetMethod("Encrypt",BindingFlags.NonPublic|BindingFlags.Static)!;
+        var encrypted=(byte[])method.Invoke(null,[Encoding.ASCII.GetBytes("When I grow up, I want to be a watermelon"),uaPublic,B64("BTBZMqHH6r4Tts7J_aSIgg"),B64("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"),asPublic,B64("DGv6ra1nlYgDCS1FRnbzlw")])!;
+        var expected=B64("DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN");
+        Assert.Equal(expected,encrypted);
+    }
+
+    [Fact]
+    public void VapidAuthorizationSignsAudienceAndMatchesConfiguredPublicKey()
+    {
+        using var key=System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var parameters=key.ExportParameters(false);var raw=new byte[65];raw[0]=4;
+        Buffer.BlockCopy(parameters.Q.X!,0,raw,1,32);Buffer.BlockCopy(parameters.Q.Y!,0,raw,33,32);
+        static string B64Url(byte[] value)=>Convert.ToBase64String(value).TrimEnd('=').Replace('+','-').Replace('/','_');
+        static byte[] Decode(string value)=>Convert.FromBase64String(value.Replace('-','+').Replace('_','/')+new string('=',(4-value.Length%4)%4));
+        var sign=typeof(WebPushSender).GetMethod("CreateVapidAuthorization",BindingFlags.NonPublic|BindingFlags.Static)!;
+        var authorization=(string)sign.Invoke(null,["https://push.services.mozilla.com/send/token",Convert.ToBase64String(key.ExportPkcs8PrivateKey()),B64Url(raw),"mailto:owner@example.test"])!;
+        var jwt=authorization["vapid t=".Length..].Split(", k=")[0].Split('.');
+        Assert.Equal(3,jwt.Length);
+        Assert.True(key.VerifyData(Encoding.ASCII.GetBytes(jwt[0]+"."+jwt[1]),Decode(jwt[2]),System.Security.Cryptography.HashAlgorithmName.SHA256,System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+        using var claims=System.Text.Json.JsonDocument.Parse(Decode(jwt[1]));
+        Assert.Equal("https://push.services.mozilla.com",claims.RootElement.GetProperty("aud").GetString());
+        Assert.True(claims.RootElement.GetProperty("exp").GetInt64()>DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        Assert.Contains(B64Url(raw),authorization,StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void QuietHoursSameDayDefersToEnd()
+    {
+        var zone=TimeZoneInfo.Utc;
+        var due=new DateTimeOffset(2025,1,1,22,0,0,TimeSpan.Zero);
+        Assert.Equal(new DateTimeOffset(2025,1,2,7,0,0,TimeSpan.Zero),
+            ReminderTiming.DeferForQuietHours(due,new TimeOnly(21,0),new TimeOnly(7,0),zone));
+    }
+
+    [Fact]
+    public void DateOnlyReminderInDstGapMovesToFirstValidTime()
+    {
+        var zone=TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+        Assert.Equal(new DateTimeOffset(2025,3,9,7,0,0,TimeSpan.Zero),ReminderTiming.ResolveLocalReminder(new DateTime(2025,3,9,2,30,0),zone));
+    }
+
+    [Fact]
+    public void DateOnlyReminderInDstOverlapUsesEarlierInstant()
+    {
+        var zone=TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+        Assert.Equal(new DateTimeOffset(2025,11,2,5,30,0,TimeSpan.Zero),ReminderTiming.ResolveLocalReminder(new DateTime(2025,11,2,1,30,0),zone));
+    }
+
+    [Fact]
+    public void DateOnlyReminderUsesConfiguredTimeAndOffsetInScheduleZone()
+    {
+        var zone=TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+        Assert.Equal(new DateTimeOffset(2025,6,1,11,30,0,TimeSpan.Zero),ReminderTiming.Schedule(new DateOnly(2025,6,2),null,new TimeOnly(7,30),1440,zone));
+        Assert.Equal(new DateTimeOffset(2025,6,2,13,0,0,TimeSpan.Zero),ReminderTiming.Schedule(new DateOnly(2025,6,2),new TimeOnly(10,0),null,60,zone));
+        Assert.Equal(new DateTimeOffset(2025,6,2,13,0,0,TimeSpan.Zero),ReminderTiming.Schedule(new DateOnly(2025,6,2),null,null,0,zone));
+    }
+
+    [Fact]
+    public void QuietHoursOvernightDefersMorningReminderToTodaysEnd()
+    {
+        var due=new DateTimeOffset(2025,1,2,6,0,0,TimeSpan.Zero);
+        Assert.Equal(new DateTimeOffset(2025,1,2,7,0,0,TimeSpan.Zero),
+            ReminderTiming.DeferForQuietHours(due,new TimeOnly(21,0),new TimeOnly(7,0),TimeZoneInfo.Utc));
+    }
+
+    [Fact]
+    public void QuietHoursEndInDstGapMovesToFirstValidTime()
+    {
+        var zone=TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+        var due=new DateTimeOffset(2025,3,9,6,0,0,TimeSpan.Zero);
+        Assert.Equal(new DateTimeOffset(2025,3,9,7,0,0,TimeSpan.Zero),
+            ReminderTiming.DeferForQuietHours(due,new TimeOnly(1,0),new TimeOnly(2,30),zone));
+    }
+
     [Fact]
     public void MonthlyThirtyFirstClampsWithoutDrifting()
     {

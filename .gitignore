@@ -5,6 +5,7 @@
 secrets/
 backups/
 .env
+.env.vapid
 .nuget/
 .tmp/
 __pycache__/

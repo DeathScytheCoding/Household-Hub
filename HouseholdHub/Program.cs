@@ -23,6 +23,8 @@ var configuredConnection = await GetConnectionStringAsync(builder.Configuration,
 builder.Services.AddSingleton(new AuthStore(configuredConnection));
 builder.Services.AddHostedService<AccountPurgeService>();
 builder.Services.AddHostedService<OccurrenceGenerationService>();
+builder.Services.AddHttpClient<WebPushSender>(client => client.Timeout=TimeSpan.FromSeconds(20)).ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler{AllowAutoRedirect=false});
+builder.Services.AddHostedService<ReminderPushDeliveryService>();
 builder.Services.Configure<ForwardedHeadersOptions>(options => trustedProxies.Configure(options));
 builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser>>(_ =>
     new Microsoft.AspNetCore.Identity.PasswordHasher<AppUser>(Microsoft.Extensions.Options.Options.Create(
@@ -42,7 +44,7 @@ app.Use(async (context, next) =>
     context.Response.Headers["X-Frame-Options"] = "DENY";
     // no-referrer makes browser form POSTs send Origin: null, which fails the origin check below.
     context.Response.Headers["Referrer-Policy"] = "same-origin";
-    context.Response.Headers["Content-Security-Policy"] = $"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+    context.Response.Headers["Content-Security-Policy"] = $"default-src 'none'; script-src 'nonce-{nonce}' 'self'; style-src 'self' 'nonce-{nonce}'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
     if (HttpMethods.IsPost(context.Request.Method))
     {
         var origin = context.Request.Headers.Origin.ToString();
@@ -76,11 +78,12 @@ app.MapGet("/health/ready", async (AuthStore store, CancellationToken ct) =>
     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
     catch { return Results.Json(new { status = "degraded", database = "unavailable" }, statusCode: 503); }
 });
-app.MapGet("/app.css", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "app.css"), "text/css; charset=utf-8"));
-app.MapGet("/manifest.webmanifest", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "manifest.webmanifest"), "application/manifest+json"));
-app.MapGet("/icon.svg", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon.svg"), "image/svg+xml"));
-app.MapGet("/icon-192.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-192.png"), "image/png"));
-app.MapGet("/icon-512.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-512.png"), "image/png"));
+app.MapGet("/app.css", (HttpContext ctx) => RevalidatingStaticFile(ctx,"app.css","text/css; charset=utf-8"));
+app.MapGet("/manifest.webmanifest", (HttpContext ctx) => RevalidatingStaticFile(ctx,"manifest.webmanifest","application/manifest+json"));
+app.MapGet("/sw.js", (HttpContext ctx) => RevalidatingStaticFile(ctx,"sw.js","text/javascript; charset=utf-8"));
+app.MapGet("/icon.svg", (HttpContext ctx) => RevalidatingStaticFile(ctx,"icon.svg","image/svg+xml"));
+app.MapGet("/icon-192.png", (HttpContext ctx) => RevalidatingStaticFile(ctx,"icon-192.png","image/png"));
+app.MapGet("/icon-512.png", (HttpContext ctx) => RevalidatingStaticFile(ctx,"icon-512.png","image/png"));
 
 app.MapGet("/", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
@@ -121,7 +124,9 @@ app.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, CancellationTo
     var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime);
     var lists = await store.ListsAsync(session, ct);
     var tasks = await store.DashboardTasksAsync(session, today, zone, ct);
+    var reminders=await store.DueRemindersAsync(session,ct);
     var body = "<section class='welcome'><p class='eyebrow'>YOUR HOUSEHOLD, IN VIEW</p><h2>Tasks that need attention.</h2><p>Keep the next step clear for everyone in your household.</p><a class='primary' href='/lists'>Open your lists</a></section>";
+    if(reminders.Count>0)body+="<section class='task-section'><h2>Reminders</h2><ul>"+string.Join("",reminders.Select(r=>$"<li>{(r.Read?"<s>":"")}{System.Net.WebUtility.HtmlEncode(r.Title)} — {System.Net.WebUtility.HtmlEncode(r.ListName)}{(r.Read?"</s>":"")} <a href='/lists/{r.ListId}/tasks/{r.TaskId}'>Open task</a>"+(r.Read?"":"<form method='post' action='/reminders/read'><input type='hidden' name='csrf' value='"+session.Csrf+"'><input type='hidden' name='id' value='"+r.Id+"'><button>Mark read</button></form>")+"</li>"))+"</ul></section>";
     if (lists.Count == 0) body += $"<section class='next'><h2>Start with a list</h2><p>Create a personal list for yourself or a shared list for the household.</p><a class='primary' href='/lists/new'>Create a list</a></section>";
     if (tasks.Count > 0)
     {
@@ -228,13 +233,15 @@ app.MapPost("/lists/{id:guid}/tasks", async (Guid id, HttpContext ctx, AuthStore
     try { dueAt = ParseDue(form["dueDate"].ToString(), form["dueTime"].ToString(), HouseholdTimeZone(app.Configuration)); }
     catch (ArgumentException) { return Results.BadRequest("Invalid due date or time."); }
     var schedule=ParseRecurrence(form,HouseholdTimeZone(app.Configuration),dueAt);if(schedule.Error is not null)return Results.BadRequest(schedule.Error);
+    if(!TryReminderOffset(form["reminderOffset"].ToString(),out var reminderOffset))return Results.BadRequest("Choose a supported reminder time.");
+    if(!TryReminderLocalTime(form["reminderLocalTime"].ToString(),out var reminderLocalTime))return Results.BadRequest("Choose a valid local reminder time.");
     Guid? assignee = null;
     if (!string.IsNullOrWhiteSpace(form["assignee"]))
     {
         if (!Guid.TryParse(form["assignee"], out var parsed)) return Results.BadRequest("Invalid assignee.");
         assignee = parsed;
     }
-    var taskId = await store.CreateTaskAsync(session, id, title, description, dueAt, priority, assignee, form["notifications"] == "yes", ct);
+    var taskId = await store.CreateTaskAsync(session, id, title, description, dueAt, priority, assignee, form["notifications"] == "yes", reminderOffset, reminderLocalTime, ct);
     if(taskId is null)return Results.NotFound();
     if(schedule.Rule is not null&&!await store.SetRecurrenceAsync(session,id,taskId.Value,schedule.Rule,ct))return Results.BadRequest("Could not save recurrence.");
     if(schedule.Rule is null)await store.SeedOneTimeOccurrenceAsync(session,id,taskId.Value,dueAt,HouseholdTimeZone(app.Configuration),ct);
@@ -275,9 +282,11 @@ app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/edit", async (Guid listId,
     var resetAnchor=task.Recurrence is {Enabled:false}||(task.Recurrence is {Enabled:true}&&scope=="future"&&dateTimeChanged);
     var schedule=ParseRecurrence(form,editZone,dueAt,task.Recurrence,resetAnchor);
     if(schedule.Error is not null)return Results.BadRequest(schedule.Error);
+    if(!TryReminderOffset(form["reminderOffset"].ToString(),out var reminderOffset))return Results.BadRequest("Choose a supported reminder time.");
+    if(!TryReminderLocalTime(form["reminderLocalTime"].ToString(),out var reminderLocalTime))return Results.BadRequest("Choose a valid local reminder time.");
     if(task.Recurrence is {Enabled:true}&&scope=="occurrence"&&dateTimeChanged&&schedule.Rule is not null&&!schedule.Rule.Equals(task.Recurrence))return Results.BadRequest("To change the recurrence schedule along with the date/time, choose this and future occurrences.");
     var updateOneOccurrence=task.Recurrence is {Enabled:true}&&scope=="occurrence"&&dateTimeChanged;
-    if (!await store.UpdateTaskAsync(session, listId, taskId, title, description, dueAt, priority, form["notifications"] == "yes", assignee, updateOneOccurrence, editZone, ct)) return Results.NotFound();
+    if (!await store.UpdateTaskAsync(session, listId, taskId, title, description, dueAt, priority, form["notifications"] == "yes", reminderOffset, reminderLocalTime, assignee, updateOneOccurrence, editZone, ct)) return Results.NotFound();
     if(task.Recurrence is null&&schedule.Rule is not null){if(!await store.SetRecurrenceAsync(session,listId,taskId,schedule.Rule,ct))return Results.BadRequest("Could not save recurrence.");}
     else if(task.Recurrence is not null&&schedule.Rule is null&&!await store.StopRecurrenceAsync(session,listId,taskId,dueAt,ct))return Results.BadRequest("Could not stop recurrence.");
     else if(task.Recurrence is not null&&schedule.Rule is not null&&!schedule.Rule.Equals(task.Recurrence)&&!await store.SetRecurrenceAsync(session,listId,taskId,schedule.Rule,ct,resetAnchor))return Results.BadRequest("Could not save recurrence.");
@@ -338,14 +347,48 @@ app.MapPost("/login", async (HttpContext ctx, AuthStore store, Microsoft.AspNetC
     return Results.Redirect("/dashboard");
 }).RequireRateLimiting("login");
 
-app.MapGet("/account", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+app.MapGet("/account", async (HttpContext ctx, AuthStore store, WebPushSender pushSender, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
     var message = $"<p>Signed in as {System.Net.WebUtility.HtmlEncode(session.Email)} ({System.Net.WebUtility.HtmlEncode(session.Role)}).</p>";
-    var forms = "<form method='post' action='/account/password'><input type='hidden' name='csrf' value='" + session.Csrf + "'><h2>Change password</h2><label>Current password <input name='currentPassword' type='password' maxlength='256' required autocomplete='current-password'></label><label>New password <input name='newPassword' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Change password and sign out other sessions</button></form><form method='post' action='/logout'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out</button></form>";
-    if (!HouseholdAuthorization.CanManageHousehold(session)) return Html(ctx, "Account", message + "<p>Standard user access.</p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='"+session.Csrf+"'><button>Sign out all devices</button></form>", nav: "account", session: session);
-    return Html(ctx, "Administrator account", message + "<p>Administrator access.</p><p><a href='/admin/accounts'>Manage household accounts</a></p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='"+session.Csrf+"'><button>Sign out all devices</button></form>", nav: "account", session: session);
+    var reminders=await store.DueRemindersAsync(session,ct);
+    var reminderHtml="<section><h2>Task reminders</h2><ul>"+string.Join("",reminders.Select(r=>$"<li>{System.Net.WebUtility.HtmlEncode(r.Title)} — {System.Net.WebUtility.HtmlEncode(r.ListName)} <a href='/lists/{r.ListId}/tasks/{r.TaskId}'>Open task</a></li>"))+"</ul></section>";
+    var devices=await store.PushDevicesAsync(session.UserId,ct);
+    var quietHours=await store.QuietHoursAsync(session.UserId,ct);
+    var vapidKey=builder.Configuration["VapidPublicKey"]??"";
+    var pushConfigured=pushSender.IsConfigured&&ValidPushKey(vapidKey,65,true);
+    var vapidKeyJs=System.Text.Json.JsonSerializer.Serialize(vapidKey);
+    var deviceHtml="<section><h2>Push devices</h2><p id='push-state' aria-live='polite'>"+System.Net.WebUtility.HtmlEncode(devices.Count+" device(s) registered")+"</p><p id='local-permission'>Notification permission on this device: checking…</p>"+(pushConfigured?"":"<p>Push delivery is not configured on this server.</p>")+"<button type='button' id='enable-push' "+(!pushConfigured?"disabled":"")+">Enable on this device</button><ul>"+string.Join("",devices.Select(d=>$"<li><strong>{System.Net.WebUtility.HtmlEncode(d.Status)}</strong>; registered {d.Created:u}; last push attempt {(d.LastAttempt is null?"never":d.LastAttempt.Value.ToString("u",CultureInfo.InvariantCulture))}{(string.IsNullOrWhiteSpace(d.Error)?"":$"; {System.Net.WebUtility.HtmlEncode(d.Error)}")}<form method='post' action='/account/push/remove'><input type='hidden' name='csrf' value='{session.Csrf}'><input type='hidden' name='id' value='{d.Id}'><button>Remove device</button></form></li>"))+"</ul><p>“Push service accepted” means the provider accepted the message; it does not confirm that this device displayed it.</p></section>";
+    var forms = "<form method='post' action='/account/quiet-hours'><input type='hidden' name='csrf' value='" + session.Csrf + "'><h2>Quiet hours</h2><p>Times use the household timezone.</p><label>Start<input type='time' name='start' value='"+(quietHours.Start?.ToString("HH:mm",CultureInfo.InvariantCulture)??"")+"'></label><label>End<input type='time' name='end' value='"+(quietHours.End?.ToString("HH:mm",CultureInfo.InvariantCulture)??"")+"'></label><button>Save quiet hours</button></form><form method='post' action='/account/password'><input type='hidden' name='csrf' value='" + session.Csrf + "'><h2>Change password</h2><label>Current password <input name='currentPassword' type='password' maxlength='256' required autocomplete='current-password'></label><label>New password <input name='newPassword' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Change password and sign out other sessions</button></form><form method='post' action='/logout'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out</button></form>";
+    var pushScript="<script nonce='"+ctx.Items["CspNonce"]+"'>const b=document.getElementById('enable-push'),m=document.getElementById('push-state'),perm=document.getElementById('local-permission');if(perm)perm.textContent='Notification permission on this device: '+('Notification'in window?Notification.permission:'unavailable');if(b&&!b.disabled)b.addEventListener('click',async()=>{try{if(!isSecureContext||!('serviceWorker'in navigator)||!('PushManager'in window))throw Error('Push is unavailable in this browser or context.');const permission=await Notification.requestPermission();if(permission!=='granted')throw Error('Notification permission was not granted.');const s=await navigator.serviceWorker.register('/sw.js');const key=Uint8Array.from(atob("+vapidKeyJs+".replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const p=await s.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});const r=await fetch('/account/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':'"+session.Csrf+"'},body:JSON.stringify(p)});if(!r.ok)throw Error('Server could not save this subscription.');m.textContent='Permission granted; this device subscription was saved.';if(perm)perm.textContent='Notification permission on this device: '+Notification.permission;}catch(e){m.textContent=e.message;}});</script>";
+    if (!HouseholdAuthorization.CanManageHousehold(session)) return Html(ctx, "Account", message + "<p>Standard user access.</p>" + reminderHtml + deviceHtml + forms + pushScript + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='"+session.Csrf+"'><button>Sign out all devices</button></form>", nav: "account", session: session);
+    return Html(ctx, "Administrator account", message + "<p>Administrator access.</p><p><a href='/admin/accounts'>Manage household accounts</a></p>" + reminderHtml + deviceHtml + forms + pushScript + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='"+session.Csrf+"'><button>Sign out all devices</button></form>", nav: "account", session: session);
+});
+
+app.MapPost("/account/push/subscribe",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{
+ var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(s is null)return Results.Unauthorized();
+ if(ctx.Request.Headers["X-CSRF-Token"]!=s.Csrf)return Results.BadRequest("Invalid request.");
+ using var doc=await System.Text.Json.JsonDocument.ParseAsync(ctx.Request.Body,cancellationToken:ct);var root=doc.RootElement;
+ if(!root.TryGetProperty("endpoint",out var ep)||!Uri.TryCreate(ep.GetString(),UriKind.Absolute,out var endpoint)||!IsAllowedPushEndpoint(endpoint)||!root.TryGetProperty("keys",out var keys)||!keys.TryGetProperty("p256dh",out var p)||!keys.TryGetProperty("auth",out var a))return Results.BadRequest("Invalid subscription.");
+ if(!ValidPushKey(p.GetString(),65,true)||!ValidPushKey(a.GetString(),16,false))return Results.BadRequest("Invalid subscription keys.");
+ if(await store.SavePushDeviceAsync(s.UserId,endpoint.ToString(),p.GetString()!,a.GetString()!,ct) is null)return Results.Conflict("This push endpoint is already registered to another account.");return Results.Ok();
+});
+app.MapPost("/account/push/remove",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(s is null)return Results.Redirect("/login");var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s.Csrf||!Guid.TryParse(f["id"],out var id))return Results.BadRequest();await store.RemovePushDeviceAsync(s.UserId,id,ct);return Results.Redirect("/account");});
+
+app.MapPost("/account/quiet-hours",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{
+ var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(s is null)return Results.Redirect("/login");
+ var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s.Csrf)return Results.BadRequest();
+ TimeOnly? start=TimeOnly.TryParse(f["start"],out var a)?a:null;TimeOnly? end=TimeOnly.TryParse(f["end"],out var b)?b:null;
+ if(start.HasValue!=end.HasValue)return Results.BadRequest("Provide both quiet-hours times or leave both blank.");
+ if(start.HasValue&&start==end)return Results.BadRequest("Quiet-hours start and end must be different.");
+ var quietZone=HouseholdTimeZone(app.Configuration);var quietZoneId=TimeZoneInfo.TryConvertWindowsIdToIanaId(quietZone.Id,out var ianaZone)?ianaZone:quietZone.Id;
+ await store.SetQuietHoursAsync(s.UserId,start,end,quietZoneId,ct);return Results.Redirect("/account");
+});
+app.MapPost("/reminders/read",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{
+ var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(s is null)return Results.Redirect("/login");
+ var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s.Csrf||!Guid.TryParse(f["id"],out var id))return Results.BadRequest();
+ await store.MarkReminderReadAsync(s.UserId,id,ct);return Results.Redirect(ctx.Request.Headers.Referer.ToString().StartsWith("/account",StringComparison.Ordinal)?"/account":"/dashboard");
 });
 
 app.MapGet("/admin/accounts", async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{
@@ -401,13 +444,16 @@ app.Run();
 
 static IResult Html(HttpContext context, string title, string body, int status = 200, string? nav = null, AuthSession? session = null)
 {
+    if(session is not null)context.Response.Headers.CacheControl="no-store";
     var safeTitle = System.Net.WebUtility.HtmlEncode(title);
     var nonce = context.Items["CspNonce"];
     var shell = session is null ? "" : $"<a class='skip' href='#main'>Skip to content</a><aside class='sidebar'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><nav aria-label='Main navigation'>{NavLink("/dashboard", "Dashboard", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Household accounts", nav == "admin") : "")}</nav><div class='side-foot'>A little more in order.</div></aside><header class='mobile-head'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><a href='/account'>Your account</a></header>";
     var mobileNav = session is null ? "" : $"<nav class='mobile-nav' aria-label='Main navigation'>{NavLink("/dashboard", "Home", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Members", nav == "admin") : "")}</nav>";
     var logout = session is null ? "" : $"<form class='logout' method='post' action='/logout'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Sign out</button></form>";
     var mainClass = session is null ? "public" : "app-main";
-    var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='/app.css'><title>{safeTitle} · Household Hub</title></head><body>{shell}<div class='{mainClass}'><header class='topbar'><span>HOUSEHOLD HUB <span class='slash'>/</span> {safeTitle}</span>{logout}</header><main id='main' tabindex='-1'><h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}}});</script></body></html>";
+    var updateUi=session is null?"":"<div id='app-update' role='status' hidden><span>Update available</span> <button type='button' id='app-reload'>Reload</button></div>";
+    var updateScript=session is null?"":$"<script nonce='{nonce}'>if('serviceWorker'in navigator){{let waiting=null;const banner=document.getElementById('app-update');function show(w){{waiting=w;banner.hidden=false;}}navigator.serviceWorker.register('/sw.js',{{updateViaCache:'none'}}).then(r=>{{if(r.waiting)show(r.waiting);r.addEventListener('updatefound',()=>{{const w=r.installing;w.addEventListener('statechange',()=>{{if(w.state==='installed'&&navigator.serviceWorker.controller)show(w);}});}});const check=()=>r.update().catch(()=>{{}});document.addEventListener('visibilitychange',()=>{{if(!document.hidden)check();}});setInterval(check,3600000);}});document.getElementById('app-reload').addEventListener('click',()=>{{if(waiting){{waiting.postMessage('ACTIVATE');navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{{once:true}});}}else location.reload();}});}};</script>";
+    var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='/app.css'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateUi}<div class='{mainClass}'><header class='topbar'><span>HOUSEHOLD HUB <span class='slash'>/</span> {safeTitle}</span>{logout}</header><main id='main' tabindex='-1'><h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]')){{var reminderFields=e.target.form.querySelector('[data-reminder-fields]');if(reminderFields)reminderFields.hidden=!e.target.checked;}}}});</script>{updateScript}</body></html>";
     return Results.Content(page, "text/html; charset=utf-8", statusCode: status);
 }
 
@@ -432,6 +478,7 @@ static bool TryOptionalText(string input, int max, out string value)
 }
 
 static string E(string value) => System.Net.WebUtility.HtmlEncode(value);
+static IResult RevalidatingStaticFile(HttpContext ctx,string name,string contentType){ctx.Response.Headers.CacheControl="no-cache";return Results.File(Path.Combine(ctx.RequestServices.GetRequiredService<IWebHostEnvironment>().ContentRootPath,"wwwroot",name),contentType);}
 
 static TimeZoneInfo HouseholdTimeZone(IConfiguration configuration)
 {
@@ -456,9 +503,40 @@ static DateTimeOffset? ParseDue(string dateText, string timeText, TimeZoneInfo z
     return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, zone), TimeSpan.Zero);
 }
 
+static bool TryReminderOffset(string value,out int offset)
+{
+    offset=value switch{"0"=>0,"15"=>15,"60"=>60,"1440"=>1440,_=>-1};
+    return offset>=0;
+}
+
+static bool TryReminderLocalTime(string value,out TimeOnly? time)
+{
+    time=null;if(string.IsNullOrWhiteSpace(value))return true;
+    if(!TimeOnly.TryParseExact(value,"HH:mm",CultureInfo.InvariantCulture,DateTimeStyles.None,out var parsed))return false;
+    time=parsed;return true;
+}
+
+static bool IsAllowedPushEndpoint(Uri endpoint)
+{
+    var host=endpoint.DnsSafeHost.ToLowerInvariant();
+    return endpoint.Scheme==Uri.UriSchemeHttps&&endpoint.Port==443&&!endpoint.UserInfo.Any()&&
+        (host=="fcm.googleapis.com"||host=="web.push.apple.com"||host.EndsWith(".push.apple.com",StringComparison.Ordinal)||host=="push.services.mozilla.com"||host.EndsWith(".push.services.mozilla.com",StringComparison.Ordinal));
+}
+
+static bool ValidPushKey(string? value,int expectedLength,bool publicKey)
+{
+    if(string.IsNullOrWhiteSpace(value))return false;
+    try{var bytes=Convert.FromBase64String(value.Replace('-','+').Replace('_','/')+new string('=',(4-value.Length%4)%4));return bytes.Length==expectedLength&&(!publicKey||bytes[0]==4);}
+    catch(FormatException){return false;}
+}
+
 static string ListForm(AuthSession session, TimeZoneInfo zone) => $"<p>Due times use {E(zone.Id)}. Create a personal list or make it available to everyone in the household.</p><form method='post' action='/lists'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'></textarea></label><label class='check-label'><input type='checkbox' name='shared' value='yes'><span>Share with household</span></label><button>Create list</button></form>";
 
-static string TaskForm(Guid listId, AuthSession session, IReadOnlyList<(Guid Id, string Email)> members, TimeZoneInfo zone) => $"<form method='post' action='/lists/{listId}/tasks'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' maxlength='200' required autofocus></label><label>Description<textarea name='description' maxlength='4000'></textarea></label><label>Due date<input type='date' name='dueDate'></label><label>Due time<input type='time' name='dueTime'></label>{RecurrenceFields(null,zone)}<label>Priority<select name='priority'><option value='1'>High</option><option value='2' selected>Normal</option><option value='3'>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes'><span>Show on dashboard (reminders are not sent yet)</span></label>{(members.Count > 0 ? $"<label>Assign to<select name='assignee'><option value=''>Unassigned</option>{string.Join("", members.Select(m => $"<option value='{m.Id}'>{E(m.Email)}</option>"))}</select></label>" : "")}<div class='form-actions'><button>Add task</button><a class='button-link secondary' href='/lists/{listId}'>Cancel</a></div></form>";
+static string ReminderOffsetField(int value) => $"<label>Remind me<select name='reminderOffset'><option value='0' {Sel(value.ToString(CultureInfo.InvariantCulture),"0")}>At due time</option><option value='15' {Sel(value.ToString(CultureInfo.InvariantCulture),"15")}>15 minutes before</option><option value='60' {Sel(value.ToString(CultureInfo.InvariantCulture),"60")}>1 hour before</option><option value='1440' {Sel(value.ToString(CultureInfo.InvariantCulture),"1440")}>1 day before</option></select></label>";
+static string ReminderLocalTimeField(TimeOnly? value) => $"<label>Date-only reminder time<input type='time' name='reminderLocalTime' value='{(value?.ToString("HH:mm",CultureInfo.InvariantCulture)??"")}'><small>Defaults to 9:00 AM in the task schedule timezone.</small></label>";
+static string ReminderFields(bool enabled,int offset,TimeOnly? localTime) => $"<div data-reminder-fields {(enabled?"":"hidden")}>{ReminderOffsetField(offset)}{ReminderLocalTimeField(localTime)}</div>";
+
+static string TaskForm(Guid listId, AuthSession session, IReadOnlyList<(Guid Id, string Email)> members, TimeZoneInfo zone) => $"<form method='post' action='/lists/{listId}/tasks'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' maxlength='200' required autofocus></label><label>Description<textarea name='description' maxlength='4000'></textarea></label><label>Due date<input type='date' name='dueDate'></label><label>Due time<input type='time' name='dueTime'></label>{RecurrenceFields(null,zone)}<label>Priority<select name='priority'><option value='1'>High</option><option value='2' selected>Normal</option><option value='3'>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes'><span>Enable reminder</span></label>{ReminderFields(false,0,null)}{(members.Count > 0 ? $"<label>Assign to<select name='assignee'><option value=''>Unassigned</option>{string.Join("", members.Select(m => $"<option value='{m.Id}'>{E(m.Email)}</option>"))}</select></label>" : "")}<div class='form-actions'><button>Add task</button><a class='button-link secondary' href='/lists/{listId}'>Cancel</a></div></form>";
 
 static string RecurrenceFields(RecurrenceRule? rule,TimeZoneInfo zone)
 {
@@ -518,7 +596,7 @@ static string TaskCard(TaskItem task, AuthSession session, TimeZoneInfo zone, bo
     if (!showCompleted && completed) return "";
     var editZone=task.Recurrence is {Enabled:true}?TimeZoneInfo.FindSystemTimeZoneById(task.Recurrence.TimeZoneId):zone;
     var scopeFields=task.Recurrence is {Enabled:true}?"<fieldset class='recurrence'><legend>Apply date/time change to</legend><label class='check-label'><input type='radio' name='scheduleScope' value='occurrence' checked><span>This occurrence only</span></label><label class='check-label'><input type='radio' name='scheduleScope' value='future'><span>This and future occurrences</span></label></fieldset>":"";
-    var edit = editable ? $"<details class='task-edit'><summary class='secondary-button'>Edit</summary><form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' value='{E(task.Title)}' maxlength='200' required></label><label>Description<textarea name='description' maxlength='4000'>{E(task.Description)}</textarea></label><label>Due date<input type='date' name='dueDate' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, editZone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}'></label><label>Due time<input type='time' name='dueTime' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, editZone).ToString("HH:mm", CultureInfo.InvariantCulture))}'></label>{scopeFields}{RecurrenceFields(task.Recurrence,editZone)}<label>Priority<select name='priority'><option value='1' {(task.Priority == 1 ? "selected" : "")}>High</option><option value='2' {(task.Priority == 2 ? "selected" : "")}>Normal</option><option value='3' {(task.Priority == 3 ? "selected" : "")}>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes' {(task.NotificationsEnabled ? "checked" : "")}><span>Show on dashboard</span></label>{(shared ? $"<label>Assign to<select name='assignee'><option value=''>Unassigned</option>{string.Join("", (members ?? []).Select(m => $"<option value='{m.Id}' {(task.AssigneeId == m.Id ? "selected" : "")}>{E(m.Email)}</option>"))}</select></label>" : "")}<button>Save task</button></form></details>" : "";
+    var edit = editable ? $"<details class='task-edit'><summary class='secondary-button'>Edit</summary><form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' value='{E(task.Title)}' maxlength='200' required></label><label>Description<textarea name='description' maxlength='4000'>{E(task.Description)}</textarea></label><label>Due date<input type='date' name='dueDate' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, editZone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}'></label><label>Due time<input type='time' name='dueTime' value='{(task.DueAt is null ? "" : TimeZoneInfo.ConvertTime(task.DueAt.Value, editZone).ToString("HH:mm", CultureInfo.InvariantCulture))}'></label>{scopeFields}{RecurrenceFields(task.Recurrence,editZone)}<label>Priority<select name='priority'><option value='1' {(task.Priority == 1 ? "selected" : "")}>High</option><option value='2' {(task.Priority == 2 ? "selected" : "")}>Normal</option><option value='3' {(task.Priority == 3 ? "selected" : "")}>Low</option></select></label><label class='check-label'><input type='checkbox' name='notifications' value='yes' {(task.NotificationsEnabled ? "checked" : "")}><span>Enable reminder</span></label>{ReminderFields(task.NotificationsEnabled,task.ReminderOffsetMinutes,task.ReminderLocalTime)}{(shared ? $"<label>Assign to<select name='assignee'><option value=''>Unassigned</option>{string.Join("", (members ?? []).Select(m => $"<option value='{m.Id}' {(task.AssigneeId == m.Id ? "selected" : "")}>{E(m.Email)}</option>"))}</select></label>" : "")}<button>Save task</button></form></details>" : "";
     var displayDue=task.Recurrence is null?task.DueAt:pending.FirstOrDefault()?.DueAt??task.DueAt;
     var date = displayDue is null ? "No due date" : E(TimeZoneInfo.ConvertTime(displayDue.Value, zone).ToString("ddd, MMM d", CultureInfo.InvariantCulture));
     var time = displayDue is null ? "" : E(TimeZoneInfo.ConvertTime(displayDue.Value, zone).ToString("h:mm tt", CultureInfo.InvariantCulture));

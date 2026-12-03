@@ -3,6 +3,45 @@ using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
 
+public sealed record PushDelivery(Guid Id,Guid DeviceId,int Count,string Endpoint,string PublicKey,string AuthSecret,Guid? TaskId,Guid? ListId,int Attempt);
+
+public static class ReminderTiming
+{
+    public static DateTimeOffset Schedule(DateOnly localDate,TimeOnly? occurrenceTime,TimeOnly? dateOnlyReminderTime,int offsetMinutes,TimeZoneInfo zone)
+    {
+        var local=localDate.ToDateTime(occurrenceTime??dateOnlyReminderTime??new TimeOnly(9,0)).AddMinutes(-offsetMinutes);
+        return ResolveLocalReminder(local,zone);
+    }
+
+    public static DateTimeOffset ResolveLocalReminder(DateTime local,TimeZoneInfo zone)
+    {
+        local=DateTime.SpecifyKind(local,DateTimeKind.Unspecified);
+        while(zone.IsInvalidTime(local))local=local.AddMinutes(1);
+        var offset=zone.IsAmbiguousTime(local)?zone.GetAmbiguousTimeOffsets(local).Max():zone.GetUtcOffset(local);
+        return new DateTimeOffset(local,offset).ToUniversalTime();
+    }
+
+    public static DateTimeOffset DeferForQuietHours(DateTimeOffset scheduled,TimeOnly? start,TimeOnly? end,TimeZoneInfo zone)
+    {
+        if(start is null||end is null||start==end)return scheduled;
+        var local=TimeZoneInfo.ConvertTime(scheduled,zone);
+        var time=TimeOnly.FromDateTime(local.DateTime);
+        var quiet=start<end ? time>=start&&time<end : time>=start||time<end;
+        if(!quiet)return scheduled;
+        var endDate=start<end ? DateOnly.FromDateTime(local.DateTime)
+            : time>=start ? DateOnly.FromDateTime(local.DateTime).AddDays(1)
+            : DateOnly.FromDateTime(local.DateTime);
+        var candidate=endDate.ToDateTime(end.Value);
+        while(zone.IsInvalidTime(candidate))candidate=candidate.AddMinutes(1);
+        if(zone.IsAmbiguousTime(candidate))
+        {
+            var earlierOffset=zone.GetAmbiguousTimeOffsets(candidate).Max();
+            return new DateTimeOffset(candidate,earlierOffset).ToUniversalTime();
+        }
+        return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(candidate,zone),TimeSpan.Zero);
+    }
+}
+
 public sealed record AppUser(Guid Id, string Email, string NormalizedEmail, string Role, string PasswordHash = "");
 public sealed record AuthSession(string Token, string TokenHash, string Csrf, string Email, string Role, Guid UserId);
 public sealed record TaskList(Guid Id, Guid? OwnerId, string Name, string Description, bool IsShared);
@@ -11,8 +50,8 @@ public sealed record TaskOccurrenceEventSummary(string EventType,DateTimeOffset 
 public sealed record TaskOccurrenceSummary(Guid Id,long Sequence,DateOnly ScheduledDate,TimeOnly? ScheduledTime,string TimeZoneId,DateTimeOffset DueAt,string State,string? CompletedBy,DateTimeOffset? CompletedAt,DateTimeOffset? ReopenedAt)
 { public IReadOnlyList<TaskOccurrenceEventSummary> Events { get; init; }=[]; }
 public sealed record TaskCompletionSummary(DateTimeOffset CompletedAt,DateTimeOffset? ReopenedAt,string CompletedBy);
-public sealed class TaskItem(Guid id,Guid listId,string listName,string title,string description,DateTimeOffset? dueAt,int priority,Guid? assigneeId,string? assigneeEmail,bool notificationsEnabled,DateTimeOffset? completedAt,RecurrenceRule? recurrence,IReadOnlyList<TaskOccurrenceSummary> occurrences)
-{public Guid Id {get;}=id;public Guid ListId {get;}=listId;public string ListName {get;}=listName;public string Title {get;}=title;public string Description {get;}=description;public DateTimeOffset? DueAt {get;}=dueAt;public int Priority {get;}=priority;public Guid? AssigneeId {get;}=assigneeId;public string? AssigneeEmail {get;}=assigneeEmail;public bool NotificationsEnabled {get;}=notificationsEnabled;public DateTimeOffset? CompletedAt {get;}=completedAt;public RecurrenceRule? Recurrence {get;set;}=recurrence;public IReadOnlyList<TaskOccurrenceSummary> Occurrences {get;set;}=occurrences;public IReadOnlyList<TaskCompletionSummary> Completions {get;set;}=[];}
+public sealed class TaskItem(Guid id,Guid listId,string listName,string title,string description,DateTimeOffset? dueAt,int priority,Guid? assigneeId,string? assigneeEmail,bool notificationsEnabled,DateTimeOffset? completedAt,RecurrenceRule? recurrence,IReadOnlyList<TaskOccurrenceSummary> occurrences,int reminderOffsetMinutes=0,TimeOnly? reminderLocalTime=null)
+{public Guid Id {get;}=id;public Guid ListId {get;}=listId;public string ListName {get;}=listName;public string Title {get;}=title;public string Description {get;}=description;public DateTimeOffset? DueAt {get;}=dueAt;public int Priority {get;}=priority;public Guid? AssigneeId {get;}=assigneeId;public string? AssigneeEmail {get;}=assigneeEmail;public bool NotificationsEnabled {get;}=notificationsEnabled;public DateTimeOffset? CompletedAt {get;}=completedAt;public RecurrenceRule? Recurrence {get;set;}=recurrence;public IReadOnlyList<TaskOccurrenceSummary> Occurrences {get;set;}=occurrences;public IReadOnlyList<TaskCompletionSummary> Completions {get;set;}=[];public int ReminderOffsetMinutes {get;}=reminderOffsetMinutes;public TimeOnly? ReminderLocalTime {get;}=reminderLocalTime;}
 
 public sealed class AuthStore(string? connectionString)
 {
@@ -210,6 +249,134 @@ public sealed class AuthStore(string? connectionString)
         return inserted;
     }
 
+    public async Task<int> QueueDueRemindersAsync(CancellationToken ct)
+    {
+        await using var c=await OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
+        await using(var gateUsers=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext(recipient_id::text)) FROM (SELECT DISTINCT CASE WHEN NOT l.is_shared THEN l.owner_id WHEN t.assignee_id IS NOT NULL THEN t.assignee_id ELSE t.created_by END recipient_id FROM householdhub.task_occurrences o JOIN householdhub.tasks t ON t.id=o.task_id JOIN householdhub.task_lists l ON l.id=t.list_id WHERE t.notifications_enabled AND o.state='pending') recipients WHERE recipient_id IS NOT NULL ORDER BY recipient_id",c,tx))await gateUsers.ExecuteNonQueryAsync(ct);
+        await using(var gate=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext(task_id::text)) FROM (SELECT DISTINCT t.id task_id FROM householdhub.tasks t JOIN householdhub.task_occurrences o ON o.task_id=t.id WHERE t.notifications_enabled AND o.state='pending') eligible ORDER BY task_id",c,tx))await gate.ExecuteNonQueryAsync(ct);
+        var candidates=new List<(Guid Task,Guid Occurrence,Guid Recipient,DateOnly LocalDate,TimeOnly? OccurrenceTime,TimeOnly? DateReminderTime,int Offset,string ScheduleZone,TimeOnly? QuietStart,TimeOnly? QuietEnd,string QuietZone)>();
+        const string select="SELECT t.id,o.id,u.id,o.scheduled_local_date,o.scheduled_local_time,t.reminder_local_time,t.reminder_offset_minutes,o.time_zone_id,u.quiet_hours_start,u.quiet_hours_end,u.notification_time_zone FROM householdhub.task_occurrences o JOIN householdhub.tasks t ON t.id=o.task_id JOIN householdhub.task_lists l ON l.id=t.list_id JOIN householdhub.users u ON u.id=CASE WHEN NOT l.is_shared THEN l.owner_id WHEN t.assignee_id IS NOT NULL THEN t.assignee_id ELSE t.created_by END WHERE t.notifications_enabled AND o.state='pending' AND o.due_at IS NOT NULL AND u.removed_at IS NULL AND (NOT l.is_shared OR t.assignee_id IS NULL OR EXISTS(SELECT 1 FROM householdhub.users a WHERE a.id=t.assignee_id AND a.removed_at IS NULL)) ORDER BY t.id,o.due_at,o.id";
+        await using(var q=new NpgsqlCommand(select,c,tx))await using(var r=await q.ExecuteReaderAsync(ct))while(await r.ReadAsync(ct))candidates.Add((r.GetGuid(0),r.GetGuid(1),r.GetGuid(2),DateOnly.FromDateTime(r.GetDateTime(3)),r.IsDBNull(4)?null:TimeOnly.FromTimeSpan(r.GetTimeSpan(4)),r.IsDBNull(5)?null:TimeOnly.FromTimeSpan(r.GetTimeSpan(5)),r.GetInt32(6),r.GetString(7),r.IsDBNull(8)?null:TimeOnly.FromTimeSpan(r.GetTimeSpan(8)),r.IsDBNull(9)?null:TimeOnly.FromTimeSpan(r.GetTimeSpan(9)),r.GetString(10)));
+        var inserted=0;
+        foreach(var candidate in candidates)
+        {
+            var scheduled=ReminderTiming.Schedule(candidate.LocalDate,candidate.OccurrenceTime,candidate.DateReminderTime,candidate.Offset,TimeZoneInfo.FindSystemTimeZoneById(candidate.ScheduleZone));
+            var quietZone=TimeZoneInfo.FindSystemTimeZoneById(candidate.QuietZone);
+            var due=ReminderTiming.DeferForQuietHours(scheduled,candidate.QuietStart,candidate.QuietEnd,quietZone);
+            await using var insert=new NpgsqlCommand("INSERT INTO householdhub.task_reminders(id,task_id,occurrence_id,recipient_id,reminder_slot,due_at) VALUES(@id,@task,@occurrence,@recipient,0,@due) ON CONFLICT(occurrence_id,recipient_id,reminder_slot) DO UPDATE SET due_at=EXCLUDED.due_at,state='queued' WHERE householdhub.task_reminders.state IN('queued','cancelled')",c,tx);
+            insert.Parameters.AddWithValue("id",Guid.NewGuid());insert.Parameters.AddWithValue("task",candidate.Task);insert.Parameters.AddWithValue("occurrence",candidate.Occurrence);insert.Parameters.AddWithValue("recipient",candidate.Recipient);insert.Parameters.AddWithValue("due",due);
+            inserted+=await insert.ExecuteNonQueryAsync(ct);
+        }
+        await tx.CommitAsync(ct);return inserted;
+    }
+    public async Task<IReadOnlyList<(Guid Id,Guid TaskId,Guid ListId,string Title,string ListName,DateTimeOffset DueAt,bool Read)>> DueRemindersAsync(AuthSession s,CancellationToken ct)
+    {
+        await using var c=await OpenAsync(ct);
+        await using var q=new NpgsqlCommand($"""
+        SELECT r.id,t.id,t.title,l.name,r.due_at,l.id,(r.read_at IS NOT NULL) FROM householdhub.task_reminders r
+        JOIN householdhub.tasks t ON t.id=r.task_id JOIN householdhub.task_lists l ON l.id=t.list_id
+        WHERE r.recipient_id=@user AND r.state IN('queued','sent') AND t.notifications_enabled AND r.due_at<=now()
+          AND (l.is_shared OR l.owner_id=@user)
+        ORDER BY r.due_at DESC LIMIT 100
+        """,c);
+        q.Parameters.AddWithValue("user",s.UserId);
+        await using var rd=await q.ExecuteReaderAsync(ct);var rows=new List<(Guid,Guid,Guid,string,string,DateTimeOffset,bool)>();
+        while(await rd.ReadAsync(ct))rows.Add((rd.GetGuid(0),rd.GetGuid(1),rd.GetGuid(5),rd.GetString(2),rd.GetString(3),rd.GetFieldValue<DateTimeOffset>(4),rd.GetBoolean(6)));
+        return rows;
+    }
+
+    public async Task<bool> MarkReminderReadAsync(Guid user,Guid reminder,CancellationToken ct)
+    {await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand("UPDATE householdhub.task_reminders SET read_at=COALESCE(read_at,now()) WHERE id=@id AND recipient_id=@user AND state IN('queued','sent')",c);q.Parameters.AddWithValue("id",reminder);q.Parameters.AddWithValue("user",user);return await q.ExecuteNonQueryAsync(ct)==1;}
+
+    public async Task SetQuietHoursAsync(Guid user,TimeOnly? start,TimeOnly? end,string timeZoneId,CancellationToken ct)
+    {
+        await using var c=await OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
+        await using(var gate=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext(@user))",c,tx)){gate.Parameters.AddWithValue("user",user.ToString());await gate.ExecuteNonQueryAsync(ct);}
+        await using var q=new NpgsqlCommand("UPDATE householdhub.users SET quiet_hours_start=@start,quiet_hours_end=@end,notification_time_zone=@zone WHERE id=@user AND removed_at IS NULL",c,tx);
+        q.Parameters.AddWithValue("start",(object?)start??DBNull.Value);q.Parameters.AddWithValue("end",(object?)end??DBNull.Value);q.Parameters.AddWithValue("zone",timeZoneId);q.Parameters.AddWithValue("user",user);
+        await q.ExecuteNonQueryAsync(ct);
+        await using(var cancel=new NpgsqlCommand("UPDATE householdhub.push_deliveries SET state='cancelled' WHERE recipient_id=@user AND state='queued'",c,tx)){cancel.Parameters.AddWithValue("user",user);await cancel.ExecuteNonQueryAsync(ct);}
+        await using(var remove=new NpgsqlCommand("DELETE FROM householdhub.push_delivery_items i USING householdhub.push_deliveries d WHERE i.delivery_id=d.id AND d.recipient_id=@user AND d.state='cancelled'",c,tx)){remove.Parameters.AddWithValue("user",user);await remove.ExecuteNonQueryAsync(ct);}
+        await using(var deferUntilRecalculated=new NpgsqlCommand("UPDATE householdhub.task_reminders SET due_at=GREATEST(due_at,now()+interval '1 minute') WHERE recipient_id=@user AND state='queued'",c,tx)){deferUntilRecalculated.Parameters.AddWithValue("user",user);await deferUntilRecalculated.ExecuteNonQueryAsync(ct);}
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task<(TimeOnly? Start,TimeOnly? End)> QuietHoursAsync(Guid user,CancellationToken ct)
+    {await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand("SELECT quiet_hours_start,quiet_hours_end FROM householdhub.users WHERE id=@user AND removed_at IS NULL",c);q.Parameters.AddWithValue("user",user);await using var r=await q.ExecuteReaderAsync(ct);if(!await r.ReadAsync(ct))return(null,null);return(r.IsDBNull(0)?null:TimeOnly.FromTimeSpan(r.GetTimeSpan(0)),r.IsDBNull(1)?null:TimeOnly.FromTimeSpan(r.GetTimeSpan(1)));}
+
+    public async Task<IReadOnlyList<(Guid Id,string Status,DateTimeOffset Created,DateTimeOffset? LastAttempt,string? Error)>> PushDevicesAsync(Guid user,CancellationToken ct)
+    {
+        await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand("SELECT id,last_status,created_at,last_attempt_at,last_error FROM householdhub.push_devices WHERE user_id=@u ORDER BY created_at DESC",c);q.Parameters.AddWithValue("u",user);
+        await using var r=await q.ExecuteReaderAsync(ct);var rows=new List<(Guid,string,DateTimeOffset,DateTimeOffset?,string?)>();while(await r.ReadAsync(ct))rows.Add((r.GetGuid(0),r.GetString(1),r.GetFieldValue<DateTimeOffset>(2),r.IsDBNull(3)?null:r.GetFieldValue<DateTimeOffset>(3),r.IsDBNull(4)?null:r.GetString(4)));return rows;
+    }
+    public async Task<Guid?> SavePushDeviceAsync(Guid user,string endpoint,string key,string auth,CancellationToken ct)
+    {
+        await using var c=await OpenAsync(ct);var id=Guid.NewGuid();
+        await using var q=new NpgsqlCommand("INSERT INTO householdhub.push_devices(id,user_id,endpoint,p256dh,auth_secret) VALUES(@id,@u,@e,@k,@a) ON CONFLICT(endpoint) DO UPDATE SET p256dh=EXCLUDED.p256dh,auth_secret=EXCLUDED.auth_secret,last_status='subscribed',last_error=NULL WHERE householdhub.push_devices.user_id=EXCLUDED.user_id RETURNING id",c);
+        q.Parameters.AddWithValue("id",id);q.Parameters.AddWithValue("u",user);q.Parameters.AddWithValue("e",endpoint);q.Parameters.AddWithValue("k",key);q.Parameters.AddWithValue("a",auth);return await q.ExecuteScalarAsync(ct) as Guid?;
+    }
+    public async Task<bool> RemovePushDeviceAsync(Guid user,Guid device,CancellationToken ct)
+    {await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand("DELETE FROM householdhub.push_devices WHERE id=@d AND user_id=@u",c);q.Parameters.AddWithValue("d",device);q.Parameters.AddWithValue("u",user);return await q.ExecuteNonQueryAsync(ct)==1;}
+
+    public async Task<int> PreparePushDeliveriesAsync(CancellationToken ct)
+    {
+        await using var c=await OpenAsync(ct);
+        var devices=new List<Guid>();await using(var q=new NpgsqlCommand("SELECT id FROM householdhub.push_devices",c))await using(var r=await q.ExecuteReaderAsync(ct))while(await r.ReadAsync(ct))devices.Add(r.GetGuid(0));
+        var prepared=0;
+        foreach(var device in devices)
+        {
+            await using var tx=await c.BeginTransactionAsync(ct);
+            await using(var lockDevice=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext(@device))",c,tx)){lockDevice.Parameters.AddWithValue("device",device.ToString());await lockDevice.ExecuteNonQueryAsync(ct);}
+            await using(var lockUser=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext(user_id::text)) FROM householdhub.push_devices WHERE id=@device",c,tx)){lockUser.Parameters.AddWithValue("device",device);await lockUser.ExecuteNonQueryAsync(ct);}
+            await using(var lockTasks=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext(task_id::text)) FROM (SELECT DISTINCT t.id task_id FROM householdhub.task_reminders r JOIN householdhub.tasks t ON t.id=r.task_id JOIN householdhub.task_occurrences o ON o.id=r.occurrence_id WHERE r.recipient_id=(SELECT user_id FROM householdhub.push_devices WHERE id=@device) AND r.due_at<=now() AND r.state='queued' AND t.notifications_enabled AND o.state='pending') eligible ORDER BY task_id",c,tx)){lockTasks.Parameters.AddWithValue("device",device);await lockTasks.ExecuteNonQueryAsync(ct);}
+            var items=new List<(Guid Reminder,Guid Task)>();
+            await using(var q=new NpgsqlCommand("SELECT r.id,t.id FROM householdhub.task_reminders r JOIN householdhub.tasks t ON t.id=r.task_id JOIN householdhub.task_occurrences o ON o.id=r.occurrence_id JOIN householdhub.push_devices d ON d.user_id=r.recipient_id WHERE d.id=@device AND r.due_at<=now() AND r.state='queued' AND t.notifications_enabled AND o.state='pending' AND NOT EXISTS(SELECT 1 FROM householdhub.push_delivery_items i WHERE i.reminder_id=r.id AND i.device_id=d.id) ORDER BY r.due_at,r.id LIMIT 100",c,tx))
+            {q.Parameters.AddWithValue("device",device);await using var r=await q.ExecuteReaderAsync(ct);while(await r.ReadAsync(ct))items.Add((r.GetGuid(0),r.GetGuid(1)));}
+            if(items.Count>0)
+            {
+                var id=Guid.NewGuid();
+                await using(var add=new NpgsqlCommand("INSERT INTO householdhub.push_deliveries(id,recipient_id,device_id,summary_count) SELECT @id,user_id,@device,@count FROM householdhub.push_devices WHERE id=@device",c,tx)){add.Parameters.AddWithValue("id",id);add.Parameters.AddWithValue("device",device);add.Parameters.AddWithValue("count",items.Count);await add.ExecuteNonQueryAsync(ct);}
+                foreach(var item in items){await using var addItem=new NpgsqlCommand("INSERT INTO householdhub.push_delivery_items(delivery_id,device_id,reminder_id) VALUES(@delivery,@device,@reminder) ON CONFLICT(reminder_id,device_id) DO NOTHING",c,tx);addItem.Parameters.AddWithValue("delivery",id);addItem.Parameters.AddWithValue("device",device);addItem.Parameters.AddWithValue("reminder",item.Reminder);await addItem.ExecuteNonQueryAsync(ct);}
+                prepared++;
+            }
+            await tx.CommitAsync(ct);
+        }
+        return prepared;
+    }
+
+    public async Task<PushDelivery?> ClaimPushDeliveryAsync(CancellationToken ct)
+    {
+        await using var c=await OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
+        await using var q=new NpgsqlCommand("SELECT d.id,d.device_id,d.summary_count,p.endpoint,p.p256dh,p.auth_secret,target.valid_count,target.task_id,target.list_id,d.attempt_count FROM householdhub.push_deliveries d JOIN householdhub.push_devices p ON p.id=d.device_id LEFT JOIN LATERAL(SELECT count(*)::int valid_count,(array_agg(t.id ORDER BY r.due_at))[1] task_id,(array_agg(t.list_id ORDER BY r.due_at))[1] list_id FROM householdhub.push_delivery_items i JOIN householdhub.task_reminders r ON r.id=i.reminder_id JOIN householdhub.tasks t ON t.id=r.task_id JOIN householdhub.task_occurrences o ON o.id=r.occurrence_id JOIN householdhub.task_lists l ON l.id=t.list_id JOIN householdhub.users recipient ON recipient.id=r.recipient_id WHERE i.delivery_id=d.id AND r.state IN('queued','sent') AND t.notifications_enabled AND o.state='pending' AND recipient.removed_at IS NULL AND ((NOT l.is_shared AND l.owner_id=r.recipient_id) OR (l.is_shared AND r.recipient_id=COALESCE(t.assignee_id,t.created_by)))) target ON true WHERE d.state='queued' AND d.next_attempt_at<=now() ORDER BY d.created_at LIMIT 1 FOR UPDATE OF d SKIP LOCKED",c,tx);
+        Guid id,device;int count,attempt,validCount;string endpoint,key,auth;Guid? task,list;
+        await using(var r=await q.ExecuteReaderAsync(ct)){if(!await r.ReadAsync(ct)){await tx.CommitAsync(ct);return null;}id=r.GetGuid(0);device=r.GetGuid(1);count=r.GetInt32(2);endpoint=r.GetString(3);key=r.GetString(4);auth=r.GetString(5);validCount=r.GetInt32(6);task=r.IsDBNull(7)?null:r.GetGuid(7);list=r.IsDBNull(8)?null:r.GetGuid(8);attempt=r.GetInt32(9);}
+        if(validCount==0){await using var cancel=new NpgsqlCommand("UPDATE householdhub.push_deliveries SET state='cancelled' WHERE id=@id",c,tx);cancel.Parameters.AddWithValue("id",id);await cancel.ExecuteNonQueryAsync(ct);await tx.CommitAsync(ct);return null;}
+        count=validCount;
+        await using(var recount=new NpgsqlCommand("UPDATE householdhub.push_deliveries SET summary_count=@count WHERE id=@id",c,tx)){recount.Parameters.AddWithValue("count",count);recount.Parameters.AddWithValue("id",id);await recount.ExecuteNonQueryAsync(ct);}
+        await using(var mark=new NpgsqlCommand("UPDATE householdhub.push_deliveries SET state='sending',attempt_count=attempt_count+1,last_attempt_at=now() WHERE id=@id",c,tx)){mark.Parameters.AddWithValue("id",id);await mark.ExecuteNonQueryAsync(ct);}
+        await tx.CommitAsync(ct);return new(id,device,count,endpoint,key,auth,task,list,attempt+1);
+    }
+
+    public async Task CompletePushDeliveryAsync(PushDelivery delivery,WebPushResult result,CancellationToken ct)
+    {
+        await using var c=await OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
+        var state=result.Accepted?"accepted":result.Status=="expired"?"failed":result.Status=="retryable"&&delivery.Attempt<5?"queued":"failed";
+        var next=result.Status=="retryable"?DateTimeOffset.UtcNow.AddMinutes(Math.Min(30,Math.Pow(2,delivery.Attempt))):DateTimeOffset.UtcNow;
+        await using(var q=new NpgsqlCommand("UPDATE householdhub.push_deliveries SET state=@state,next_attempt_at=@next,last_error=@error WHERE id=@id",c,tx)){q.Parameters.AddWithValue("state",state);q.Parameters.AddWithValue("next",next);q.Parameters.AddWithValue("error",(object?)result.Error??DBNull.Value);q.Parameters.AddWithValue("id",delivery.Id);await q.ExecuteNonQueryAsync(ct);}
+        var deviceStatus=result.Accepted?"push service accepted":result.Status=="expired"?"expired":result.Status=="retryable"&&delivery.Attempt>=5?"retry limit reached":result.Status;
+        await using(var q=new NpgsqlCommand("UPDATE householdhub.push_devices SET last_status=@status,last_attempt_at=now(),last_error=@error WHERE id=@device",c,tx)){q.Parameters.AddWithValue("status",deviceStatus);q.Parameters.AddWithValue("error",(object?)result.Error??DBNull.Value);q.Parameters.AddWithValue("device",delivery.DeviceId);await q.ExecuteNonQueryAsync(ct);}
+        if(result.Accepted)await using(var q=new NpgsqlCommand("UPDATE householdhub.task_reminders SET state='sent' WHERE id IN(SELECT reminder_id FROM householdhub.push_delivery_items WHERE delivery_id=@delivery) AND state='queued'",c,tx)){q.Parameters.AddWithValue("delivery",delivery.Id);await q.ExecuteNonQueryAsync(ct);}
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task MarkInterruptedPushAttemptsAsync(CancellationToken ct)
+    {
+        await using var c=await OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
+        await using(var q=new NpgsqlCommand("UPDATE householdhub.push_devices p SET last_status='delivery unknown after restart',last_error='The server stopped during a push attempt. It was not retried to avoid a duplicate notification.' WHERE EXISTS(SELECT 1 FROM householdhub.push_deliveries d WHERE d.device_id=p.id AND d.state='sending')",c,tx))await q.ExecuteNonQueryAsync(ct);
+        await using(var q=new NpgsqlCommand("UPDATE householdhub.push_deliveries SET state='failed',last_error='Delivery result unknown after process restart; not retried to avoid duplicate notification.' WHERE state='sending'",c,tx))await q.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
     private static async Task InsertOccurrenceAsync(NpgsqlConnection c,NpgsqlTransaction tx,Guid task,int version,long sequence,ScheduledOccurrence o,string zone,CancellationToken ct)
     {await using var q=new NpgsqlCommand("INSERT INTO householdhub.task_occurrences(id,task_id,schedule_version,sequence_no,scheduled_local_date,scheduled_local_time,time_zone_id,due_at) VALUES(@id,@task,@version,@sequence,@date,@time,@zone,@due) ON CONFLICT(task_id,schedule_version,sequence_no) DO NOTHING",c,tx);q.Parameters.AddWithValue("id",Guid.NewGuid());q.Parameters.AddWithValue("task",task);q.Parameters.AddWithValue("version",version);q.Parameters.AddWithValue("sequence",sequence);q.Parameters.AddWithValue("date",o.Date);q.Parameters.AddWithValue("time",(object?)o.Time??DBNull.Value);q.Parameters.AddWithValue("zone",zone);q.Parameters.AddWithValue("due",o.DueAt);await q.ExecuteNonQueryAsync(ct);}
 
@@ -228,19 +395,22 @@ public sealed class AuthStore(string? connectionString)
     { await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand("DELETE FROM householdhub.task_lists l WHERE l.id=@id AND (l.is_shared OR (l.owner_id=@u AND EXISTS(SELECT 1 FROM householdhub.users o WHERE o.id=l.owner_id AND o.removed_at IS NULL)))",c);q.Parameters.AddWithValue("id",id);q.Parameters.AddWithValue("u",s.UserId);return await q.ExecuteNonQueryAsync(ct)==1; }
     public async Task<IReadOnlyList<(Guid Id,string Email)>> ActiveMembersAsync(CancellationToken ct)
     { await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand("SELECT id,email FROM householdhub.users WHERE removed_at IS NULL ORDER BY email",c);await using var r=await q.ExecuteReaderAsync(ct);var rows=new List<(Guid,string)>();while(await r.ReadAsync(ct))rows.Add((r.GetGuid(0),r.GetString(1)));return rows; }
-    public async Task<Guid?> CreateTaskAsync(AuthSession s,Guid list,string title,string description,DateTimeOffset? due,int priority,Guid? assignee,bool notifications,CancellationToken ct)
-    { await using var c=await OpenAsync(ct); await using var q=new NpgsqlCommand($"INSERT INTO householdhub.tasks(id,list_id,title,description,due_at,priority,assignee_id,notifications_enabled) SELECT @id,@list,@title,@description,@due,@priority,@assignee,@notify WHERE {VisibleList} AND (NOT @hasassignee OR (EXISTS(SELECT 1 FROM householdhub.users WHERE id=@assignee AND removed_at IS NULL) AND EXISTS(SELECT 1 FROM householdhub.task_lists WHERE id=@list AND is_shared))) RETURNING id",c);q.Parameters.AddWithValue("id",Guid.NewGuid());q.Parameters.AddWithValue("list",list);q.Parameters.AddWithValue("user",s.UserId);q.Parameters.AddWithValue("title",title);q.Parameters.AddWithValue("description",description);q.Parameters.AddWithValue("due",(object?)due??DBNull.Value);q.Parameters.AddWithValue("priority",priority);q.Parameters.AddWithValue("assignee",(object?)assignee??DBNull.Value);q.Parameters.AddWithValue("notify",notifications);q.Parameters.AddWithValue("hasassignee",assignee.HasValue);return await q.ExecuteScalarAsync(ct) as Guid?; }
+    public async Task<Guid?> CreateTaskAsync(AuthSession s,Guid list,string title,string description,DateTimeOffset? due,int priority,Guid? assignee,bool notifications,int reminderOffsetMinutes,TimeOnly? reminderLocalTime,CancellationToken ct)
+    { await using var c=await OpenAsync(ct); await using var q=new NpgsqlCommand($"INSERT INTO householdhub.tasks(id,list_id,title,description,due_at,priority,assignee_id,notifications_enabled,created_by,reminder_offset_minutes,reminder_local_time) SELECT @id,@list,@title,@description,@due,@priority,@assignee,@notify,@user,@offset,@localtime WHERE {VisibleList} AND (NOT @hasassignee OR (EXISTS(SELECT 1 FROM householdhub.users WHERE id=@assignee AND removed_at IS NULL) AND EXISTS(SELECT 1 FROM householdhub.task_lists WHERE id=@list AND is_shared))) RETURNING id",c);q.Parameters.AddWithValue("id",Guid.NewGuid());q.Parameters.AddWithValue("list",list);q.Parameters.AddWithValue("user",s.UserId);q.Parameters.AddWithValue("title",title);q.Parameters.AddWithValue("description",description);q.Parameters.AddWithValue("due",(object?)due??DBNull.Value);q.Parameters.AddWithValue("priority",priority);q.Parameters.AddWithValue("assignee",(object?)assignee??DBNull.Value);q.Parameters.AddWithValue("notify",notifications);q.Parameters.AddWithValue("offset",reminderOffsetMinutes);q.Parameters.AddWithValue("localtime",(object?)reminderLocalTime??DBNull.Value);q.Parameters.AddWithValue("hasassignee",assignee.HasValue);return await q.ExecuteScalarAsync(ct) as Guid?; }
     public async Task<IReadOnlyList<TaskItem>> ListTasksAsync(AuthSession s,Guid list,CancellationToken ct)
-    { await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand($"SELECT t.id,t.list_id,l.name,t.title,t.description,COALESCE((SELECT min(o.due_at) FROM householdhub.task_occurrences o WHERE o.task_id=t.id AND o.state='pending'),t.due_at),t.priority,t.assignee_id,CASE WHEN u.removed_at IS NULL THEN u.email ELSE 'Former member' END,t.notifications_enabled,t.completed_at FROM householdhub.tasks t JOIN householdhub.task_lists l ON l.id=t.list_id LEFT JOIN householdhub.users u ON u.id=t.assignee_id WHERE t.list_id=@list AND {VisibleList} ORDER BY COALESCE((SELECT min(o.due_at) FROM householdhub.task_occurrences o WHERE o.task_id=t.id AND o.state='pending'),t.due_at) NULLS LAST,t.created_at DESC",c);q.Parameters.AddWithValue("list",list);q.Parameters.AddWithValue("user",s.UserId);var rows=new List<TaskItem>();await using(var r=await q.ExecuteReaderAsync(ct))while(await r.ReadAsync(ct))rows.Add(ReadTask(r));foreach(var row in rows){row.Recurrence=await RecurrenceForAsync(c,row.Id,ct);row.Occurrences=await EnsureUpcomingAsync(c,row.Id,ct);if(row.Recurrence is null&&row.Occurrences.All(o=>o.State!="pending")&&row.CompletedAt is null)await SeedOneTimeOccurrenceAsync(s,list,row.Id,row.DueAt,TimeZoneInfo.Utc,ct);}return rows; }
+    { await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand($"SELECT t.id,t.list_id,l.name,t.title,t.description,COALESCE((SELECT min(o.due_at) FROM householdhub.task_occurrences o WHERE o.task_id=t.id AND o.state='pending'),t.due_at),t.priority,t.assignee_id,CASE WHEN u.removed_at IS NULL THEN u.email ELSE 'Former member' END,t.notifications_enabled,t.completed_at,t.reminder_offset_minutes,t.reminder_local_time FROM householdhub.tasks t JOIN householdhub.task_lists l ON l.id=t.list_id LEFT JOIN householdhub.users u ON u.id=t.assignee_id WHERE t.list_id=@list AND {VisibleList} ORDER BY COALESCE((SELECT min(o.due_at) FROM householdhub.task_occurrences o WHERE o.task_id=t.id AND o.state='pending'),t.due_at) NULLS LAST,t.created_at DESC",c);q.Parameters.AddWithValue("list",list);q.Parameters.AddWithValue("user",s.UserId);var rows=new List<TaskItem>();await using(var r=await q.ExecuteReaderAsync(ct))while(await r.ReadAsync(ct))rows.Add(ReadTask(r));foreach(var row in rows){row.Recurrence=await RecurrenceForAsync(c,row.Id,ct);row.Occurrences=await EnsureUpcomingAsync(c,row.Id,ct);if(row.Recurrence is null&&row.Occurrences.All(o=>o.State!="pending")&&row.CompletedAt is null)await SeedOneTimeOccurrenceAsync(s,list,row.Id,row.DueAt,TimeZoneInfo.Utc,ct);}return rows; }
     public async Task<TaskItem?> TaskAsync(AuthSession s,Guid list,Guid task,CancellationToken ct)
-    { await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand($"SELECT t.id,t.list_id,l.name,t.title,t.description,COALESCE((SELECT min(o.due_at) FROM householdhub.task_occurrences o WHERE o.task_id=t.id AND o.state='pending'),t.due_at),t.priority,t.assignee_id,CASE WHEN u.removed_at IS NULL THEN u.email ELSE 'Former member' END,t.notifications_enabled,t.completed_at FROM householdhub.tasks t JOIN householdhub.task_lists l ON l.id=t.list_id LEFT JOIN householdhub.users u ON u.id=t.assignee_id WHERE t.id=@task AND t.list_id=@list AND {VisibleList}",c);q.Parameters.AddWithValue("task",task);q.Parameters.AddWithValue("list",list);q.Parameters.AddWithValue("user",s.UserId);TaskItem? row;await using(var r=await q.ExecuteReaderAsync(ct))row=await r.ReadAsync(ct)?ReadTask(r):null;if(row is not null){row.Recurrence=await RecurrenceForAsync(c,row.Id,ct);row.Occurrences=await EnsureUpcomingAsync(c,row.Id,ct);row.Occurrences=await OccurrenceEventsAsync(c,row.Id,row.Occurrences,ct);row.Completions=await CompletionHistoryAsync(c,row.Id,ct);}return row; }
-    public async Task<bool> UpdateTaskAsync(AuthSession s,Guid list,Guid task,string title,string description,DateTimeOffset? due,int priority,bool notifications,Guid? assignee,bool updateRecurringOccurrence,TimeZoneInfo dueZone,CancellationToken ct)
+    { await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand($"SELECT t.id,t.list_id,l.name,t.title,t.description,COALESCE((SELECT min(o.due_at) FROM householdhub.task_occurrences o WHERE o.task_id=t.id AND o.state='pending'),t.due_at),t.priority,t.assignee_id,CASE WHEN u.removed_at IS NULL THEN u.email ELSE 'Former member' END,t.notifications_enabled,t.completed_at,t.reminder_offset_minutes,t.reminder_local_time FROM householdhub.tasks t JOIN householdhub.task_lists l ON l.id=t.list_id LEFT JOIN householdhub.users u ON u.id=t.assignee_id WHERE t.id=@task AND t.list_id=@list AND {VisibleList}",c);q.Parameters.AddWithValue("task",task);q.Parameters.AddWithValue("list",list);q.Parameters.AddWithValue("user",s.UserId);TaskItem? row;await using(var r=await q.ExecuteReaderAsync(ct))row=await r.ReadAsync(ct)?ReadTask(r):null;if(row is not null){row.Recurrence=await RecurrenceForAsync(c,row.Id,ct);row.Occurrences=await EnsureUpcomingAsync(c,row.Id,ct);row.Occurrences=await OccurrenceEventsAsync(c,row.Id,row.Occurrences,ct);row.Completions=await CompletionHistoryAsync(c,row.Id,ct);}return row; }
+    public async Task<bool> UpdateTaskAsync(AuthSession s,Guid list,Guid task,string title,string description,DateTimeOffset? due,int priority,bool notifications,int reminderOffsetMinutes,TimeOnly? reminderLocalTime,Guid? assignee,bool updateRecurringOccurrence,TimeZoneInfo dueZone,CancellationToken ct)
     {
         await using var c=await OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
         await using(var gate=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext(@task))",c,tx)){gate.Parameters.AddWithValue("task",task.ToString());await gate.ExecuteNonQueryAsync(ct);}
-        await using var q=new NpgsqlCommand($"UPDATE householdhub.tasks t SET title=@title,description=@description,due_at=CASE WHEN EXISTS(SELECT 1 FROM householdhub.task_recurrences WHERE task_id=t.id) THEN t.due_at ELSE @due END,priority=@priority,notifications_enabled=@notify,assignee_id=@assignee,updated_at=now() WHERE t.id=@task AND t.list_id=@list AND {VisibleList} AND (NOT @hasassignee OR (EXISTS(SELECT 1 FROM householdhub.users WHERE id=@assignee AND removed_at IS NULL) AND EXISTS(SELECT 1 FROM householdhub.task_lists WHERE id=@list AND is_shared)))",c,tx);
-        q.Parameters.AddWithValue("task",task);q.Parameters.AddWithValue("list",list);q.Parameters.AddWithValue("user",s.UserId);q.Parameters.AddWithValue("title",title);q.Parameters.AddWithValue("description",description);q.Parameters.AddWithValue("due",(object?)due??DBNull.Value);q.Parameters.AddWithValue("priority",priority);q.Parameters.AddWithValue("notify",notifications);q.Parameters.AddWithValue("assignee",(object?)assignee??DBNull.Value);q.Parameters.AddWithValue("hasassignee",assignee.HasValue);
+        await using var q=new NpgsqlCommand($"UPDATE householdhub.tasks t SET title=@title,description=@description,due_at=CASE WHEN EXISTS(SELECT 1 FROM householdhub.task_recurrences WHERE task_id=t.id) THEN t.due_at ELSE @due END,priority=@priority,notifications_enabled=@notify,reminder_offset_minutes=@offset,reminder_local_time=@localtime,assignee_id=@assignee,updated_at=now() WHERE t.id=@task AND t.list_id=@list AND {VisibleList} AND (NOT @hasassignee OR (EXISTS(SELECT 1 FROM householdhub.users WHERE id=@assignee AND removed_at IS NULL) AND EXISTS(SELECT 1 FROM householdhub.task_lists WHERE id=@list AND is_shared)))",c,tx);
+        q.Parameters.AddWithValue("task",task);q.Parameters.AddWithValue("list",list);q.Parameters.AddWithValue("user",s.UserId);q.Parameters.AddWithValue("title",title);q.Parameters.AddWithValue("description",description);q.Parameters.AddWithValue("due",(object?)due??DBNull.Value);q.Parameters.AddWithValue("priority",priority);q.Parameters.AddWithValue("notify",notifications);q.Parameters.AddWithValue("offset",reminderOffsetMinutes);q.Parameters.AddWithValue("localtime",(object?)reminderLocalTime??DBNull.Value);q.Parameters.AddWithValue("assignee",(object?)assignee??DBNull.Value);q.Parameters.AddWithValue("hasassignee",assignee.HasValue);
         if(await q.ExecuteNonQueryAsync(ct)!=1)return false;
+        await using(var cancel=new NpgsqlCommand("UPDATE householdhub.task_reminders SET state='cancelled' WHERE task_id=@task AND state='queued'",c,tx)){cancel.Parameters.AddWithValue("task",task);await cancel.ExecuteNonQueryAsync(ct);}
+        await using(var cancelDeliveries=new NpgsqlCommand("UPDATE householdhub.push_deliveries d SET state='cancelled' WHERE d.id IN(SELECT i.delivery_id FROM householdhub.push_delivery_items i JOIN householdhub.task_reminders r ON r.id=i.reminder_id WHERE r.task_id=@task) AND d.state='queued'",c,tx)){cancelDeliveries.Parameters.AddWithValue("task",task);await cancelDeliveries.ExecuteNonQueryAsync(ct);}
+        await using(var removeItems=new NpgsqlCommand("DELETE FROM householdhub.push_delivery_items i USING householdhub.task_reminders r,householdhub.push_deliveries d WHERE i.reminder_id=r.id AND d.id=i.delivery_id AND r.task_id=@task AND d.state='cancelled'",c,tx)){removeItems.Parameters.AddWithValue("task",task);await removeItems.ExecuteNonQueryAsync(ct);}
         DateOnly? localDate=due is null?null:DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(due.Value,dueZone).DateTime);
         TimeOnly? localTime=due is null?null:TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(due.Value,dueZone).DateTime);
         if(updateRecurringOccurrence)
@@ -282,6 +452,12 @@ public sealed class AuthStore(string? connectionString)
         var changed=await q.ExecuteNonQueryAsync(ct)==1;
         if(changed)
         {
+            if(completed)
+            {
+                await using(var cancel=new NpgsqlCommand("UPDATE householdhub.task_reminders SET state='cancelled' WHERE occurrence_id=@occurrence AND state='queued'",c,tx)){cancel.Parameters.AddWithValue("occurrence",occurrence);await cancel.ExecuteNonQueryAsync(ct);}
+                await using(var cancelBatch=new NpgsqlCommand("UPDATE householdhub.push_deliveries d SET state='cancelled' WHERE d.id IN(SELECT i.delivery_id FROM householdhub.push_delivery_items i JOIN householdhub.task_reminders r ON r.id=i.reminder_id WHERE r.occurrence_id=@occurrence) AND d.state='queued'",c,tx)){cancelBatch.Parameters.AddWithValue("occurrence",occurrence);await cancelBatch.ExecuteNonQueryAsync(ct);}
+                await using(var removeSiblings=new NpgsqlCommand("DELETE FROM householdhub.push_delivery_items i USING householdhub.push_deliveries d,householdhub.task_reminders r WHERE i.delivery_id=d.id AND i.reminder_id=r.id AND d.state='cancelled' AND i.delivery_id IN(SELECT i2.delivery_id FROM householdhub.push_delivery_items i2 JOIN householdhub.task_reminders r2 ON r2.id=i2.reminder_id WHERE r2.occurrence_id=@occurrence) AND r.occurrence_id<>@occurrence",c,tx)){removeSiblings.Parameters.AddWithValue("occurrence",occurrence);await removeSiblings.ExecuteNonQueryAsync(ct);}
+            }
             await using(var ev=new NpgsqlCommand("INSERT INTO householdhub.task_occurrence_events(id,occurrence_id,event_type,actor_id,occurred_at) SELECT @id,o.id,@event,@user,CASE WHEN @done THEN o.completed_at ELSE o.reopened_at END FROM householdhub.task_occurrences o WHERE o.id=@occurrence",c,tx)){ev.Parameters.AddWithValue("id",Guid.NewGuid());ev.Parameters.AddWithValue("occurrence",occurrence);ev.Parameters.AddWithValue("event",completed?"completed":"reopened");ev.Parameters.AddWithValue("user",s.UserId);ev.Parameters.AddWithValue("done",completed);await ev.ExecuteNonQueryAsync(ct);}
             if(completed)
             {
@@ -346,7 +522,7 @@ public sealed class AuthStore(string? connectionString)
         }
         return await OccurrencesForAsync(c,task,ct);
     }
-    private static TaskItem ReadTask(NpgsqlDataReader r)=>new(r.GetGuid(0),r.GetGuid(1),r.GetString(2),r.GetString(3),r.GetString(4),r.IsDBNull(5)?null:r.GetFieldValue<DateTimeOffset>(5),r.GetInt16(6),r.IsDBNull(7)?null:r.GetGuid(7),r.IsDBNull(8)?null:r.GetString(8),r.GetBoolean(9),r.IsDBNull(10)?null:r.GetFieldValue<DateTimeOffset>(10),null,[]);
+    private static TaskItem ReadTask(NpgsqlDataReader r)=>new(r.GetGuid(0),r.GetGuid(1),r.GetString(2),r.GetString(3),r.GetString(4),r.IsDBNull(5)?null:r.GetFieldValue<DateTimeOffset>(5),r.GetInt16(6),r.IsDBNull(7)?null:r.GetGuid(7),r.IsDBNull(8)?null:r.GetString(8),r.GetBoolean(9),r.IsDBNull(10)?null:r.GetFieldValue<DateTimeOffset>(10),null,[],r.FieldCount>11?r.GetInt32(11):0,r.FieldCount>12&&!r.IsDBNull(12)?TimeOnly.FromTimeSpan(r.GetTimeSpan(12)):null);
     public async Task<string?> InviteAsync(Guid admin,string email,CancellationToken ct)
     {
         var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant(); var hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
@@ -398,11 +574,40 @@ public sealed class OccurrenceGenerationService(AuthStore store,ILogger<Occurren
         using var timer=new PeriodicTimer(TimeSpan.FromMinutes(1));
         while(!stoppingToken.IsCancellationRequested)
         {
-            try { await store.GenerateOccurrencesAsync(stoppingToken); }
+            try { await store.GenerateOccurrencesAsync(stoppingToken); await store.QueueDueRemindersAsync(stoppingToken); }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
             catch(Exception ex) { logger.LogError(ex,"Recurring task occurrence generation failed."); }
             try { await timer.WaitForNextTickAsync(stoppingToken); }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+        }
+    }
+}
+
+public sealed class ReminderPushDeliveryService(AuthStore store,WebPushSender sender,ILogger<ReminderPushDeliveryService> logger):BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer=new PeriodicTimer(TimeSpan.FromMinutes(1));
+        try{await store.MarkInterruptedPushAttemptsAsync(stoppingToken);}catch(Exception ex) when(ex is not OperationCanceledException){logger.LogError(ex,"Could not reconcile interrupted push attempts.");}
+        while(!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                if(!sender.IsConfigured){await timer.WaitForNextTickAsync(stoppingToken);continue;}
+                await store.PreparePushDeliveriesAsync(stoppingToken);
+                for(var processed=0;processed<100;processed++)
+                {
+                    var delivery=await store.ClaimPushDeliveryAsync(stoppingToken);
+                    if(delivery is null)break;
+                    var taskUrl=delivery.TaskId is not null&&delivery.ListId is not null?$"/lists/{delivery.ListId}/tasks/{delivery.TaskId}":"/account";
+                    var result=await sender.SendGenericAsync(delivery.Id,delivery.Endpoint,delivery.PublicKey,delivery.AuthSecret,delivery.Count,taskUrl,stoppingToken);
+                    await store.CompletePushDeliveryAsync(delivery,result,stoppingToken);
+                }
+            }
+            catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+            catch(Exception ex){logger.LogError(ex,"Task reminder push delivery pass failed.");}
+            try{await timer.WaitForNextTickAsync(stoppingToken);}
+            catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
         }
     }
 }
