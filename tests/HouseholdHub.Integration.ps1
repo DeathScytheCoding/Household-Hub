@@ -277,7 +277,7 @@ try {
         $oneTimeDetail = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" }
         if ($oneTimeDetail.Content -notmatch 'Completion history' -or $oneTimeDetail.Content -notmatch 'member@example.test') { throw 'One-time task details omitted completion history or its actor.' }
         $dashboardAfterComplete = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/dashboard' -Headers @{ Cookie="householdhub_session=$sessionToken" }
-        if ($historyCount.Trim() -ne '1' -or $dashboardAfterComplete.Content -match 'Take out bins') { throw 'Completion history or dashboard filtering failed.' }
+        if ($historyCount.Trim() -ne '1' -or $dashboardAfterComplete.Content -notmatch 'Take out bins' -or $dashboardAfterComplete.Content -match 'Feed the cat') { throw 'Completion history or dashboard filtering failed: stopped overdue occurrences must remain due, while the completed one-time task must be hidden.' }
         $reopenPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" }
         $reopenCsrf = [regex]::Match($reopenPage.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())/reopen'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         if (-not $reopenCsrf.Success) { throw 'Completed task omitted the reopen action.' }
