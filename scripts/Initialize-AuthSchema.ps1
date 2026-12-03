@@ -4,7 +4,7 @@ $composeArgs = @('-f', (Join-Path $repoRoot 'compose.yaml'))
 $databaseId = docker compose @composeArgs ps --status running -q db
 if ($LASTEXITCODE -ne 0 -or -not $databaseId) { throw 'Start the database service before applying the authentication schema.' }
 $databaseId = $databaseId.Trim()
-foreach ($name in @('001-authentication.sql', '002-household-accounts.sql', '003-household-tasks.sql', '004-task-recurrence.sql')) {
+foreach ($name in @('001-authentication.sql', '002-household-accounts.sql', '003-household-tasks.sql', '004-task-recurrence.sql', '005-task-occurrence-events.sql')) {
     $migration = Join-Path $repoRoot "scripts/migrations/$name"
     docker cp $migration "${databaseId}:/tmp/$name"
     if ($LASTEXITCODE -ne 0) { throw "Could not copy migration $name into the database container." }
