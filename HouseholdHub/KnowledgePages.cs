@@ -337,8 +337,8 @@ public static class KnowledgePages
         return text.Length == 0 ? "" : $"<p>{E(text.Length > 160 ? text[..160].TrimEnd() + "…" : text)}</p>";
     }
 
-    private static async Task<AuthSession?> SessionAsync(HttpContext ctx, AuthStore auth, CancellationToken ct) => await auth.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
-    private static IResult SignIn(HttpContext ctx) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
+    internal static async Task<AuthSession?> SessionAsync(HttpContext ctx, AuthStore auth, CancellationToken ct) => await auth.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    internal static IResult SignIn(HttpContext ctx) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
     private static string Clip(string value, int max) { value = value.Replace("\0", "").Trim(); return value.Length > max ? value[..max] : value; }
     private static string CategoryUrl(string category) => E("/pages?category=" + Uri.EscapeDataString(category));
     private static string Visibility(bool shared) => shared ? "Shared with household" : "Personal page";
