@@ -10,3 +10,7 @@ HouseholdHub/App_Data/
 .tmp/
 __pycache__/
 *.py[cod]
+page-scan/
+build-record/
+security-reports/
+incident-*

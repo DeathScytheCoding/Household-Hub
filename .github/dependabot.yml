@@ -1,0 +1,29 @@
+# Pinned versions do not update themselves. Once a month, propose newer ones as pull requests that CI then checks.
+# Security updates arrive as soon as GitHub knows about them, if Dependabot security updates are on for the repository.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /HouseholdHub
+    schedule:
+      interval: monthly
+    groups:
+      dotnet:
+        patterns: ['*']
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      images:
+        patterns: ['*']
+    ignore:
+      # A new major version needs a migration, not only a new image.
+      - dependency-name: postgres
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']

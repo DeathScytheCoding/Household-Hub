@@ -7,6 +7,10 @@
 **/.vscode
 secrets
 backups
+page-scan
+security-reports
+incident-*
+build-record
 **/App_Data
 *.md
 LICENSE

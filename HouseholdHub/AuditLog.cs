@@ -10,7 +10,7 @@ public sealed record AuditEntry(long Id, DateTimeOffset OccurredAt, string Event
 /// </summary>
 public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
 {
-    public const string SetupCompleted = "setup.completed", SignedIn = "login.succeeded", SignInFailed = "login.failed", SignedOut = "logout";
+    public const string SetupCompleted = "setup.completed", SetupCodeFailed = "setup.code_failed", SignedIn = "login.succeeded", SignInFailed = "login.failed", SignedOut = "logout";
     public const string SessionsRevoked = "sessions.revoked", PasswordChanged = "password.changed", PasswordChangeFailed = "password.change_failed";
     public const string InviteCreated = "invite.created", InviteRevoked = "invite.revoked", InviteClaimed = "invite.claimed", InviteFailed = "invite.claim_failed";
     public const string AccountRemoved = "account.removed", AccountRemoveFailed = "account.remove_failed", AccountRestored = "account.restored", AccountPurged = "account.purged";
@@ -20,7 +20,7 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
 
     private static readonly Dictionary<string, string> Labels = new()
     {
-        [SetupCompleted] = "First administrator created", ["setup.reopened"] = "Administrator recovery run on the server",
+        [SetupCompleted] = "First administrator created", [SetupCodeFailed] = "Wrong setup code tried", ["setup.reopened"] = "Administrator recovery run on the server",
         [SignedIn] = "Signed in", [SignInFailed] = "Sign-in failed", [SignedOut] = "Signed out", [SessionsRevoked] = "Signed out all devices",
         [PasswordChanged] = "Password changed", [PasswordChangeFailed] = "Password change failed: wrong current password",
         [InviteCreated] = "Invitation created", [InviteRevoked] = "Invitation revoked", [InviteClaimed] = "Joined with an invitation", [InviteFailed] = "Invalid or expired invitation code tried",
@@ -103,7 +103,7 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
         var body = "<p><a href='/admin/accounts'>Back to household accounts</a></p><p>Sign-ins and administrator actions, newest first.</p>";
         body += rows.Count == 0 ? "<p>No activity to show.</p>" : "<ol class='audit-log'>" + string.Concat(rows.Take(PageSize).Select(row =>
         {
-            var who = row.Actor is not null ? E(row.Actor) : row.Event is SignInFailed ? "Unknown address" : row.Event is InviteFailed ? "Not signed in" : row.Event is AccountPurged or "setup.reopened" ? "System" : "Deleted account";
+            var who = row.Actor is not null ? E(row.Actor) : row.Event is SignInFailed ? "Unknown address" : row.Event is InviteFailed or SetupCodeFailed ? "Not signed in" : row.Event is AccountPurged or "setup.reopened" ? "System" : "Deleted account";
             var time = TimeZoneInfo.ConvertTime(row.OccurredAt, zone).ToString("MMM d, yyyy, h:mm:ss tt", CultureInfo.InvariantCulture);
             return $"<li><strong>{E(Labels.GetValueOrDefault(row.Event, row.Event))}</strong><span>{who}{(row.Subject is null ? "" : $" · Account: {E(row.Subject)}")}{(row.Detail.Length == 0 ? "" : $" · {E(row.Detail)}")}</span><span>{time}{(row.Address is null ? "" : $" · {E(row.Address)}")}</span></li>";
         })) + "</ol>";

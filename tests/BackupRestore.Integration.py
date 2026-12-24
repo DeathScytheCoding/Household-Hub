@@ -72,4 +72,14 @@ with tempfile.TemporaryDirectory() as directory:
     finally:
         run("docker", "compose", "-f", "compose.yaml", "-f", "compose.dev.yaml", "start", "app")
 
-print("PASS: encrypted backup restored data, page files, and runtime-role access into the disposable stack.")
+    # The restore drill must work beside a running installation and leave nothing behind.
+    containers = run("docker", "ps", "-q", "--no-trunc")
+    drill = subprocess.run(
+        [sys.executable, "scripts/restore_drill.py", str(archive), "--identity", str(identity)],
+        check=False, capture_output=True, text=True,
+    )
+    assert drill.returncode == 0 and "PASS:" in drill.stdout, f"the restore drill failed: {drill.stdout}{drill.stderr}"
+    assert run("docker", "ps", "-q", "--no-trunc") == containers, "the restore drill changed the running containers"
+    assert "household-hub-drill" not in run("docker", "volume", "ls", "-q") + run("docker", "network", "ls", "--format", "{{.Name}}"), "the restore drill left data behind"
+
+print("PASS: encrypted backup restored data, page files, and runtime-role access into the disposable stack, and the restore drill passed.")

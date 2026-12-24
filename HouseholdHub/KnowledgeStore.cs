@@ -21,6 +21,7 @@ public sealed class KnowledgeStore(string? connectionString)
         return connection;
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100", Justification = "Callers build the SQL only from constants in this class. Every value is a parameter.")]
     private static NpgsqlCommand Command(NpgsqlConnection c, string sql, NpgsqlTransaction? tx, params (string Name, object Value)[] parameters)
     {
         var command = new NpgsqlCommand(sql, c, tx);
