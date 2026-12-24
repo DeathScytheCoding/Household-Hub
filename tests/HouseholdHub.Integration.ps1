@@ -427,6 +427,12 @@ try {
         $orphanedDeleteCsrf = [regex]::Match($orphanedPage.Content, "action='/lists/$($memberSharedListId.Trim())/delete'.*?name='csrf' value='([0-9a-f]{64})'")
         $orphanedDelete = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())/delete" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$orphanedDeleteCsrf.Groups[1].Value }
         if (-not $orphanedDeleteCsrf.Success -or $orphanedDelete.StatusCode -ne 302) { throw 'An active member could not delete an orphaned shared list.' }
+        # Inviting an expired account's address again cleans up its personal pages without waiting for the purge.
+        $expireWithPage = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -Atc "WITH expired AS (UPDATE householdhub.users SET removed_at=now()-interval '2 days',purge_after=now()-interval '1 day' WHERE email_normalized='CONCURRENT@EXAMPLE.TEST' RETURNING id) INSERT INTO householdhub.knowledge_pages(id,owner_id,title) SELECT gen_random_uuid(),id,'Expired personal page' FROM expired"
+        if ($LASTEXITCODE -ne 0 -or $expireWithPage -notmatch 'INSERT 0 1') { throw 'Could not prepare the expired account invitation check.' }
+        $reinvite = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers $adminHeaders -Fields @{ csrf=$inviteCsrf.Groups[1].Value; email='concurrent@example.test' }
+        $expiredPages = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.knowledge_pages WHERE title='Expired personal page'"
+        if ($reinvite.StatusCode -ne 200 -or $expiredPages.Trim() -ne '0') { throw "Inviting an expired account again failed (HTTP $($reinvite.StatusCode)) or kept its personal pages." }
         $lateRestore = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/restore' -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$restoreCsrf.Groups[1].Value; id=$memberId.Trim() }
         if ($lateRestore.StatusCode -ne 400) { throw 'Expired account could still be restored.' }
         $csrfMatch = [regex]::Match($account.Content, "action='/logout'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
