@@ -14,8 +14,11 @@ services:
       AllowInsecureHttp: ${ALLOW_INSECURE_HTTP:-false}
       TrustedProxyIps: ${TRUSTED_PROXY_IPS:-}
       TrustedProxyCidrs: ${TRUSTED_PROXY_CIDRS:-}
+      PageFilesPath: /data/page-files
     secrets:
       - db_app_password
+    volumes:
+      - page_files:/data/page-files
     depends_on:
       db:
         condition: service_healthy
@@ -63,6 +66,7 @@ services:
       - ./scripts/migrations/004-task-recurrence.sql:/docker-entrypoint-initdb.d/23-task-recurrence.sql:ro
       - ./scripts/migrations/005-task-occurrence-events.sql:/docker-entrypoint-initdb.d/24-task-occurrence-events.sql:ro
       - ./scripts/migrations/007-knowledge-pages.sql:/docker-entrypoint-initdb.d/26-knowledge-pages.sql:ro
+      - ./scripts/migrations/008-page-files.sql:/docker-entrypoint-initdb.d/27-page-files.sql:ro
     networks:
       - backend
     # The official image needs its entrypoint's initial root phase to repair
@@ -80,6 +84,7 @@ services:
 volumes:
   postgres_data:
   postgres_runtime:
+  page_files:
 
 networks:
   proxy:

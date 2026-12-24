@@ -6,6 +6,8 @@
 **/.vs
 **/.vscode
 secrets
+backups
+**/App_Data
 *.md
 LICENSE
 .nuget

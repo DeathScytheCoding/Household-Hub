@@ -22,6 +22,13 @@ if (builder.Configuration.GetValue("RequireTrustedProxy", builder.Environment.Is
 var configuredConnection = await GetConnectionStringAsync(builder.Configuration, builder.Environment.IsProduction(), CancellationToken.None);
 builder.Services.AddSingleton(new AuthStore(configuredConnection));
 builder.Services.AddSingleton(new KnowledgeStore(configuredConnection));
+var pageFilesPath = builder.Configuration["PageFilesPath"];
+if (string.IsNullOrWhiteSpace(pageFilesPath))
+{
+    if (builder.Environment.IsProduction()) throw new InvalidOperationException("Production requires PageFilesPath to point to the page files folder.");
+    pageFilesPath = Path.Combine(builder.Environment.ContentRootPath, "App_Data", "page-files");
+}
+builder.Services.AddSingleton(services => new PageFileStore(configuredConnection, pageFilesPath, services.GetRequiredService<ILogger<PageFileStore>>()));
 builder.Services.AddHostedService<AccountPurgeService>();
 builder.Services.AddHostedService<OccurrenceGenerationService>();
 builder.Services.Configure<ForwardedHeadersOptions>(options => trustedProxies.Configure(options));

@@ -10,7 +10,7 @@ public enum PageLinkResult { Linked, NotFound, PrivateTarget }
 public sealed class KnowledgeStore(string? connectionString)
 {
     // Every query that returns or changes a page applies this rule: shared pages, plus the member's own personal pages.
-    private const string VisiblePage = "(p.is_shared OR (p.owner_id=@user AND EXISTS(SELECT 1 FROM householdhub.users owner WHERE owner.id=p.owner_id AND owner.removed_at IS NULL)))";
+    public const string VisiblePage = "(p.is_shared OR (p.owner_id=@user AND EXISTS(SELECT 1 FROM householdhub.users owner WHERE owner.id=p.owner_id AND owner.removed_at IS NULL)))";
     private const string VisibleTaskList = "(l.is_shared OR (l.owner_id=@user AND EXISTS(SELECT 1 FROM householdhub.users owner WHERE owner.id=l.owner_id AND owner.removed_at IS NULL)))";
 
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)

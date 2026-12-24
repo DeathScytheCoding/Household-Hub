@@ -19,7 +19,7 @@ Backlog item P1-07, first slice. Task reminders (P1-06) are on hold until the re
 
 ## Not included
 
-- Images and attachments need the open decisions on storage, size limits, scanning, and backups in the backlog.
+- Images and attachments were added later; see [Knowledge Base Images and Files](knowledge-base-images-and-files.md).
 - Page version history is an open product question.
 
 ## Verification record

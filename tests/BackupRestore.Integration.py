@@ -14,6 +14,10 @@ def run(*command: str) -> str:
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
 
+def app_shell(script: str) -> str:
+    return run(*db_backup.app_command("sh", "-c", script))
+
+
 with tempfile.TemporaryDirectory() as directory:
     temp = Path(directory)
     identity = temp / "identity.txt"
@@ -29,6 +33,7 @@ with tempfile.TemporaryDirectory() as directory:
         "-c", "CREATE TABLE householdhub.restore_probe (value text NOT NULL)",
         "-c", "INSERT INTO householdhub.restore_probe VALUES ('roundtrip-ok')",
     )
+    app_shell("printf files-ok > /data/page-files/restore-probe")
     db_backup.backup(public_key, archive)
 
     # Match the documented recovery sequence: stop writes before replacing data.
@@ -39,6 +44,21 @@ with tempfile.TemporaryDirectory() as directory:
             "-U", "householdhub", "-d", "householdhub", "-v", "ON_ERROR_STOP=1",
             "-c", "DELETE FROM householdhub.restore_probe",
         )
+        app_shell("rm /data/page-files/restore-probe && touch /data/page-files/added-after-backup")
+
+        # A damaged files archive must be refused before anything is replaced.
+        files = db_backup.files_archive(archive)
+        intact = files.read_bytes()
+        files.write_bytes(intact[:-20])
+        try:
+            db_backup.restore(archive, identity, confirm=True)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("a damaged page files archive was restored")
+        assert app_shell("ls /data/page-files").split().count("added-after-backup") == 1
+        files.write_bytes(intact)
+
         db_backup.restore(archive, identity, confirm=True)
         restored = run(
             "docker", "compose", "-f", "compose.yaml", "exec", "-T", "db", "psql",
@@ -46,7 +66,10 @@ with tempfile.TemporaryDirectory() as directory:
             "SELECT value FROM householdhub.restore_probe",
         ).strip()
         assert restored == "roundtrip-ok", f"unexpected restored marker: {restored!r}"
+        listing = app_shell("cat /data/page-files/restore-probe; echo; ls -A /data/page-files").split()
+        assert listing[0] == "files-ok" and "restore-probe" in listing, f"page file was not restored: {listing}"
+        assert "added-after-backup" not in listing and ".restore" not in listing, f"page files were not replaced: {listing}"
     finally:
         run("docker", "compose", "-f", "compose.yaml", "-f", "compose.dev.yaml", "start", "app")
 
-print("PASS: encrypted backup restored data and runtime-role access into the disposable stack.")
+print("PASS: encrypted backup restored data, page files, and runtime-role access into the disposable stack.")

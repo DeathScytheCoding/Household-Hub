@@ -3,11 +3,12 @@ using System.Text;
 
 /// <summary>
 /// Renders the small Markdown subset used by knowledge pages. All page text is HTML-encoded and only the tags
-/// written here are emitted, so a page cannot add its own HTML, scripts, images, or link schemes.
+/// written here are emitted, so a page cannot add its own HTML, scripts, or link schemes. Images can only be files that belong to the page.
 /// </summary>
 public static class PageMarkup
 {
-    public static string ToHtml(string source)
+    /// <param name="imageUrl">Returns the address of an image on this page, or null when the page has no such image.</param>
+    public static string ToHtml(string source, Func<Guid, string?>? imageUrl = null)
     {
         var lines = source.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         var html = new StringBuilder();
@@ -28,7 +29,7 @@ public static class PageMarkup
             if (level > 0)
             {
                 // The page title is the h1, so page headings start at h2.
-                html.Append($"<h{level + 1}>").Append(Inline(line[(level + 1)..].Trim())).Append($"</h{level + 1}>");
+                html.Append($"<h{level + 1}>").Append(Inline(line[(level + 1)..].Trim(), imageUrl)).Append($"</h{level + 1}>");
                 i++;
                 continue;
             }
@@ -37,7 +38,7 @@ public static class PageMarkup
             {
                 var quoted = new List<string>();
                 for (; i < lines.Length && lines[i].TrimStart().StartsWith('>'); i++) quoted.Add(lines[i].Trim()[1..].Trim());
-                html.Append("<blockquote><p>").Append(string.Join("<br>", quoted.Select(q => Inline(q)))).Append("</p></blockquote>");
+                html.Append("<blockquote><p>").Append(string.Join("<br>", quoted.Select(q => Inline(q, imageUrl)))).Append("</p></blockquote>");
                 continue;
             }
             if (TryListItem(line, out var ordered, out var number, out _))
@@ -48,7 +49,7 @@ public static class PageMarkup
                     // One blank line between items keeps them in the same list.
                     var next = lines[i].Trim().Length == 0 && i + 1 < lines.Length ? i + 1 : i;
                     if (!TryListItem(lines[next].Trim(), out var sameKind, out _, out var text) || sameKind != ordered) break;
-                    html.Append("<li>").Append(Inline(text)).Append("</li>");
+                    html.Append("<li>").Append(Inline(text, imageUrl)).Append("</li>");
                     i = next + 1;
                 }
                 html.Append(ordered ? "</ol>" : "</ul>");
@@ -56,7 +57,7 @@ public static class PageMarkup
             }
             var paragraph = new List<string>();
             for (; i < lines.Length && !StartsBlock(lines[i].Trim()); i++) paragraph.Add(lines[i].Trim());
-            html.Append("<p>").Append(string.Join("<br>", paragraph.Select(p => Inline(p)))).Append("</p>");
+            html.Append("<p>").Append(string.Join("<br>", paragraph.Select(p => Inline(p, imageUrl)))).Append("</p>");
         }
         return html.ToString();
     }
@@ -82,7 +83,7 @@ public static class PageMarkup
         return true;
     }
 
-    private static string Inline(string text, bool links = true)
+    private static string Inline(string text, Func<Guid, string?>? imageUrl, bool links = true)
     {
         var html = new StringBuilder();
         var plain = 0;
@@ -92,10 +93,12 @@ public static class PageMarkup
         while (i < text.Length)
         {
             if (text[i] == '`' && Close("`", i + 1, out var end)) Emit($"<code>{E(text[(i + 1)..end])}</code>", end + 1);
-            else if (At("**", i) && Close("**", i + 2, out end)) Emit($"<strong>{Inline(text[(i + 2)..end], links)}</strong>", end + 2);
-            else if (text[i] == '*' && !At("**", i) && i + 1 < text.Length && text[i + 1] != ' ' && Close("*", i + 1, out end)) Emit($"<em>{Inline(text[(i + 1)..end], links)}</em>", end + 1);
+            else if (At("**", i) && Close("**", i + 2, out end)) Emit($"<strong>{Inline(text[(i + 2)..end], imageUrl, links)}</strong>", end + 2);
+            else if (text[i] == '*' && !At("**", i) && i + 1 < text.Length && text[i + 1] != ' ' && Close("*", i + 1, out end)) Emit($"<em>{Inline(text[(i + 1)..end], imageUrl, links)}</em>", end + 1);
+            else if (At("![", i) && Close("](", i + 2, out var altEnd) && CloseUrl(altEnd + 2, out end) && At("file:", altEnd + 2) && Guid.TryParseExact(text[(altEnd + 7)..end], "D", out var file))
+                Emit(imageUrl?.Invoke(file) is { } url ? $"<img src='{E(url)}' alt='{E(text[(i + 2)..altEnd])}' loading='lazy'>" : $"<em>Image not available: {E(text[(i + 2)..altEnd])}</em>", end + 1);
             else if (links && text[i] == '[' && Close("](", i + 1, out var middle) && CloseUrl(middle + 2, out end) && SafeUrl(text[(middle + 2)..end], out var href))
-                Emit($"<a href='{E(href)}' target='_blank' rel='noopener noreferrer'>{Inline(text[(i + 1)..middle], links: false)}</a>", end + 1);
+                Emit($"<a href='{E(href)}' target='_blank' rel='noopener noreferrer'>{Inline(text[(i + 1)..middle], imageUrl, links: false)}</a>", end + 1);
             else if (links && text[i] == 'h' && (At("https://", i) || At("http://", i)) && (i == 0 || !char.IsLetterOrDigit(text[i - 1])))
             {
                 end = i;
