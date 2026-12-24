@@ -284,6 +284,77 @@ try {
         $reopened = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())/reopen" -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$reopenCsrf.Groups[1].Value }
         $historyTotal = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_completions WHERE task_id='$($oneTimeTaskId.Trim())'"
         if ($reopened.StatusCode -ne 302 -or $historyTotal.Trim() -ne '1') { throw "Reopening task failed (HTTP $($reopened.StatusCode), history rows $($historyTotal.Trim()))." }
+        $authStage = 'knowledge pages and task links'
+        $base = 'http://127.0.0.1:8081'
+        $adminHeaders = $formHeaders + @{ Cookie="householdhub_session=$sessionToken" }
+        $memberHeaders = $formHeaders + @{ Cookie="householdhub_session=$memberToken" }
+        $adminPageForm = Invoke-WebRequest -Uri "$base/pages/new" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        $adminPageCsrf = [regex]::Match($adminPageForm.Content, "action='/pages'><input type='hidden' name='csrf' value='([0-9a-f]{64})'").Groups[1].Value
+        $memberPageForm = Invoke-WebRequest -Uri "$base/pages/new" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        $memberPageCsrf = [regex]::Match($memberPageForm.Content, "action='/pages'><input type='hidden' name='csrf' value='([0-9a-f]{64})'").Groups[1].Value
+        if (-not $adminPageCsrf -or -not $memberPageCsrf) { throw 'Page editor omitted its CSRF token.' }
+        function New-TestPage([hashtable]$Headers, [string]$Csrf, [string]$Title, [string]$Body, [string]$Shared) {
+            $created = Invoke-HouseholdForm -Uri "$base/pages" -Headers $Headers -Fields @{ csrf=$Csrf; title=$Title; category='Appliances'; body=$Body; shared=$Shared }
+            if ($created.StatusCode -ne 302 -or $created.Headers['Location'] -notmatch '^/pages/([0-9a-f-]{36})$') { throw "Could not create page '$Title' (HTTP $($created.StatusCode))." }
+            $Matches[1]
+        }
+        $adminPrivatePage = New-TestPage $adminHeaders $adminPageCsrf 'Safe combination' 'Secret 42 zebra' 'no'
+        # A page larger than the app-wide 16 KB request limit must save.
+        $sharedPage = New-TestPage $adminHeaders $adminPageCsrf 'Furnace filter' ("# Steps`n`n1. Switch **off**`n<script>alert(1)</script>`n" + ('Long text. ' * 4000)) 'yes'
+        $anonymousPage = Invoke-HouseholdForm -Uri "$base/pages" -Headers $formHeaders -Fields @{ csrf=$adminPageCsrf; title='Anonymous'; body='' }
+        if ($anonymousPage.StatusCode -ne 302 -or $anonymousPage.Headers['Location'] -ne '/login') { throw 'An anonymous request reached page creation.' }
+        $badPageCsrf = Invoke-HouseholdForm -Uri "$base/pages" -Headers $adminHeaders -Fields @{ csrf='invalid'; title='Bad'; body='' }
+        $longPage = Invoke-HouseholdForm -Uri "$base/pages" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; title='Too long'; body=('x' * 50001) }
+        if ($badPageCsrf.StatusCode -ne 400 -or $longPage.StatusCode -ne 400 -or $longPage.Content -notmatch 'Shorten the page text') { throw 'Page creation accepted an invalid token or an oversized page.' }
+        $sharedPageView = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($sharedPageView.Content -notmatch '<h2>Steps</h2>' -or $sharedPageView.Content -notmatch '<strong>off</strong>' -or $sharedPageView.Content -match '<script>alert') { throw 'Shared page formatting was missing or unsafe.' }
+        foreach ($path in @("/pages/$adminPrivatePage", "/pages/$adminPrivatePage/edit")) {
+            $deniedPage = Invoke-WebRequest -Uri "$base$path" -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck
+            if ($deniedPage.StatusCode -ne 404) { throw "Member opened another member's personal page at $path." }
+        }
+        $deniedEdit = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/edit" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; version='1'; title='Taken'; body='' }
+        $deniedDelete = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/delete" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; confirm='yes' }
+        if ($deniedEdit.StatusCode -ne 404 -or $deniedDelete.StatusCode -ne 404) { throw "Member changed another member's personal page." }
+        $memberSearch = Invoke-WebRequest -Uri "$base/pages?q=zebra" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        $adminSearch = Invoke-WebRequest -Uri "$base/pages?q=ZEBRA+safe&category=appliances" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        $literalSearch = Invoke-WebRequest -Uri "$base/pages?q=%25" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        if ($memberSearch.Content -match 'Safe combination' -or $adminSearch.Content -notmatch 'Safe combination' -or $adminSearch.Content -match 'Furnace filter' -or $literalSearch.Content -notmatch 'No matching pages') { throw 'Page search exposed a personal page or returned the wrong matches.' }
+        # A member can edit a shared page but cannot make it personal. A stale edit must not replace a newer one.
+        $memberEdit = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/edit" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; version='1'; title='Furnace filter'; category='Appliances'; body='Member edit' }
+        $staleEdit = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/edit" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; version='1'; title='Furnace filter'; category='Appliances'; body='Stale admin edit'; shared='yes' }
+        $pageAfterEdits = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT is_shared::text || ':' || version || ':' || body FROM householdhub.knowledge_pages WHERE id='$sharedPage'"
+        if ($memberEdit.StatusCode -ne 302 -or $staleEdit.StatusCode -ne 409 -or $staleEdit.Content -notmatch 'Stale admin edit' -or $pageAfterEdits.Trim() -ne 'true:2:Member edit') { throw "Shared page editing lost an edit or changed visibility: $pageAfterEdits" }
+        # Linking a personal page from a shared task warns first and changes nothing until the owner agrees.
+        $taskPagesUri = "$base/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())/pages"
+        $linkWarning = Invoke-HouseholdForm -Uri $taskPagesUri -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; page=$adminPrivatePage }
+        $linksAfterWarning = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT (SELECT count(*) FROM householdhub.task_page_links) || ':' || (SELECT is_shared::text FROM householdhub.knowledge_pages WHERE id='$adminPrivatePage')"
+        if ($linkWarning.StatusCode -ne 409 -or $linkWarning.Content -notmatch 'is private' -or $linksAfterWarning.Trim() -ne '0:false') { throw 'A shared task linked a personal page without a warning.' }
+        $foreignLink = Invoke-HouseholdForm -Uri $taskPagesUri -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; page=$adminPrivatePage; share='yes' }
+        if ($foreignLink.StatusCode -ne 404) { throw "Member linked or shared another member's personal page." }
+        $sharedLink = Invoke-HouseholdForm -Uri $taskPagesUri -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; page=$sharedPage }
+        $confirmedLink = Invoke-HouseholdForm -Uri $taskPagesUri -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; page=$adminPrivatePage; share='yes' }
+        $taskUri = "$base/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())"
+        $memberTaskView = Invoke-WebRequest -Uri $taskUri -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($sharedLink.StatusCode -ne 302 -or $confirmedLink.StatusCode -ne 302 -or $memberTaskView.Content -notmatch "<a href='/pages/$sharedPage'>Furnace filter</a>" -or $memberTaskView.Content -notmatch "<a href='/pages/$adminPrivatePage'>Safe combination</a>") { throw 'Linked pages were missing from the shared task.' }
+        # Making a linked page personal again hides its title from everyone else and labels it for the owner.
+        $unshare = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/edit" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; version='2'; title='Safe combination'; category='Appliances'; body='Secret 42 zebra' }
+        $memberTaskView = Invoke-WebRequest -Uri $taskUri -Headers @{ Cookie="householdhub_session=$memberToken" }
+        $adminTaskView = Invoke-WebRequest -Uri $taskUri -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        if ($unshare.StatusCode -ne 302 -or $memberTaskView.Content -match 'Safe combination' -or $adminTaskView.Content -notmatch 'Private page. Other members cannot see this link.') { throw 'A page made personal was still exposed through a shared task.' }
+        $unlink = Invoke-HouseholdForm -Uri "$taskPagesUri/remove" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; page=$adminPrivatePage }
+        if ($unlink.StatusCode -ne 302) { throw 'A page link could not be removed from a task.' }
+        # Links between pages follow the same rule, and backlinks show only what the reader can open.
+        $pageLinkWarning = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/links" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; page=$adminPrivatePage }
+        $pageLink = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/links" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; page=$sharedPage }
+        $selfLink = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/links" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; page=$sharedPage }
+        $adminBacklinks = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        $memberBacklinks = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($pageLinkWarning.StatusCode -ne 409 -or $pageLink.StatusCode -ne 302 -or $selfLink.StatusCode -ne 404 -or $adminBacklinks.Content -notmatch 'Safe combination' -or $memberBacklinks.Content -match 'Safe combination' -or $memberBacklinks.Content -notmatch 'Feed the cat') { throw 'Page links or backlinks did not follow page visibility.' }
+        $unconfirmedDelete = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/delete" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf }
+        $confirmedDelete = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/delete" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; confirm='yes' }
+        if ($unconfirmedDelete.StatusCode -ne 400 -or $confirmedDelete.StatusCode -ne 302) { throw 'Page deletion did not require confirmation or failed.' }
+        $memberPersonalPage = New-TestPage $memberHeaders $memberPageCsrf 'Member personal page' 'Recovery test' 'no'
+        $memberSharedPageId = New-TestPage $memberHeaders $memberPageCsrf 'Member shared page' 'Kept after removal' 'yes'
         $noCsrf = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/lists' -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf='invalid'; name='Should not persist'; description=''; shared='yes' }
         if ($noCsrf.StatusCode -ne 400) { throw 'List mutation accepted an invalid CSRF token.' }
         $standardDenied = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/admin/accounts' -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck
@@ -307,6 +378,9 @@ try {
         $memberSharedDuringRecovery = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck
         $memberPrivateDuringRecovery = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberPrivateListId.Trim())" -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck
         if ($privateDuringRecovery.Trim() -ne '1' -or $sharedDuringRecovery.Trim() -ne '1' -or $memberSharedDuringRecovery.Content -notmatch 'Sign in' -or $memberPrivateDuringRecovery.Content -notmatch 'Sign in' -or $memberSharedDuringRecovery.Content -match 'Take out bins' -or $memberPrivateDuringRecovery.Content -match 'Member private list') { throw 'Account recovery did not hide personal content or preserve shared content.' }
+        $personalPageDuringRecovery = Invoke-WebRequest -Uri "$base/pages/$memberPersonalPage" -Headers @{ Cookie="householdhub_session=$sessionToken" } -SkipHttpErrorCheck
+        $sharedPageDuringRecovery = Invoke-WebRequest -Uri "$base/pages/$memberSharedPageId" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        if ($personalPageDuringRecovery.StatusCode -ne 404 -or $sharedPageDuringRecovery.Content -notmatch 'Kept after removal') { throw 'Account recovery did not hide a personal page or keep a shared page.' }
         $retainedSharedPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
         $retainedEditCsrf = [regex]::Match($retainedSharedPage.Content, "action='/lists/$($memberSharedListId.Trim())/edit'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         $retainedEdit = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())/edit" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$retainedEditCsrf.Groups[1].Value; name='Member shared list renamed'; description='' }
@@ -329,6 +403,8 @@ try {
         if ($restoredLogin.StatusCode -ne 302 -or -not $restoredCookie.Success) { throw 'Restored member could not establish a new session.' }
         $restoredPrivate = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberPrivateListId.Trim())" -Headers @{ Cookie="householdhub_session=$($restoredCookie.Groups[1].Value)" }
         if ($restoredPrivate.Content -notmatch 'Member private list') { throw 'Restoring the account did not restore access to personal content.' }
+        $restoredPage = Invoke-WebRequest -Uri "$base/pages/$memberPersonalPage" -Headers @{ Cookie="householdhub_session=$($restoredCookie.Groups[1].Value)" }
+        if ($restoredPage.Content -notmatch 'Recovery test') { throw 'Restoring the account did not restore its personal page.' }
         $memberRelogin = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/login' -Headers $formHeaders -Fields @{ csrf='first-run-form-token-v1'; email='member@example.test'; password='a-member-secure-passphrase-with-15-chars' }
         if ($memberRelogin.StatusCode -ne 302) { throw 'Restored member could not authenticate with a new session.' }
         $previousSession = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/account' -Headers @{ Cookie="householdhub_session=$memberToken" }
@@ -344,11 +420,19 @@ try {
         $privatePurged = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_lists WHERE id='$($memberPrivateListId.Trim())'"
         $orphanedShared = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_lists WHERE id='$($memberSharedListId.Trim())' AND owner_id IS NULL"
         if ($adminPageAfterPurge.StatusCode -ne 200 -or $LASTEXITCODE -ne 0 -or $remaining.Trim() -ne '0' -or $sharedSurvivedPurge.Trim() -ne '1' -or $privatePurged.Trim() -ne '0' -or $orphanedShared.Trim() -ne '1') { throw 'Expired account purge did not remove personal data and preserve shared data.' }
+        $pagesAfterPurge = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT (SELECT count(*) FROM householdhub.knowledge_pages WHERE id='$memberPersonalPage') || ':' || (SELECT count(*) FROM householdhub.knowledge_pages WHERE id='$memberSharedPageId' AND owner_id IS NULL)"
+        if ($pagesAfterPurge.Trim() -ne '0:1') { throw "Expired account purge did not remove the personal page and keep the shared page: $pagesAfterPurge" }
         $orphanedPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
         if ($orphanedPage.Content -notmatch 'Member shared list renamed' -or $orphanedPage.Content -notmatch 'Blank description task') { throw 'Shared content became inaccessible after its creator was purged.' }
         $orphanedDeleteCsrf = [regex]::Match($orphanedPage.Content, "action='/lists/$($memberSharedListId.Trim())/delete'.*?name='csrf' value='([0-9a-f]{64})'")
         $orphanedDelete = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())/delete" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$orphanedDeleteCsrf.Groups[1].Value }
         if (-not $orphanedDeleteCsrf.Success -or $orphanedDelete.StatusCode -ne 302) { throw 'An active member could not delete an orphaned shared list.' }
+        # Inviting an expired account's address again cleans up its personal pages without waiting for the purge.
+        $expireWithPage = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -Atc "WITH expired AS (UPDATE householdhub.users SET removed_at=now()-interval '2 days',purge_after=now()-interval '1 day' WHERE email_normalized='CONCURRENT@EXAMPLE.TEST' RETURNING id) INSERT INTO householdhub.knowledge_pages(id,owner_id,title) SELECT gen_random_uuid(),id,'Expired personal page' FROM expired"
+        if ($LASTEXITCODE -ne 0 -or $expireWithPage -notmatch 'INSERT 0 1') { throw 'Could not prepare the expired account invitation check.' }
+        $reinvite = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers $adminHeaders -Fields @{ csrf=$inviteCsrf.Groups[1].Value; email='concurrent@example.test' }
+        $expiredPages = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.knowledge_pages WHERE title='Expired personal page'"
+        if ($reinvite.StatusCode -ne 200 -or $expiredPages.Trim() -ne '0') { throw "Inviting an expired account again failed (HTTP $($reinvite.StatusCode)) or kept its personal pages." }
         $lateRestore = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/restore' -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$restoreCsrf.Groups[1].Value; id=$memberId.Trim() }
         if ($lateRestore.StatusCode -ne 400) { throw 'Expired account could still be restored.' }
         $csrfMatch = [regex]::Match($account.Content, "action='/logout'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
