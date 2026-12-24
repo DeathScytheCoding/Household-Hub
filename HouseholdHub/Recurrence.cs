@@ -28,8 +28,14 @@ public static class Recurrence
 
     public static ScheduledOccurrence At(RecurrenceRule rule, long index, TimeZoneInfo zone)
     {
-        var date = DateAt(rule, index); var localTime = rule.AnchorTime ?? TimeOnly.MinValue;
-        var local = DateTime.SpecifyKind(date.ToDateTime(localTime), DateTimeKind.Unspecified);
+        var date = DateAt(rule, index);
+        return new(date, rule.AnchorTime, InstantAt(date, rule.AnchorTime ?? TimeOnly.MinValue, zone));
+    }
+
+    /// <summary>Turns a local time into an instant. A time skipped by a clock change moves to the next valid one; a repeated time uses the earlier one.</summary>
+    public static DateTimeOffset InstantAt(DateOnly date, TimeOnly time, TimeZoneInfo zone)
+    {
+        var local = DateTime.SpecifyKind(date.ToDateTime(time), DateTimeKind.Unspecified);
         if (zone.IsInvalidTime(local))
         {
             var end = local;
@@ -37,7 +43,18 @@ public static class Recurrence
             local = end;
         }
         var due = zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max() : zone.GetUtcOffset(local);
-        return new(date, rule.AnchorTime, new DateTimeOffset(local, due).ToUniversalTime());
+        return new DateTimeOffset(local, due).ToUniversalTime();
+    }
+
+    /// <summary>The first occurrence whose calendar date is on or after <paramref name="date"/>, ignoring the rule's end date.</summary>
+    public static long IndexOnOrAfter(RecurrenceRule rule, DateOnly date)
+    {
+        if (date <= rule.AnchorDate) return 0;
+        long days = rule.Frequency switch { "daily" => 1, "weekly" => 7, "custom-days" => rule.Interval, "custom-weeks" => rule.Interval * 7L, _ => 0 };
+        if (days > 0) return (date.DayNumber - rule.AnchorDate.DayNumber + days - 1) / days;
+        var months = rule.Frequency switch { "monthly" => 1, "yearly" => 12, "custom-months" => rule.Interval, "custom-years" => rule.Interval * 12, _ => throw new ArgumentException("Unsupported recurrence frequency.") };
+        long index = ((date.Year - rule.AnchorDate.Year) * 12 + date.Month - rule.AnchorDate.Month) / months;
+        return DateAt(rule, index) < date ? index + 1 : index;
     }
 
     public static long IndexAtOrBefore(RecurrenceRule rule, DateTimeOffset instant, TimeZoneInfo zone)
