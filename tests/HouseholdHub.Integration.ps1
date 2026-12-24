@@ -350,10 +350,77 @@ try {
         $adminBacklinks = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie="householdhub_session=$sessionToken" }
         $memberBacklinks = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie="householdhub_session=$memberToken" }
         if ($pageLinkWarning.StatusCode -ne 409 -or $pageLink.StatusCode -ne 302 -or $selfLink.StatusCode -ne 404 -or $adminBacklinks.Content -notmatch 'Safe combination' -or $memberBacklinks.Content -match 'Safe combination' -or $memberBacklinks.Content -notmatch 'Feed the cat') { throw 'Page links or backlinks did not follow page visibility.' }
+        $authStage = 'page images and files'
+        function Send-PageFile([string]$Page, [hashtable]$Headers, [string]$Csrf, [string]$Name, [byte[]]$Bytes) {
+            $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$base/pages/$Page/files")
+            foreach ($header in $Headers.GetEnumerator()) { [void]$request.Headers.TryAddWithoutValidation($header.Key, [string]$header.Value) }
+            $multipart = [System.Net.Http.MultipartFormDataContent]::new()
+            $multipart.Add([System.Net.Http.StringContent]::new($Csrf), 'csrf')
+            $multipart.Add([System.Net.Http.ByteArrayContent]::new($Bytes), 'file', $Name)
+            $request.Content = $multipart
+            $response = $script:AuthHttpClient.SendAsync($request).GetAwaiter().GetResult()
+            try { [pscustomobject]@{ StatusCode = [int]$response.StatusCode; Content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() } }
+            finally { $response.Dispose(); $request.Dispose() }
+        }
+        function Get-PageFileId([string]$Name) {
+            $id = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.page_files WHERE name='$Name'"
+            if ($LASTEXITCODE -ne 0 -or -not $id) { throw "Uploaded file '$Name' was not recorded." }
+            $id.Trim()
+        }
+        function Test-StoredFile([string]$Id) {
+            docker exec $appId test -f "/data/page-files/$($Id.Replace('-', ''))"
+            $LASTEXITCODE -eq 0
+        }
+        $png = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
+        $pdf = [System.Text.Encoding]::ASCII.GetBytes("%PDF-1.4`n%%EOF")
+        $sharedPng = Send-PageFile $sharedPage $memberHeaders $memberPageCsrf 'panel.png' $png
+        $privatePdf = Send-PageFile $adminPrivatePage $adminHeaders $adminPageCsrf 'safe.html' $pdf
+        if ($sharedPng.StatusCode -ne 302 -or $privatePdf.StatusCode -ne 302) { throw "File uploads failed (image $($sharedPng.StatusCode), PDF $($privatePdf.StatusCode))." }
+        $sharedPngId = Get-PageFileId 'panel.png'
+        $privatePdfId = Get-PageFileId 'safe.html.pdf'
+        $largest = [byte[]]::new(10MB); $pdf.CopyTo($largest, 0)
+        $tooLarge = [byte[]]::new(10MB + 1); $pdf.CopyTo($tooLarge, 0)
+        $largestUpload = Send-PageFile $sharedPage $adminHeaders $adminPageCsrf 'largest.pdf' $largest
+        $tooLargeUpload = Send-PageFile $sharedPage $adminHeaders $adminPageCsrf 'toolarge.pdf' $tooLarge
+        $disguised = Send-PageFile $sharedPage $adminHeaders $adminPageCsrf 'script.png' ([System.Text.Encoding]::ASCII.GetBytes('<svg onload=alert(1)>'))
+        $emptyUpload = Send-PageFile $sharedPage $adminHeaders $adminPageCsrf 'empty.pdf' ([byte[]]::new(0))
+        $forgedUpload = Send-PageFile $sharedPage $adminHeaders ('0' * 64) 'forged.png' $png
+        $deniedUpload = Send-PageFile $adminPrivatePage $memberHeaders $memberPageCsrf 'denied.png' $png
+        $uploadCodes = @($largestUpload, $tooLargeUpload, $disguised, $emptyUpload, $forgedUpload, $deniedUpload).StatusCode -join ','
+        if ($uploadCodes -ne '302,413,415,400,400,404') { throw "File upload limits returned $uploadCodes." }
+        $memberImage = Invoke-WebRequest -Uri "$base/pages/$sharedPage/files/$sharedPngId" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        $adminPdf = Invoke-WebRequest -Uri "$base/pages/$adminPrivatePage/files/$privatePdfId" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        $memberPdf = Invoke-WebRequest -Uri "$base/pages/$adminPrivatePage/files/$privatePdfId" -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck
+        # Naming a readable page must not open a file that belongs to another page.
+        $crossPage = Invoke-WebRequest -Uri "$base/pages/$sharedPage/files/$privatePdfId" -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck
+        $anonymousImage = Invoke-WebRequest -Uri "$base/pages/$sharedPage/files/$sharedPngId"
+        if ([string]$memberImage.Headers['Content-Type'] -ne 'image/png' -or [string]$memberImage.Headers['X-Content-Type-Options'] -ne 'nosniff' -or [Convert]::ToBase64String($memberImage.Content) -ne [Convert]::ToBase64String($png)) { throw 'An uploaded image was not returned intact.' }
+        if ([string]$adminPdf.Headers['Content-Type'] -ne 'application/pdf' -or [string]$adminPdf.Headers['Content-Disposition'] -notmatch '^attachment') { throw 'A PDF was not served as a download.' }
+        if ($memberPdf.StatusCode -ne 404 -or $crossPage.StatusCode -ne 404 -or [string]$anonymousImage.Content -notmatch 'Sign in') { throw 'A page file was available to someone who cannot open its page.' }
+        $placed = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/edit" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; version='2'; title='Furnace filter'; category='Appliances'; body="![Panel](file:$sharedPngId)" }
+        $placedView = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($placed.StatusCode -ne 302 -or $placedView.Content -notmatch "<img src='/pages/$sharedPage/files/$sharedPngId' alt='Panel'") { throw "An image was not shown in the page text (HTTP $($placed.StatusCode))." }
+        # Rows without contents fill the household's space so the next upload is refused.
+        $fill = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -Atc "INSERT INTO householdhub.page_files(id,page_id,name,content_type,size) SELECT gen_random_uuid(),'$sharedPage','filler','image/png',10485760 FROM generate_series(1,203)"
+        $fullUpload = Send-PageFile $sharedPage $adminHeaders $adminPageCsrf 'full.pdf' $largest
+        $smallUpload = Send-PageFile $sharedPage $adminHeaders $adminPageCsrf 'small.png' $png
+        $unfill = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -Atc "DELETE FROM householdhub.page_files WHERE name='filler'"
+        if ($fill -notmatch 'INSERT 0 203' -or $unfill -notmatch 'DELETE 203' -or $fullUpload.StatusCode -ne 507 -or $smallUpload.StatusCode -ne 302) { throw "The household file limit was not applied (large $($fullUpload.StatusCode), small $($smallUpload.StatusCode))." }
+        $largestId = Get-PageFileId 'largest.pdf'
+        $deniedRemove = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/files/$privatePdfId/remove" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; confirm='yes' }
+        $wasStored = (Test-StoredFile $largestId) -and (Test-StoredFile $privatePdfId)
+        $removedFile = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/files/$largestId/remove" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; confirm='yes' }
+        if ($deniedRemove.StatusCode -ne 404 -or $removedFile.StatusCode -ne 302 -or -not $wasStored -or (Test-StoredFile $largestId) -or -not (Test-StoredFile $privatePdfId)) { throw 'Removing a file did not follow page access or left its contents behind.' }
+        $leftovers = docker exec $appId sh -c 'ls /data/page-files/incoming | wc -l'
+        if ($leftovers.Trim() -ne '0') { throw 'Refused uploads left partial files behind.' }
         $unconfirmedDelete = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/delete" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf }
         $confirmedDelete = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/delete" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; confirm='yes' }
         if ($unconfirmedDelete.StatusCode -ne 400 -or $confirmedDelete.StatusCode -ne 302) { throw 'Page deletion did not require confirmation or failed.' }
+        if (Test-StoredFile $privatePdfId) { throw 'Deleting a page left its file contents behind.' }
         $memberPersonalPage = New-TestPage $memberHeaders $memberPageCsrf 'Member personal page' 'Recovery test' 'no'
+        $memberUpload = Send-PageFile $memberPersonalPage $memberHeaders $memberPageCsrf 'member.png' $png
+        if ($memberUpload.StatusCode -ne 302) { throw 'A member could not add a file to a personal page.' }
+        $memberFileId = Get-PageFileId 'member.png'
         $memberSharedPageId = New-TestPage $memberHeaders $memberPageCsrf 'Member shared page' 'Kept after removal' 'yes'
         $noCsrf = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/lists' -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf='invalid'; name='Should not persist'; description=''; shared='yes' }
         if ($noCsrf.StatusCode -ne 400) { throw 'List mutation accepted an invalid CSRF token.' }
@@ -422,6 +489,9 @@ try {
         if ($adminPageAfterPurge.StatusCode -ne 200 -or $LASTEXITCODE -ne 0 -or $remaining.Trim() -ne '0' -or $sharedSurvivedPurge.Trim() -ne '1' -or $privatePurged.Trim() -ne '0' -or $orphanedShared.Trim() -ne '1') { throw 'Expired account purge did not remove personal data and preserve shared data.' }
         $pagesAfterPurge = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT (SELECT count(*) FROM householdhub.knowledge_pages WHERE id='$memberPersonalPage') || ':' || (SELECT count(*) FROM householdhub.knowledge_pages WHERE id='$memberSharedPageId' AND owner_id IS NULL)"
         if ($pagesAfterPurge.Trim() -ne '0:1') { throw "Expired account purge did not remove the personal page and keep the shared page: $pagesAfterPurge" }
+        # The contents are deleted by the next cleanup run, so until then the file must be queued.
+        $fileAfterPurge = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT (SELECT count(*) FROM householdhub.page_files WHERE id='$memberFileId') || ':' || (SELECT count(*) FROM householdhub.page_file_deletions WHERE id='$memberFileId')"
+        if ($fileAfterPurge.Trim() -ne '0:1' -and ($fileAfterPurge.Trim() -ne '0:0' -or (Test-StoredFile $memberFileId))) { throw "Expired account purge did not delete its personal page files: $fileAfterPurge" }
         $orphanedPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
         if ($orphanedPage.Content -notmatch 'Member shared list renamed' -or $orphanedPage.Content -notmatch 'Blank description task') { throw 'Shared content became inaccessible after its creator was purged.' }
         $orphanedDeleteCsrf = [regex]::Match($orphanedPage.Content, "action='/lists/$($memberSharedListId.Trim())/delete'.*?name='csrf' value='([0-9a-f]{64})'")

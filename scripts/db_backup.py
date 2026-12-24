@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create encrypted PostgreSQL backups and restore them from age archives."""
+"""Create encrypted backups of the database and page files, and restore them from age archives."""
 
 from __future__ import annotations
 
@@ -14,6 +14,23 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BACKUP_DIR = ROOT / "backups"
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "compose.yaml")]
 DATABASE = "householdhub"
+PAGE_FILES = "/data/page-files"
+STAGED = f"{PAGE_FILES}/.restore"
+
+
+def files_archive(archive: Path) -> Path:
+    """Return where the page files archive belonging to a database archive is kept."""
+    name = archive.name
+    for suffix in (".dump.age", ".age"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    return archive.with_name(f"{name}.files.tar.age")
+
+
+def app_command(*command: str) -> list[str]:
+    # A one-off container reaches the page files volume whether or not the app is running.
+    return COMPOSE + ["run", "--rm", "--no-deps", "-T", "--entrypoint", command[0], "app", *command[1:]]
 
 
 def require_command(name: str) -> None:
@@ -21,29 +38,18 @@ def require_command(name: str) -> None:
         raise SystemExit(f"Required command not found on PATH: {name}")
 
 
-def backup(recipient: str, output: Path) -> None:
-    require_command("docker")
-    require_command("age")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    if output.exists():
-        raise SystemExit(f"Refusing to overwrite existing backup: {output}")
-
+def encrypt_output(command: list[str], recipient: str, output: Path, accepted: tuple[int, ...] = (0,)) -> None:
+    """Stream a command's output into an encrypted file, removing the file if anything fails."""
     encrypt = subprocess.Popen(
         ["age", "-r", recipient, "-o", str(output)], stdin=subprocess.PIPE
     )
     try:
-        dump = subprocess.run(
-            COMPOSE
-            + ["exec", "-T", "db", "pg_dump", "-Fc", "-U", "householdhub", "-d", DATABASE],
-            stdout=encrypt.stdin,
-            check=False,
-        )
+        source = subprocess.run(command, stdout=encrypt.stdin, check=False)
         encrypt.stdin.close()
         encryption_status = encrypt.wait()
-        if dump.returncode or encryption_status:
-            output.unlink(missing_ok=True)
+        if source.returncode not in accepted or encryption_status:
             raise SystemExit(
-                f"Backup failed (pg_dump exit {dump.returncode}, age exit {encryption_status})."
+                f"Backup failed (source exit {source.returncode}, age exit {encryption_status})."
             )
     except BaseException:
         if encrypt.poll() is None:
@@ -51,59 +57,110 @@ def backup(recipient: str, output: Path) -> None:
             encrypt.wait()
         output.unlink(missing_ok=True)
         raise
-    print(f"Encrypted backup written: {output}")
 
 
-def restore(archive: Path, identity: Path, confirm: bool) -> None:
-    require_command("docker")
-    require_command("age")
-    if not archive.is_file():
-        raise SystemExit(f"Backup archive does not exist: {archive}")
-    if not identity.is_file():
-        raise SystemExit(f"Age identity file does not exist: {identity}")
-    if not confirm:
-        raise SystemExit("Restore replaces database contents; rerun with --confirm after stopping the app.")
-
+def decrypt_input(archive: Path, identity: Path, command: list[str]) -> None:
+    """Stream a decrypted archive into a command."""
     decrypt = subprocess.Popen(
         ["age", "-d", "-i", str(identity), str(archive)], stdout=subprocess.PIPE
     )
     try:
-        restore_process = subprocess.Popen(
-            COMPOSE
-            + [
-                "exec", "-T", "db", "pg_restore", "--clean", "--if-exists",
-                "--no-owner", "-U", "householdhub", "-d", DATABASE,
-            ],
-            stdin=decrypt.stdout,
-        )
+        target = subprocess.Popen(command, stdin=decrypt.stdout)
         decrypt.stdout.close()
-        restore_status = restore_process.wait()
+        target_status = target.wait()
         decrypt_status = decrypt.wait()
-        if restore_status or decrypt_status:
+        if target_status or decrypt_status:
             raise SystemExit(
-                f"Restore failed (pg_restore exit {restore_status}, age exit {decrypt_status})."
+                f"Restore failed (restore exit {target_status}, age exit {decrypt_status})."
             )
     except BaseException:
         if decrypt.poll() is None:
             decrypt.kill()
             decrypt.wait()
         raise
-    print("Database restore completed.")
+
+
+def backup(recipient: str, output: Path) -> None:
+    require_command("docker")
+    require_command("age")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    files_output = files_archive(output)
+    for path in (output, files_output):
+        if path.exists():
+            raise SystemExit(f"Refusing to overwrite existing backup: {path}")
+
+    encrypt_output(
+        COMPOSE + ["exec", "-T", "db", "pg_dump", "-Fc", "-U", "householdhub", "-d", DATABASE],
+        recipient, output,
+    )
+    # Files are copied after the database, so every page saved in the dump finds its files unless a
+    # member deleted one in between. tar reports such a deletion with exit status 1.
+    try:
+        encrypt_output(
+            app_command("tar", "-C", PAGE_FILES, "--exclude=./incoming", "--exclude=./.restore", "-cf", "-", "."),
+            recipient, files_output, accepted=(0, 1),
+        )
+    except BaseException:
+        output.unlink(missing_ok=True)
+        raise
+    print(f"Encrypted backup written: {output} and {files_output}")
+
+
+def restore(archive: Path, identity: Path, confirm: bool, database_only: bool = False) -> None:
+    require_command("docker")
+    require_command("age")
+    if not archive.is_file():
+        raise SystemExit(f"Backup archive does not exist: {archive}")
+    files = files_archive(archive)
+    if not database_only and not files.is_file():
+        raise SystemExit(
+            f"Page files archive does not exist: {files}. Keep both archives together, or rerun with "
+            "--database-only to leave the current page files unchanged."
+        )
+    if not identity.is_file():
+        raise SystemExit(f"Age identity file does not exist: {identity}")
+    if not confirm:
+        raise SystemExit("Restore replaces database contents and page files; rerun with --confirm after stopping the app.")
+
+    if not database_only:
+        # Unpack beside the current files first, so a damaged archive changes nothing.
+        decrypt_input(files, identity, app_command(
+            "sh", "-c", f"rm -rf {STAGED} && mkdir {STAGED} && tar -C {STAGED} -xf -"
+        ))
+    decrypt_input(archive, identity, COMPOSE + [
+        "exec", "-T", "db", "pg_restore", "--clean", "--if-exists",
+        "--no-owner", "-U", "householdhub", "-d", DATABASE,
+    ])
+    if database_only:
+        print("Database restore completed. Page files were not changed.")
+        return
+    swap = subprocess.run(app_command(
+        "sh", "-c",
+        f"find {PAGE_FILES} -mindepth 1 -maxdepth 1 ! -name .restore -exec rm -rf {{}} + "
+        f"&& find {STAGED} -mindepth 1 -maxdepth 1 -exec mv -t {PAGE_FILES} {{}} + && rmdir {STAGED}",
+    ), check=False)
+    if swap.returncode:
+        raise SystemExit(f"The database was restored, but replacing the page files failed (exit {swap.returncode}). Run the restore again.")
+    print("Database and page files restore completed.")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="operation", required=True)
-    make = subparsers.add_parser("backup", help="stream an encrypted custom-format backup")
+    make = subparsers.add_parser("backup", help="write encrypted database and page files archives")
     make.add_argument("--recipient", required=True, help="age public recipient (age1...)")
     make.add_argument(
         "--output", type=Path,
-        help="output archive path (default: timestamped file under backups/)",
+        help="database archive path; the page files archive is written beside it (default: timestamped files under backups/)",
     )
-    recover = subparsers.add_parser("restore", help="restore an encrypted archive")
+    recover = subparsers.add_parser("restore", help="restore a database archive and the page files archive beside it")
     recover.add_argument("archive", type=Path)
     recover.add_argument("--identity", type=Path, required=True, help="age private identity file")
-    recover.add_argument("--confirm", action="store_true", help="confirm replacing database contents")
+    recover.add_argument("--confirm", action="store_true", help="confirm replacing database contents and page files")
+    recover.add_argument(
+        "--database-only", action="store_true",
+        help="restore only the database, for a backup that has no page files archive",
+    )
     args = parser.parse_args()
 
     try:
@@ -111,7 +168,7 @@ def main() -> int:
             timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             backup(args.recipient, args.output or DEFAULT_BACKUP_DIR / f"household-hub-{timestamp}.dump.age")
         else:
-            restore(args.archive, args.identity, args.confirm)
+            restore(args.archive, args.identity, args.confirm, args.database_only)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"Backup/restore error: {exc}", file=sys.stderr)
         return 1
