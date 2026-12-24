@@ -21,6 +21,7 @@ if (builder.Configuration.GetValue("RequireTrustedProxy", builder.Environment.Is
     throw new InvalidOperationException("Production requires TRUSTED_PROXY_IPS or TRUSTED_PROXY_CIDRS to trust forwarded client addresses from the reverse proxy.");
 var configuredConnection = await GetConnectionStringAsync(builder.Configuration, builder.Environment.IsProduction(), CancellationToken.None);
 builder.Services.AddSingleton(new AuthStore(configuredConnection));
+builder.Services.AddSingleton(new KnowledgeStore(configuredConnection));
 builder.Services.AddHostedService<AccountPurgeService>();
 builder.Services.AddHostedService<OccurrenceGenerationService>();
 builder.Services.Configure<ForwardedHeadersOptions>(options => trustedProxies.Configure(options));
@@ -195,12 +196,14 @@ app.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore store,
     return Html(ctx, list.Name, body, nav: "lists", session: session);
 });
 
-app.MapGet("/lists/{listId:guid}/tasks/{taskId:guid}", async (Guid listId,Guid taskId,HttpContext ctx,AuthStore store,CancellationToken ct)=>
+app.MapGet("/lists/{listId:guid}/tasks/{taskId:guid}", async (Guid listId,Guid taskId,HttpContext ctx,AuthStore store,KnowledgeStore knowledge,CancellationToken ct)=>
 {
     var session=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(session is null)return Results.Redirect("/login");
     await store.GenerateOccurrencesAsync(ct);
     var task=await store.TaskAsync(session,listId,taskId,ct);if(task is null)return Results.NotFound();
-    var zone=HouseholdTimeZone(app.Configuration);var body=TaskDetail(task,session,zone);
+    var list=await store.ListAsync(session,listId,ct);if(list is null)return Results.NotFound();
+    var linkedPages=KnowledgePages.LinkSection("Linked pages",$"/lists/{listId}/tasks/{taskId}/pages",session,list.IsShared,await knowledge.LinkedFromTaskAsync(session,taskId,ct),await knowledge.PickerPagesAsync(session,Guid.Empty,ct));
+    var zone=HouseholdTimeZone(app.Configuration);var body=TaskDetail(task,session,zone,linkedPages);
     return Html(ctx,"Task details",body,nav:"lists",session:session);
 });
 
@@ -397,14 +400,16 @@ app.MapPost("/logout", async (HttpContext ctx, AuthStore store, CancellationToke
     return Results.Redirect("/login");
 });
 
+app.MapKnowledgePages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration));
+
 app.Run();
 
 static IResult Html(HttpContext context, string title, string body, int status = 200, string? nav = null, AuthSession? session = null)
 {
     var safeTitle = System.Net.WebUtility.HtmlEncode(title);
     var nonce = context.Items["CspNonce"];
-    var shell = session is null ? "" : $"<a class='skip' href='#main'>Skip to content</a><aside class='sidebar'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><nav aria-label='Main navigation'>{NavLink("/dashboard", "Dashboard", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Household accounts", nav == "admin") : "")}</nav><div class='side-foot'>A little more in order.</div></aside><header class='mobile-head'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><a href='/account'>Your account</a></header>";
-    var mobileNav = session is null ? "" : $"<nav class='mobile-nav' aria-label='Main navigation'>{NavLink("/dashboard", "Home", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Members", nav == "admin") : "")}</nav>";
+    var shell = session is null ? "" : $"<a class='skip' href='#main'>Skip to content</a><aside class='sidebar'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><nav aria-label='Main navigation'>{NavLink("/dashboard", "Dashboard", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Household accounts", nav == "admin") : "")}</nav><div class='side-foot'>A little more in order.</div></aside><header class='mobile-head'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><a href='/account'>Your account</a></header>";
+    var mobileNav = session is null ? "" : $"<nav class='mobile-nav' aria-label='Main navigation'>{NavLink("/dashboard", "Home", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Members", nav == "admin") : "")}</nav>";
     var logout = session is null ? "" : $"<form class='logout' method='post' action='/logout'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Sign out</button></form>";
     var mainClass = session is null ? "public" : "app-main";
     var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='/app.css'><title>{safeTitle} · Household Hub</title></head><body>{shell}<div class='{mainClass}'><header class='topbar'><span>HOUSEHOLD HUB <span class='slash'>/</span> {safeTitle}</span>{logout}</header><main id='main' tabindex='-1'><h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}}});</script></body></html>";
@@ -479,9 +484,9 @@ static (RecurrenceRule? Rule,string? Error) ParseRecurrence(IFormCollection form
     return(new RecurrenceRule(frequency,interval,anchor!.Value,time,zone.Id,until),null);
 }
 
-static string TaskDetail(TaskItem task,AuthSession session,TimeZoneInfo displayZone)
+static string TaskDetail(TaskItem task,AuthSession session,TimeZoneInfo displayZone,string linkedPages)
 {
-    var body=$"<p><a href='/lists/{task.ListId}'>Back to {E(task.ListName)}</a></p><section class='task-detail'><h2>{E(task.Title)}</h2><p>{(task.Description.Length==0?"":E(task.Description))}</p><p>{PriorityBadge(task.Priority)}{(task.AssigneeEmail is null?"":$" · Assigned to {E(task.AssigneeEmail)}")}</p><p>Schedule: {(task.Recurrence is null?E(Recurrence.Describe(null)):task.Recurrence.Enabled?E(Recurrence.Describe(task.Recurrence)):"Stopped")}{(task.Recurrence is null?"":$" · {E(task.Recurrence.TimeZoneId)}")}</p>";
+    var body=$"<p><a href='/lists/{task.ListId}'>Back to {E(task.ListName)}</a></p><section class='task-detail'><h2>{E(task.Title)}</h2><p>{(task.Description.Length==0?"":E(task.Description))}</p><p>{PriorityBadge(task.Priority)}{(task.AssigneeEmail is null?"":$" · Assigned to {E(task.AssigneeEmail)}")}</p><p>Schedule: {(task.Recurrence is null?E(Recurrence.Describe(null)):task.Recurrence.Enabled?E(Recurrence.Describe(task.Recurrence)):"Stopped")}{(task.Recurrence is null?"":$" · {E(task.Recurrence.TimeZoneId)}")}</p>{linkedPages}";
     var now=DateTimeOffset.UtcNow;var outstanding=task.Occurrences.Where(o=>o.State=="pending"&&o.DueAt<=now).OrderBy(o=>o.DueAt).ToList();
     var nextToComplete=task.Occurrences.Where(o=>o.State=="pending").OrderBy(o=>o.DueAt).FirstOrDefault();
     if(outstanding.Count>0)body+=$"<p class='overdue'>Overdue by {E(Overdue(outstanding[0].DueAt,now,displayZone))}; {outstanding.Count} missed occurrence{(outstanding.Count==1?"":"s")}.</p>";

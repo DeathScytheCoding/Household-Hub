@@ -26,6 +26,7 @@ TrustedProxySettings.Parse(null, null).Configure(noProxyOptions);
 Require(noProxyOptions.KnownProxies.Count == 0 && noProxyOptions.KnownIPNetworks.Count == 0, "unconfigured forwarding trusts no proxy");
 Console.WriteLine("PASS: administrator, standard-user, ownership, shared-resource, and anonymous authorization checks.");
 Console.WriteLine("PASS: forwarded client metadata is consumed only from configured proxy addresses and networks.");
+PageMarkupChecks.Run();
 
 static void Require(bool condition, string check)
 {

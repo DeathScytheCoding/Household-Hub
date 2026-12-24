@@ -44,7 +44,7 @@ public sealed class AuthStore(string? connectionString)
         try
         {
             await using var c = await OpenAsync(ct);
-            await using var cmd = new NpgsqlCommand("SELECT to_regclass('householdhub.users') IS NOT NULL AND to_regclass('householdhub.sessions') IS NOT NULL AND to_regclass('householdhub.task_lists') IS NOT NULL AND to_regclass('householdhub.task_occurrences') IS NOT NULL AND to_regclass('householdhub.task_occurrence_events') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='task_recurrences' AND column_name='sequence_offset')", c);
+            await using var cmd = new NpgsqlCommand("SELECT to_regclass('householdhub.users') IS NOT NULL AND to_regclass('householdhub.sessions') IS NOT NULL AND to_regclass('householdhub.task_lists') IS NOT NULL AND to_regclass('householdhub.task_occurrences') IS NOT NULL AND to_regclass('householdhub.task_occurrence_events') IS NOT NULL AND to_regclass('householdhub.knowledge_pages') IS NOT NULL AND to_regclass('householdhub.knowledge_page_links') IS NOT NULL AND to_regclass('householdhub.task_page_links') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='task_recurrences' AND column_name='sequence_offset')", c);
             return (bool)(await cmd.ExecuteScalarAsync(ct) ?? false);
         }
         catch (PostgresException) { return false; }
@@ -139,7 +139,7 @@ public sealed class AuthStore(string? connectionString)
     public async Task SetRecoveryDaysAsync(int days,CancellationToken ct)
     { await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand("UPDATE householdhub.settings SET value=@v WHERE key='account_recovery_days'",c);q.Parameters.AddWithValue("v",days);await q.ExecuteNonQueryAsync(ct); }
     public async Task PurgeExpiredAccountsAsync(CancellationToken ct)
-    { await using var c=await OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct); await using(var d=new NpgsqlCommand("DELETE FROM householdhub.task_lists l USING householdhub.users u WHERE l.owner_id=u.id AND NOT l.is_shared AND u.removed_at IS NOT NULL AND u.purge_after<=now()",c,tx)) await d.ExecuteNonQueryAsync(ct); await using(var q=new NpgsqlCommand("DELETE FROM householdhub.users WHERE removed_at IS NOT NULL AND purge_after<=now()",c,tx)) await q.ExecuteNonQueryAsync(ct); await tx.CommitAsync(ct); }
+    { await using var c=await OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct); await using(var d=new NpgsqlCommand("DELETE FROM householdhub.task_lists l USING householdhub.users u WHERE l.owner_id=u.id AND NOT l.is_shared AND u.removed_at IS NOT NULL AND u.purge_after<=now()",c,tx)) await d.ExecuteNonQueryAsync(ct); await using(var p=new NpgsqlCommand("DELETE FROM householdhub.knowledge_pages p USING householdhub.users u WHERE p.owner_id=u.id AND NOT p.is_shared AND u.removed_at IS NOT NULL AND u.purge_after<=now()",c,tx)) await p.ExecuteNonQueryAsync(ct); await using(var q=new NpgsqlCommand("DELETE FROM householdhub.users WHERE removed_at IS NOT NULL AND purge_after<=now()",c,tx)) await q.ExecuteNonQueryAsync(ct); await tx.CommitAsync(ct); }
 
     public async Task<bool> SetRecurrenceAsync(AuthSession s, Guid list, Guid task, RecurrenceRule rule, CancellationToken ct, bool resetAnchor=false)
     {
