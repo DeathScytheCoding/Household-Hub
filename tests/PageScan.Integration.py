@@ -32,7 +32,11 @@ def main() -> int:
     cookie = {"description": "session", "enabled": "true", "matchtype": "REQ_HEADER", "matchstr": "Cookie", "regex": "false", "replacement": f"householdhub_session={person['token']}"}
     options = " ".join(f"-config replacer.full_list(0).{name}={value}" for name, value in cookie.items())
     limits = ["-m", "3", "-T", "40"] if attack else ["-m", "3"]
-    if not attack:
+    if attack:
+        # These would end the scan's own session, and everything after them would be tested signed out.
+        for number, path in enumerate(("logout", "account/revoke-sessions", "account/password")):
+            options += f" -config globalexcludeurl.url_list.url({number}).regex=^{route_access.ORIGIN}/{path}.*$ -config globalexcludeurl.url_list.url({number}).enabled=true"
+    else:
         # Sending forms would sign the scan out or delete the pages it is meant to read.
         # ZAP's automation mode ignores this setting, so --autooff turns that mode off.
         options += " -config spider.postform=false"
@@ -42,8 +46,9 @@ def main() -> int:
         "zap-full-scan.py" if attack else "zap-baseline.py", "-t", f"{route_access.ORIGIN}/dashboard",
         "-c", "rules.tsv", "-r", "report.html", "-J", "report.json", *limits, "-z", options,
     ], check=False)
-    if route_access.request("GET", f"/pages/{records['page']}", person)[0] != 200 and not attack:
-        raise SystemExit("FAIL: the scan was signed out part of the way, so it did not see the members' pages")
+    # An attack scan may delete the page, so there only the session has to survive.
+    if route_access.request("GET", "/dashboard" if attack else f"/pages/{records['page']}", person)[0] != 200:
+        raise SystemExit("FAIL: the scan was signed out part of the way, so it did not see every page")
     # ZAP exits with 1 for failures and 2 for warnings. Both need a fix or a reviewed entry in the rules file.
     print("PASS: page scan" if result.returncode == 0 else "FAIL: the page scan reported findings that are not in tests/page-scan-rules.tsv")
     return result.returncode

@@ -25,6 +25,8 @@ COPY --from=build --chown=app:app /out/ ./
 ARG SOURCE_REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/DeathScytheCoding/Personal-Tracker" \
       org.opencontainers.image.revision="${SOURCE_REVISION}"
+# The base image defines this account, and nothing here depends on its number.
+# hadolint ignore=DL3066
 USER app
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "HouseholdHub.dll"]
