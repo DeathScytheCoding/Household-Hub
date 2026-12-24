@@ -12,7 +12,7 @@ This covers the list in section 13 of [SECURITY-SPEC.md](../../SECURITY-SPEC.md)
 | Static analysis | .NET security rules (`-p:SecurityAnalysis=true`) and Semgrep. Any finding fails the build. |
 | Dependency vulnerabilities | Trivy scan of the repository |
 | Container image vulnerabilities | Trivy scans of the app and database images |
-| Secret scanning | Gitleaks over the whole history |
+| Secret scanning | Gitleaks over each change, and over the whole history every Monday. Reviewed test values are in `.gitleaksignore`. |
 | Dockerfile linting | Hadolint on both Dockerfiles |
 | Compose configuration | `scripts/validate-compose.py` |
 | Authorization | `tests/RouteAccess.Integration.py` tries every route as a visitor, another member, and an administrator. It fails when a route is not in its list. |

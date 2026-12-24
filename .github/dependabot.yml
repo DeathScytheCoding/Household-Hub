@@ -9,6 +9,10 @@ updates:
     groups:
       dotnet:
         patterns: ['*']
+    ignore:
+      # Stay on the long-term support release of .NET, and move its packages and images together by hand.
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -17,6 +21,8 @@ updates:
       images:
         patterns: ['*']
     ignore:
+      - dependency-name: 'dotnet/*'
+        update-types: ['version-update:semver-major']
       # A new major version needs a migration, not only a new image.
       - dependency-name: postgres
         update-types: ['version-update:semver-major']
