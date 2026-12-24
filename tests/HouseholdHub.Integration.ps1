@@ -520,6 +520,10 @@ try {
         $spareRoutine = Invoke-HouseholdForm -Uri "$base/routines" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; name='Spare'; items='One'; reset='weekly'; day='1'; time='05:30'; history='yes' }
         $spareAdd = Invoke-HouseholdForm -Uri "$base$($spareRoutine.Headers['Location'])/items" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; title='Two' }
         $spareView = Invoke-WebRequest -Uri "$base$($spareRoutine.Headers['Location'])" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        # The editor must show the saved interval, or saving another change would alter the schedule.
+        [void](Invoke-HouseholdForm -Uri "$base$($spareRoutine.Headers['Location'])/edit" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; name='Spare'; items='One'; reset='custom-months'; interval='1'; firstDate='2026-01-31'; time='05:30' })
+        $spareEditor = Invoke-WebRequest -Uri "$base$($spareRoutine.Headers['Location'])/edit" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($spareEditor.Content -notmatch "name='interval'[^>]* value='1'" -or $spareEditor.Content -notmatch "value='custom-months' selected" -or $spareEditor.Content -notmatch "value='2026-01-31'") { throw 'The routine editor did not show the saved schedule.' }
         $spareDelete = Invoke-HouseholdForm -Uri "$base$($spareRoutine.Headers['Location'])/delete" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; confirm='yes' }
         if ($spareAdd.StatusCode -ne 302 -or $spareView.Content -notmatch 'every Monday at 5:30 AM' -or $spareView.Content -notmatch '0 of 2 done' -or $spareDelete.StatusCode -ne 302) { throw 'A weekly routine could not be created, extended, or deleted.' }
         $authStage = 'member removal and restore'

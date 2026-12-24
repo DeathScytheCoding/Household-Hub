@@ -58,7 +58,7 @@ public static class RoutinePages
             if (await store.FindAsync(session, id, ct) is not { } routine) return Results.NotFound();
             var rule = routine.Reset;
             var draft = new Draft(routine.Name, string.Join('\n', routine.Items.Select(item => item.Title)), rule?.Frequency ?? "none",
-                (rule is { Interval: > 1 } ? rule.Interval : 2).ToString(CultureInfo.InvariantCulture), (rule?.AnchorDate ?? Today(zone)).DayOfWeek.ToString("d"),
+                (rule?.Frequency.StartsWith("custom-", StringComparison.Ordinal) == true ? rule.Interval : 2).ToString(CultureInfo.InvariantCulture), (rule?.AnchorDate ?? Today(zone)).DayOfWeek.ToString("d"),
                 Date(rule?.AnchorDate ?? Today(zone).AddDays(1)), Time(rule?.AnchorTime ?? DefaultResetTime), routine.OnDashboard, routine.KeepHistory);
             return html(ctx, "Edit routine", Editor(ctx, session, id, draft, zone), nav: "routines", session: session);
         });
