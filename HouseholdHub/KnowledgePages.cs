@@ -15,7 +15,7 @@ public static class KnowledgePages
     private const long MaxFileRequest = PageFileStore.MaxFile + 64 * 1024;
     private sealed record Draft(string Title, string Category, string Body, bool Shared, int Version = 0);
 
-    public static void MapKnowledgePages(this WebApplication app, PageRenderer html, Func<IFormCollection, AuthSession, bool> validCsrf, TimeZoneInfo zone)
+    public static void MapKnowledgePages(this IEndpointRouteBuilder app, PageRenderer html, Func<IFormCollection, AuthSession, bool> validCsrf, TimeZoneInfo zone)
     {
         app.MapGet("/pages", async (HttpContext ctx, AuthStore auth, KnowledgeStore store, CancellationToken ct) =>
         {
@@ -103,7 +103,7 @@ public static class KnowledgePages
                 PageFileResult.Damaged => await ViewAsync(ctx, session, id, store, files, "That image looks damaged, so it was not saved. Open it on your device, save a new copy, then upload the copy.", 400, ct),
                 _ => await ViewAsync(ctx, session, id, store, files, "Choose a JPEG, PNG, WebP, or GIF image, or a PDF. Other types are not accepted, even if they are renamed.", 415, ct)
             };
-        }).WithMetadata(new RequestSizeLimitAttribute(MaxFileRequest));
+        }).WithMetadata(new RequestSizeLimitAttribute(MaxFileRequest), new FileUploadAttribute()).RequireRateLimiting(RequestGuards.UploadPolicy);
 
         app.MapGet("/pages/{id:guid}/files/{fileId:guid}", async (Guid id, Guid fileId, HttpContext ctx, AuthStore auth, PageFileStore files, CancellationToken ct) =>
         {
@@ -326,7 +326,7 @@ public static class KnowledgePages
         if (draft.Title.Length is 0 or > 200) return "Enter a title of up to 200 characters.";
         if (draft.Category.Length > 60) return "Use a category of up to 60 characters.";
         if (draft.Body.Length > MaxBody) return "Shorten the page text to 50,000 characters or fewer.";
-        return (draft.Title + draft.Category + draft.Body).Contains('\0') ? "Remove unsupported characters from the page." : null;
+        return RequestGuards.IsSingleLine(draft.Title + draft.Category) && !draft.Body.Contains('\0') ? null : "Remove unsupported characters from the page.";
     }
 
     private static string Excerpt(string body)

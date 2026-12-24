@@ -1,8 +1,6 @@
 using System.Security.Cryptography;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Npgsql;
-using System.Threading.RateLimiting;
 using System.Globalization;
 
 if (args.Contains("--healthcheck", StringComparer.Ordinal))
@@ -29,28 +27,23 @@ if (string.IsNullOrWhiteSpace(pageFilesPath))
     pageFilesPath = Path.Combine(builder.Environment.ContentRootPath, "App_Data", "page-files");
 }
 builder.Services.AddSingleton(services => new PageFileStore(configuredConnection, pageFilesPath, services.GetRequiredService<ILogger<PageFileStore>>()));
+builder.Services.AddSingleton(services => new AuditLog(configuredConnection, services.GetRequiredService<ILogger<AuditLog>>()));
 builder.Services.AddHostedService<AccountPurgeService>();
+builder.Services.AddHostedService<AuditCleanupService>();
 builder.Services.AddHostedService<OccurrenceGenerationService>();
 builder.Services.Configure<ForwardedHeadersOptions>(options => trustedProxies.Configure(options));
 builder.Services.AddSingleton<Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser>>(_ =>
     new Microsoft.AspNetCore.Identity.PasswordHasher<AppUser>(Microsoft.Extensions.Options.Options.Create(
         new Microsoft.AspNetCore.Identity.PasswordHasherOptions { IterationCount = 600_000 })));
-builder.Services.AddRateLimiter(options => options.AddPolicy("login", context =>
-    RateLimitPartition.GetFixedWindowLimiter(
-        (context.Connection.RemoteIpAddress?.ToString() ?? "unknown") + (context.GetEndpoint()?.DisplayName ?? "unmatched-endpoint"),
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true })));
+builder.Services.AddRequestLimits();
 
 var app = builder.Build();
 app.UseForwardedHeaders();
+app.Use((context, next) => { RequestGuards.ApplySecurityHeaders(context); return next(context); });
+app.UseSafeErrors(Html);
+app.UseRateLimiter();
 app.Use(async (context, next) =>
 {
-    var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-    context.Items["CspNonce"] = nonce;
-    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
-    context.Response.Headers["X-Frame-Options"] = "DENY";
-    // no-referrer makes browser form POSTs send Origin: null, which fails the origin check below.
-    context.Response.Headers["Referrer-Policy"] = "same-origin";
-    context.Response.Headers["Content-Security-Policy"] = $"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
     if (HttpMethods.IsPost(context.Request.Method))
     {
         var origin = context.Request.Headers.Origin.ToString();
@@ -75,22 +68,24 @@ app.Use(async (context, next) =>
     }
     await next();
 });
-app.UseRateLimiter();
+app.Use(RequestGuards.CheckInput);
 
-app.MapGet("/health/live", () => Results.Ok(new { status = "ok" }));
+app.MapGet("/health/live", () => Results.Ok(new { status = "ok" })).DisableRateLimiting();
 app.MapGet("/health/ready", async (AuthStore store, CancellationToken ct) =>
 {
     try { await store.CheckAsync(ct); return Results.Ok(new { status = "ok", database = "connected" }); }
     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
     catch { return Results.Json(new { status = "degraded", database = "unavailable" }, statusCode: 503); }
-});
-app.MapGet("/app.css", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "app.css"), "text/css; charset=utf-8"));
-app.MapGet("/manifest.webmanifest", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "manifest.webmanifest"), "application/manifest+json"));
-app.MapGet("/icon.svg", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon.svg"), "image/svg+xml"));
-app.MapGet("/icon-192.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-192.png"), "image/png"));
-app.MapGet("/icon-512.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-512.png"), "image/png"));
+}).DisableRateLimiting();
 
-app.MapGet("/", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+var routes = app.MapGroup("").AddEndpointFilter(RequestGuards.KeepErrorMessage);
+routes.MapGet("/app.css", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "app.css"), "text/css; charset=utf-8"));
+routes.MapGet("/manifest.webmanifest", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "manifest.webmanifest"), "application/manifest+json"));
+routes.MapGet("/icon.svg", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon.svg"), "image/svg+xml"));
+routes.MapGet("/icon-192.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-192.png"), "image/png"));
+routes.MapGet("/icon-512.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-512.png"), "image/png"));
+
+routes.MapGet("/", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     if (!await store.SchemaReadyAsync(ct)) return Html(ctx, "Setup required", "Authentication schema is not initialized. The operator must run scripts/Initialize-AuthSchema.ps1.");
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
@@ -99,14 +94,14 @@ app.MapGet("/", async (HttpContext ctx, AuthStore store, CancellationToken ct) =
     return setup ? Html(ctx, "Welcome to Household Hub", "<p>Sign in to continue.</p><p><a href='/login'>Sign in</a></p>") : Html(ctx, "Set up Household Hub", "<p>Create the first administrator account. Setup closes permanently after this account is created.</p><form method='post' action='/setup'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Email <input name='email' type='email' maxlength='254' required></label><label>Password <input name='password' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Create administrator</button></form>");
 });
 
-app.MapGet("/setup", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapGet("/setup", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     if (!await store.SchemaReadyAsync(ct)) return Html(ctx, "Setup unavailable", "Authentication schema is not initialized.");
     if (await store.HasAdministratorAsync(ct)) return Results.NotFound();
     return Results.Redirect("/");
 });
 
-app.MapPost("/setup", async (HttpContext ctx, AuthStore store, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
+routes.MapPost("/setup", async (HttpContext ctx, AuthStore store, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
 {
     var form = await ctx.Request.ReadFormAsync(ct);
     if (form["csrf"] != AuthStore.SetupCsrf) return Results.BadRequest("Invalid request.");
@@ -115,13 +110,14 @@ app.MapPost("/setup", async (HttpContext ctx, AuthStore store, Microsoft.AspNetC
     var user = new AppUser(Guid.NewGuid(), email, email.ToUpperInvariant(), "administrator");
     var hash = hasher.HashPassword(user, password);
     if (!await store.CreateFirstAdministratorAsync(user, hash, ct)) return Results.NotFound();
+    await audit.WriteAsync(ctx, AuditLog.SetupCompleted, user.Id);
     var session = await store.CreateSessionAsync(user.Id, ct);
     AuthStore.SetCookie(ctx, session.Token);
     return Results.Redirect("/dashboard");
-}).RequireRateLimiting("login");
+}).RequireRateLimiting(RequestGuards.SignInPolicy);
 
-app.MapGet("/login", (HttpContext ctx) => Html(ctx, "Sign in", "<form method='post' action='/login'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Email <input name='email' type='email' maxlength='254' required autocomplete='username'></label><label>Password <input name='password' type='password' maxlength='256' required autocomplete='current-password'></label><button>Sign in</button></form>"));
-app.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapGet("/login", (HttpContext ctx) => Html(ctx, "Sign in", "<form method='post' action='/login'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Email <input name='email' type='email' maxlength='254' required autocomplete='username'></label><label>Password <input name='password' type='password' maxlength='256' required autocomplete='current-password'></label><button>Sign in</button></form>"));
+routes.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
@@ -141,7 +137,7 @@ app.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, CancellationTo
     return Html(ctx, "Dashboard", body, nav: "dashboard", session: session);
 });
 
-app.MapGet("/lists", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapGet("/lists", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
@@ -157,14 +153,14 @@ app.MapGet("/lists", async (HttpContext ctx, AuthStore store, CancellationToken 
     return Html(ctx, "Task lists", body, nav: "lists", session: session);
 });
 
-app.MapGet("/lists/new", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapGet("/lists/new", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
     return Html(ctx, "Create a list", ListForm(session, HouseholdTimeZone(app.Configuration)), nav: "lists", session: session);
 });
 
-app.MapGet("/lists/{id:guid}/tasks/new", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapGet("/lists/{id:guid}/tasks/new", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
@@ -174,7 +170,7 @@ app.MapGet("/lists/{id:guid}/tasks/new", async (Guid id, HttpContext ctx, AuthSt
     return Html(ctx, "New task", TaskForm(id, session, members, HouseholdTimeZone(app.Configuration)), nav: "lists", session: session);
 });
 
-app.MapPost("/lists", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapPost("/lists", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
@@ -185,7 +181,7 @@ app.MapPost("/lists", async (HttpContext ctx, AuthStore store, CancellationToken
     return Results.Redirect("/lists");
 });
 
-app.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
@@ -205,7 +201,7 @@ app.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore store,
     return Html(ctx, list.Name, body, nav: "lists", session: session);
 });
 
-app.MapGet("/lists/{listId:guid}/tasks/{taskId:guid}", async (Guid listId,Guid taskId,HttpContext ctx,AuthStore store,KnowledgeStore knowledge,CancellationToken ct)=>
+routes.MapGet("/lists/{listId:guid}/tasks/{taskId:guid}", async (Guid listId,Guid taskId,HttpContext ctx,AuthStore store,KnowledgeStore knowledge,CancellationToken ct)=>
 {
     var session=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(session is null)return Results.Redirect("/login");
     await store.GenerateOccurrencesAsync(ct);
@@ -216,21 +212,21 @@ app.MapGet("/lists/{listId:guid}/tasks/{taskId:guid}", async (Guid listId,Guid t
     return Html(ctx,"Task details",body,nav:"lists",session:session);
 });
 
-app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/occurrences/{occurrenceId:guid}/complete",async(Guid listId,Guid taskId,Guid occurrenceId,HttpContext ctx,AuthStore store,CancellationToken ct)=>
+routes.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/occurrences/{occurrenceId:guid}/complete",async(Guid listId,Guid taskId,Guid occurrenceId,HttpContext ctx,AuthStore store,CancellationToken ct)=>
 {
     var session=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(session is null)return Results.Redirect("/login");
     var form=await ctx.Request.ReadFormAsync(ct);if(!ValidCsrf(form,session))return Results.BadRequest("Invalid request.");
     if(!await store.SetOccurrenceCompletedAsync(session,listId,taskId,occurrenceId,true,ct))return Results.NotFound();return Results.Redirect($"/lists/{listId}/tasks/{taskId}");
 });
 
-app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/occurrences/{occurrenceId:guid}/reopen",async(Guid listId,Guid taskId,Guid occurrenceId,HttpContext ctx,AuthStore store,CancellationToken ct)=>
+routes.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/occurrences/{occurrenceId:guid}/reopen",async(Guid listId,Guid taskId,Guid occurrenceId,HttpContext ctx,AuthStore store,CancellationToken ct)=>
 {
     var session=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(session is null)return Results.Redirect("/login");
     var form=await ctx.Request.ReadFormAsync(ct);if(!ValidCsrf(form,session))return Results.BadRequest("Invalid request.");
     if(!await store.SetOccurrenceCompletedAsync(session,listId,taskId,occurrenceId,false,ct))return Results.NotFound();return Results.Redirect($"/lists/{listId}/tasks/{taskId}");
 });
 
-app.MapPost("/lists/{id:guid}/tasks", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapPost("/lists/{id:guid}/tasks", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
@@ -253,7 +249,7 @@ app.MapPost("/lists/{id:guid}/tasks", async (Guid id, HttpContext ctx, AuthStore
     return Results.Redirect($"/lists/{id}");
 });
 
-app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/complete", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/complete", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
@@ -263,7 +259,7 @@ app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/complete", async (Guid lis
     return Results.Redirect(form["returnTo"] == "/dashboard" ? "/dashboard" : $"/lists/{listId}");
 });
 
-app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/edit", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/edit", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
@@ -297,7 +293,7 @@ app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/edit", async (Guid listId,
     return Results.Redirect($"/lists/{listId}");
 });
 
-app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/reopen", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/reopen", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
@@ -307,7 +303,7 @@ app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/reopen", async (Guid listI
     return Results.Redirect($"/lists/{listId}");
 });
 
-app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/delete", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/delete", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
@@ -317,7 +313,7 @@ app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/delete", async (Guid listI
     return Results.Redirect($"/lists/{listId}");
 });
 
-app.MapPost("/lists/{id:guid}/delete", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapPost("/lists/{id:guid}/delete", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
@@ -327,7 +323,7 @@ app.MapPost("/lists/{id:guid}/delete", async (Guid id, HttpContext ctx, AuthStor
     return Results.Redirect("/lists");
 });
 
-app.MapPost("/lists/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapPost("/lists/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
@@ -336,21 +332,27 @@ app.MapPost("/lists/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore 
     if (!await store.UpdateListAsync(session, id, name, description, ct)) return Results.NotFound();
     return Results.Redirect($"/lists/{id}");
 });
-app.MapPost("/login", async (HttpContext ctx, AuthStore store, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
+routes.MapPost("/login", async (HttpContext ctx, AuthStore store, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
 {
     var form = await ctx.Request.ReadFormAsync(ct);
     if (form["csrf"] != AuthStore.SetupCsrf) return Results.BadRequest("Invalid request.");
     var email = form["email"].ToString().Trim(); var password = form["password"].ToString();
+    if (email.Length > 254 || password.Length > 256) return Results.BadRequest("Sign in failed. Check your details and try again.");
     var user = await store.FindUserAsync(email.ToUpperInvariant(), ct);
     var candidate = user ?? AuthStore.DummyUser;
     var result = hasher.VerifyHashedPassword(candidate, user?.PasswordHash ?? AuthStore.DummyHash, password);
-    if (user is null || result == Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed) return Html(ctx, "Sign in", "<p>Sign in failed. Check your details and try again.</p><p><a href='/login'>Try again</a></p>", 401);
+    if (user is null || result == Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed)
+    {
+        await audit.WriteAsync(ctx, AuditLog.SignInFailed, user?.Id);
+        return Html(ctx, "Sign in", "<p>Sign in failed. Check your details and try again.</p><p><a href='/login'>Try again</a></p>", 401);
+    }
     var session = await store.CreateSessionAsync(user.Id, ct);
+    await audit.WriteAsync(ctx, AuditLog.SignedIn, user.Id);
     AuthStore.SetCookie(ctx, session.Token);
     return Results.Redirect("/dashboard");
-}).RequireRateLimiting("login");
+}).RequireRateLimiting(RequestGuards.SignInPolicy);
 
-app.MapGet("/account", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapGet("/account", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
@@ -360,26 +362,45 @@ app.MapGet("/account", async (HttpContext ctx, AuthStore store, CancellationToke
     return Html(ctx, "Administrator account", message + "<p>Administrator access.</p><p><a href='/admin/accounts'>Manage household accounts</a></p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='"+session.Csrf+"'><button>Sign out all devices</button></form>", nav: "account", session: session);
 });
 
-app.MapGet("/admin/accounts", async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{
- var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return Results.NotFound();
+routes.MapGet("/admin/accounts", async(HttpContext ctx,AuthStore store,AuditLog audit,CancellationToken ct)=>{
+ var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return await audit.DenyAdminAsync(ctx,s);
  await store.PurgeExpiredAccountsAsync(ct);
- var rows=await store.AccountsAsync(ct);var html="<h2>Invite standard member</h2><form method='post' action='/admin/invite'><input type='hidden' name='csrf' value='"+s!.Csrf+"'><label>Email<input name='email' type='email' required maxlength='254'></label><button>Create seven-day invitation</button></form><h2>Pending invitations</h2><ul>";
+ var rows=await store.AccountsAsync(ct);var html="<p><a href='/admin/activity'>View sign-in and administrator activity</a></p><h2>Invite standard member</h2><form method='post' action='/admin/invite'><input type='hidden' name='csrf' value='"+s!.Csrf+"'><label>Email<input name='email' type='email' required maxlength='254'></label><button>Create seven-day invitation</button></form><h2>Pending invitations</h2><ul>";
  foreach(var i in await store.PendingInvitesAsync(ct))html+="<li>"+System.Net.WebUtility.HtmlEncode(i.Email)+" expires "+i.Expires+" <form style='display:inline' method='post' action='/admin/invites/revoke'><input type='hidden' name='csrf' value='"+s.Csrf+"'><input type='hidden' name='hash' value='"+i.Hash+"'><button>Revoke</button></form></li>";
  html+="</ul><h2>Accounts</h2><ul>";
  foreach(var u in rows){html+="<li>"+System.Net.WebUtility.HtmlEncode(u.Email)+" — "+u.Role+(u.Removed is null?" <form style='display:inline' method='post' action='/admin/remove'><input type='hidden' name='csrf' value='"+s.Csrf+"'><input type='hidden' name='id' value='"+u.Id+"'><input name='password' type='password' placeholder='Confirm password' required><label class='check-label'><input type='checkbox' name='confirm' value='yes' required> <span>Remove account</span></label><button>Remove</button></form>":" removed "+u.Removed.Value.UtcDateTime.ToString("u")+"; recovery until "+u.Purge!.Value.UtcDateTime.ToString("u")+" <form style='display:inline' method='post' action='/admin/restore'><input type='hidden' name='csrf' value='"+s.Csrf+"'><input type='hidden' name='id' value='"+u.Id+"'><button>Restore</button></form>")+"</li>";}
  var recoveryDays=await store.RecoveryDaysAsync(ct);
  return Html(ctx,"Household accounts",html+"</ul><p>Recovery window: "+recoveryDays+(recoveryDays==1?" day.":" days.")+"</p><form method='post' action='/admin/recovery-window'><input type='hidden' name='csrf' value='"+s.Csrf+"'><label>Recovery days<input type='number' min='1' max='3650' name='days' value='"+recoveryDays+"' required></label><button>Save recovery window</button></form>", nav: "admin", session: s);
 });
-app.MapPost("/admin/recovery-window",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return Results.NotFound();var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s!.Csrf||!int.TryParse(f["days"],out var days)||days is <1 or >3650)return Results.BadRequest();await store.SetRecoveryDaysAsync(days,ct);return Results.Redirect("/admin/accounts");});
-app.MapPost("/admin/invites/revoke",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return Results.NotFound();var f=await ctx.Request.ReadFormAsync(ct);var hash=f["hash"].ToString();if(f["csrf"]!=s!.Csrf||hash.Length!=64||!hash.All(Uri.IsHexDigit))return Results.BadRequest();await store.RevokeInviteAsync(hash,ct);return Results.Redirect("/admin/accounts");});
-app.MapPost("/admin/invite",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return Results.NotFound();var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s!.Csrf)return Results.BadRequest();var email=f["email"].ToString().Trim();if(!ValidEmail(email))return Results.BadRequest("Invalid email.");var token=await store.InviteAsync(s.UserId,email,ct);return token is null?Html(ctx,"Invitation unavailable","<p>This address already has an account or invitation.</p><a href='/admin/accounts'>Back</a>",409):Html(ctx,"Invitation created","<p>Share this one-time code out of band. It expires in seven days:</p><code>"+token+"</code><p>Enrollment page: <a href='/invite/claim'>/invite/claim</a></p><a href='/admin/accounts'>Back</a>");}).RequireRateLimiting("login");
-app.MapGet("/invite/claim",(HttpContext ctx)=>Html(ctx,"Join household","<form method='post'><input type='hidden' name='csrf' value='"+AuthStore.SetupCsrf+"'><label>Invitation code<input name='code' required></label><label>Password<input name='password' type='password' minlength='15' required></label><button>Join</button></form>"));
-app.MapPost("/invite/claim",async(HttpContext ctx,AuthStore store,Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher,CancellationToken ct)=>{var f=await ctx.Request.ReadFormAsync(ct);var password=f["password"].ToString();if(f["csrf"]!=AuthStore.SetupCsrf||password.Length is <15 or >256)return Results.BadRequest("Invalid invitation.");var hash=hasher.HashPassword(AuthStore.DummyUser,password);var id=await store.ClaimInviteAsync(f["code"].ToString(),hash,ct);if(id is null)return Results.BadRequest("Invitation is invalid or expired.");var session=await store.CreateSessionAsync(id.Value,ct);AuthStore.SetCookie(ctx,session.Token);return Results.Redirect("/dashboard");}).RequireRateLimiting("login");
-app.MapPost("/admin/remove",async(HttpContext ctx,AuthStore store,Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return Results.NotFound();var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s!.Csrf||f["confirm"]!="yes")return Results.BadRequest();var admin=await store.FindUserAsync(s.Email.ToUpperInvariant(),ct);if(admin is null||hasher.VerifyHashedPassword(admin,admin.PasswordHash,f["password"]!)==Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed)return Results.BadRequest("Confirmation failed.");if(!Guid.TryParse(f["id"],out var id)||!await store.RemoveAccountAsync(id,ct))return Results.BadRequest("Account could not be removed.");return Results.Redirect("/admin/accounts");}).RequireRateLimiting("login");
-app.MapPost("/admin/restore",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return Results.NotFound();var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s!.Csrf||!Guid.TryParse(f["id"],out var id)||!await store.RestoreAccountAsync(id,ct))return Results.BadRequest();return Results.Redirect("/admin/accounts");});
-app.MapPost("/account/revoke-sessions",async(HttpContext ctx,AuthStore store,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(s is null)return Results.Redirect("/login");var f=await ctx.Request.ReadFormAsync(ct);if(f["csrf"]!=s.Csrf)return Results.BadRequest();await store.RevokeAllSessionsAsync(s.UserId,ct);AuthStore.ClearCookie(ctx);return Results.Redirect("/login");});
+routes.MapGet("/admin/activity", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (!HouseholdAuthorization.CanManageHousehold(session)) return await audit.DenyAdminAsync(ctx, session);
+    long? before = long.TryParse(ctx.Request.Query["before"], NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : null;
+    return Html(ctx, "Household activity", AuditLog.Page(await audit.RecentAsync(before, ct), await audit.RetentionDaysAsync(ct), session!, HouseholdTimeZone(app.Configuration)), nav: "admin", session: session);
+});
+routes.MapPost("/admin/activity/retention", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) =>
+{
+    var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
+    if (!HouseholdAuthorization.CanManageHousehold(session)) return await audit.DenyAdminAsync(ctx, session);
+    var form = await ctx.Request.ReadFormAsync(ct);
+    if (!ValidCsrf(form, session!)) return Results.BadRequest("Invalid request.");
+    if (!int.TryParse(form["days"], NumberStyles.None, CultureInfo.InvariantCulture, out var days) || days is < AuditLog.MinRetentionDays or > AuditLog.MaxRetentionDays) return Results.BadRequest($"Keep activity for {AuditLog.MinRetentionDays} to {AuditLog.MaxRetentionDays} days.");
+    var previous = await audit.RetentionDaysAsync(ct);
+    await audit.SetRetentionDaysAsync(days, ct);
+    if (days != previous) await audit.WriteAsync(ctx, AuditLog.RetentionChanged, session!.UserId, detail: $"{previous} to {days} days");
+    return Results.Redirect("/admin/activity");
+});
+routes.MapPost("/admin/recovery-window",async(HttpContext ctx,AuthStore store,AuditLog audit,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return await audit.DenyAdminAsync(ctx,s);var f=await ctx.Request.ReadFormAsync(ct);if(!ValidCsrf(f,s!)||!int.TryParse(f["days"],out var days)||days is <1 or >3650)return Results.BadRequest("Enter a recovery window from 1 to 3650 days.");var previous=await store.RecoveryDaysAsync(ct);await store.SetRecoveryDaysAsync(days,ct);if(days!=previous)await audit.WriteAsync(ctx,AuditLog.RecoveryChanged,s!.UserId,detail:$"{previous} to {days} days");return Results.Redirect("/admin/accounts");});
+routes.MapPost("/admin/invites/revoke",async(HttpContext ctx,AuthStore store,AuditLog audit,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return await audit.DenyAdminAsync(ctx,s);var f=await ctx.Request.ReadFormAsync(ct);var hash=f["hash"].ToString();if(!ValidCsrf(f,s!)||hash.Length!=64||!hash.All(Uri.IsHexDigit))return Results.BadRequest();if(await store.RevokeInviteAsync(hash,ct))await audit.WriteAsync(ctx,AuditLog.InviteRevoked,s!.UserId);return Results.Redirect("/admin/accounts");});
+routes.MapPost("/admin/invite",async(HttpContext ctx,AuthStore store,AuditLog audit,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return await audit.DenyAdminAsync(ctx,s);var f=await ctx.Request.ReadFormAsync(ct);if(!ValidCsrf(f,s!))return Results.BadRequest();var email=f["email"].ToString().Trim();if(!ValidEmail(email))return Results.BadRequest("Invalid email.");var token=await store.InviteAsync(s!.UserId,email,ct);if(token is not null)await audit.WriteAsync(ctx,AuditLog.InviteCreated,s.UserId);return token is null?Html(ctx,"Invitation unavailable","<p>This address already has an account or invitation.</p><a href='/admin/accounts'>Back</a>",409):Html(ctx,"Invitation created","<p>Share this one-time code out of band. It expires in seven days:</p><code>"+token+"</code><p>Enrollment page: <a href='/invite/claim'>/invite/claim</a></p><a href='/admin/accounts'>Back</a>");}).RequireRateLimiting(RequestGuards.SignInPolicy);
+routes.MapGet("/invite/claim",(HttpContext ctx)=>Html(ctx,"Join household","<form method='post'><input type='hidden' name='csrf' value='"+AuthStore.SetupCsrf+"'><label>Invitation code<input name='code' maxlength='64' required autocomplete='off'></label><label>Password<input name='password' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Join</button></form>"));
+routes.MapPost("/invite/claim",async(HttpContext ctx,AuthStore store,AuditLog audit,Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher,CancellationToken ct)=>{var f=await ctx.Request.ReadFormAsync(ct);var password=f["password"].ToString();if(f["csrf"]!=AuthStore.SetupCsrf||password.Length is <15 or >256)return Results.BadRequest("Invalid invitation.");var code=f["code"].ToString().Trim();if(code.Length!=64||!code.All(Uri.IsHexDigit))return Results.BadRequest("Invitation is invalid or expired.");var hash=hasher.HashPassword(AuthStore.DummyUser,password);var id=await store.ClaimInviteAsync(code,hash,ct);if(id is null){await audit.WriteAsync(ctx,AuditLog.InviteFailed,null);return Results.BadRequest("Invitation is invalid or expired.");}await audit.WriteAsync(ctx,AuditLog.InviteClaimed,id);var session=await store.CreateSessionAsync(id.Value,ct);AuthStore.SetCookie(ctx,session.Token);return Results.Redirect("/dashboard");}).RequireRateLimiting(RequestGuards.SignInPolicy);
+routes.MapPost("/admin/remove",async(HttpContext ctx,AuthStore store,AuditLog audit,Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return await audit.DenyAdminAsync(ctx,s);var f=await ctx.Request.ReadFormAsync(ct);if(!ValidCsrf(f,s!)||f["confirm"]!="yes")return Results.BadRequest();var admin=await store.FindUserAsync(s!.Email.ToUpperInvariant(),ct);if(admin is null||hasher.VerifyHashedPassword(admin,admin.PasswordHash,f["password"]!)==Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed){await audit.WriteAsync(ctx,AuditLog.AccountRemoveFailed,s!.UserId);return Results.BadRequest("Confirmation failed.");}if(!Guid.TryParse(f["id"],out var id)||!await store.RemoveAccountAsync(id,ct))return Results.BadRequest("Account could not be removed.");await audit.WriteAsync(ctx,AuditLog.AccountRemoved,s!.UserId,id);return Results.Redirect("/admin/accounts");}).RequireRateLimiting(RequestGuards.SignInPolicy);
+routes.MapPost("/admin/restore",async(HttpContext ctx,AuthStore store,AuditLog audit,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(!HouseholdAuthorization.CanManageHousehold(s))return await audit.DenyAdminAsync(ctx,s);var f=await ctx.Request.ReadFormAsync(ct);if(!ValidCsrf(f,s!)||!Guid.TryParse(f["id"],out var id)||!await store.RestoreAccountAsync(id,ct))return Results.BadRequest("Account could not be restored.");await audit.WriteAsync(ctx,AuditLog.AccountRestored,s!.UserId,id);return Results.Redirect("/admin/accounts");});
+routes.MapPost("/account/revoke-sessions",async(HttpContext ctx,AuthStore store,AuditLog audit,CancellationToken ct)=>{var s=await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName],ct);if(s is null)return Results.Redirect("/login");var f=await ctx.Request.ReadFormAsync(ct);if(!ValidCsrf(f,s))return Results.BadRequest();await store.RevokeAllSessionsAsync(s.UserId,ct);await audit.WriteAsync(ctx,AuditLog.SessionsRevoked,s.UserId);AuthStore.ClearCookie(ctx);return Results.Redirect("/login");});
 
-app.MapPost("/account/password", async (HttpContext ctx, AuthStore store, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
+routes.MapPost("/account/password", async (HttpContext ctx, AuthStore store, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
@@ -389,27 +410,32 @@ app.MapPost("/account/password", async (HttpContext ctx, AuthStore store, Micros
     var user = await store.FindUserAsync(session.Email.ToUpperInvariant(), ct);
     var currentPassword = form["currentPassword"].ToString(); var newPassword = form["newPassword"].ToString();
     if (user is null || hasher.VerifyHashedPassword(user, user.PasswordHash, currentPassword) == Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed)
+    {
+        await audit.WriteAsync(ctx, AuditLog.PasswordChangeFailed, session.UserId);
         return Html(ctx, "Password not changed", "<p>Current password was not accepted.</p><p><a href='/account'>Return to account</a></p>", 400);
+    }
     if (newPassword.Length is < 15 or > 256 || newPassword == currentPassword) return Html(ctx, "Password not changed", "<p>Choose a different password with at least 15 characters.</p><p><a href='/account'>Return to account</a></p>", 400);
     var newHash = hasher.HashPassword(user, newPassword);
     await store.UpdatePasswordAndRevokeSessionsAsync(user.Id, newHash, ct);
+    await audit.WriteAsync(ctx, AuditLog.PasswordChanged, user.Id);
     var renewed = await store.CreateSessionAsync(user.Id, ct);
     AuthStore.SetCookie(ctx, renewed.Token);
     return Results.Redirect("/account");
-}).RequireRateLimiting("login");
+}).RequireRateLimiting(RequestGuards.SignInPolicy);
 
-app.MapPost("/logout", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapPost("/logout", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     var form = await ctx.Request.ReadFormAsync(ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
-    if (!CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(session.Csrf), System.Text.Encoding.UTF8.GetBytes(form["csrf"].ToString()))) return Results.BadRequest("Invalid request.");
+    if (!ValidCsrf(form, session)) return Results.BadRequest("Invalid request.");
     await store.RevokeSessionAsync(session.TokenHash, ct);
+    await audit.WriteAsync(ctx, AuditLog.SignedOut, session.UserId);
     AuthStore.ClearCookie(ctx);
     return Results.Redirect("/login");
 });
 
-app.MapKnowledgePages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration));
+routes.MapKnowledgePages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration));
 
 app.Run();
 
@@ -417,6 +443,8 @@ static IResult Html(HttpContext context, string title, string body, int status =
 {
     var safeTitle = System.Net.WebUtility.HtmlEncode(title);
     var nonce = context.Items["CspNonce"];
+    // Pages hold private data. Browsers may keep a copy for the Back button but must ask again otherwise.
+    context.Response.Headers.CacheControl = "private, no-cache";
     var shell = session is null ? "" : $"<a class='skip' href='#main'>Skip to content</a><aside class='sidebar'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><nav aria-label='Main navigation'>{NavLink("/dashboard", "Dashboard", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Household accounts", nav == "admin") : "")}</nav><div class='side-foot'>A little more in order.</div></aside><header class='mobile-head'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><a href='/account'>Your account</a></header>";
     var mobileNav = session is null ? "" : $"<nav class='mobile-nav' aria-label='Main navigation'>{NavLink("/dashboard", "Home", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Members", nav == "admin") : "")}</nav>";
     var logout = session is null ? "" : $"<form class='logout' method='post' action='/logout'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Sign out</button></form>";
@@ -436,7 +464,7 @@ static bool ValidCsrf(IFormCollection form, AuthSession session)
 static bool TryText(string input, int max, out string value)
 {
     value = input.Trim();
-    return value.Length > 0 && value.Length <= max;
+    return value.Length > 0 && value.Length <= max && RequestGuards.IsSingleLine(value);
 }
 
 static bool TryOptionalText(string input, int max, out string value)
@@ -462,6 +490,8 @@ static DateTimeOffset? ParseDue(string dateText, string timeText, TimeZoneInfo z
         return null;
     }
     if (!DateOnly.TryParseExact(dateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) throw new ArgumentException("Invalid date.");
+    // A repeating task creates an occurrence for every missed date, so a very old start would flood its history.
+    if (date.Year is < 2000 or > 2199) throw new ArgumentException("Date is out of range.");
     var time = TimeOnly.MinValue;
     if (!string.IsNullOrWhiteSpace(timeText) && !TimeOnly.TryParseExact(timeText, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out time)) throw new ArgumentException("Invalid time.");
     var local = DateTime.SpecifyKind(date.ToDateTime(time), DateTimeKind.Unspecified);

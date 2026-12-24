@@ -28,6 +28,7 @@ Console.WriteLine("PASS: administrator, standard-user, ownership, shared-resourc
 Console.WriteLine("PASS: forwarded client metadata is consumed only from configured proxy addresses and networks.");
 PageMarkupChecks.Run();
 PageFileTypeChecks.Run();
+RequestGuardChecks.Run();
 ImageMetadataChecks.Run();
 
 static void Require(bool condition, string check)
