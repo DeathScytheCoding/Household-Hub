@@ -68,6 +68,7 @@ services:
       - ./scripts/migrations/007-knowledge-pages.sql:/docker-entrypoint-initdb.d/26-knowledge-pages.sql:ro
       - ./scripts/migrations/008-page-files.sql:/docker-entrypoint-initdb.d/27-page-files.sql:ro
       - ./scripts/migrations/009-audit-log.sql:/docker-entrypoint-initdb.d/28-audit-log.sql:ro
+      - ./scripts/migrations/011-routines.sql:/docker-entrypoint-initdb.d/30-routines.sql:ro
     networks:
       - backend
     # The official image needs its entrypoint's initial root phase to repair

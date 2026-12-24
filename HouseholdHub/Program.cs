@@ -20,6 +20,7 @@ if (builder.Configuration.GetValue("RequireTrustedProxy", builder.Environment.Is
 var configuredConnection = await GetConnectionStringAsync(builder.Configuration, builder.Environment.IsProduction(), CancellationToken.None);
 builder.Services.AddSingleton(new AuthStore(configuredConnection));
 builder.Services.AddSingleton(new KnowledgeStore(configuredConnection));
+builder.Services.AddSingleton(new RoutineStore(configuredConnection, HouseholdTimeZone(builder.Configuration)));
 var pageFilesPath = builder.Configuration["PageFilesPath"];
 if (string.IsNullOrWhiteSpace(pageFilesPath))
 {
@@ -117,7 +118,7 @@ routes.MapPost("/setup", async (HttpContext ctx, AuthStore store, AuditLog audit
 }).RequireRateLimiting(RequestGuards.SignInPolicy);
 
 routes.MapGet("/login", (HttpContext ctx) => Html(ctx, "Sign in", "<form method='post' action='/login'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Email <input name='email' type='email' maxlength='254' required autocomplete='username'></label><label>Password <input name='password' type='password' maxlength='256' required autocomplete='current-password'></label><button>Sign in</button></form>"));
-routes.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, RoutineStore routines, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
@@ -134,6 +135,7 @@ routes.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, Cancellatio
         body += "</ul></section>";
     }
     else if (lists.Count > 0) body += "<section class='next'><h2>Nothing due today</h2><p>Tasks due today or overdue with notifications enabled will appear here.</p><a href='/lists'>Review your lists</a></section>";
+    body += RoutinePages.DashboardSection(await routines.ListAsync(session, ct));
     return Html(ctx, "Dashboard", body, nav: "dashboard", session: session);
 });
 
@@ -436,6 +438,7 @@ routes.MapPost("/logout", async (HttpContext ctx, AuthStore store, AuditLog audi
 });
 
 routes.MapKnowledgePages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration));
+routes.MapRoutinePages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration));
 
 app.Run();
 
@@ -445,8 +448,8 @@ static IResult Html(HttpContext context, string title, string body, int status =
     var nonce = context.Items["CspNonce"];
     // Pages hold private data. Browsers may keep a copy for the Back button but must ask again otherwise.
     context.Response.Headers.CacheControl = "private, no-cache";
-    var shell = session is null ? "" : $"<a class='skip' href='#main'>Skip to content</a><aside class='sidebar'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><nav aria-label='Main navigation'>{NavLink("/dashboard", "Dashboard", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Household accounts", nav == "admin") : "")}</nav><div class='side-foot'>A little more in order.</div></aside><header class='mobile-head'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><a href='/account'>Your account</a></header>";
-    var mobileNav = session is null ? "" : $"<nav class='mobile-nav' aria-label='Main navigation'>{NavLink("/dashboard", "Home", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Members", nav == "admin") : "")}</nav>";
+    var shell = session is null ? "" : $"<a class='skip' href='#main'>Skip to content</a><aside class='sidebar'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><nav aria-label='Main navigation'>{NavLink("/dashboard", "Dashboard", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/routines", "Routines", nav == "routines")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Household accounts", nav == "admin") : "")}</nav><div class='side-foot'>A little more in order.</div></aside><header class='mobile-head'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><a href='/account'>Your account</a></header>";
+    var mobileNav = session is null ? "" : $"<nav class='mobile-nav' aria-label='Main navigation'>{NavLink("/dashboard", "Home", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/routines", "Routines", nav == "routines")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Members", nav == "admin") : "")}</nav>";
     var logout = session is null ? "" : $"<form class='logout' method='post' action='/logout'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Sign out</button></form>";
     var mainClass = session is null ? "public" : "app-main";
     var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='/app.css'><title>{safeTitle} · Household Hub</title></head><body>{shell}<div class='{mainClass}'><header class='topbar'><span>HOUSEHOLD HUB <span class='slash'>/</span> {safeTitle}</span>{logout}</header><main id='main' tabindex='-1'><h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}}});</script></body></html>";

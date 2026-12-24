@@ -50,6 +50,13 @@ public static class Recurrence
         return At(rule, high, zone).DueAt <= instant ? high : low;
     }
 
+    /// <summary>The first scheduled time later than <paramref name="instant"/>, ignoring any end date.</summary>
+    public static ScheduledOccurrence NextAfter(RecurrenceRule rule, DateTimeOffset instant, TimeZoneInfo zone)
+    {
+        var first = At(rule, 0, zone);
+        return first.DueAt > instant ? first : At(rule, IndexAtOrBefore(rule, instant, zone) + 1, zone);
+    }
+
     public static string Describe(RecurrenceRule? rule) => rule is null || !rule.Enabled ? "Does not repeat" : rule.Frequency switch
     {
         "daily" => "Every day", "weekly" => "Every week", "monthly" => "Every month", "yearly" => "Every year",
