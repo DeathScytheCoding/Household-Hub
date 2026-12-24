@@ -2,10 +2,12 @@ using Npgsql;
 using NpgsqlTypes;
 
 public sealed record RoutineItem(Guid Id, string Title, DateTimeOffset? CheckedAt);
-public sealed record Routine(Guid Id, string Name, bool OnDashboard, bool KeepHistory, RecurrenceRule? Reset, DateTimeOffset? NextResetAt, IReadOnlyList<RoutineItem> Items)
+public sealed record Routine(Guid Id, string Name, bool OnDashboard, bool KeepHistory, RecurrenceRule? Reset, DateTimeOffset? NextResetAt, IReadOnlyList<RoutineItem> Items, RoutineReminder? Reminder = null)
 {
     public int Done => Items.Count(item => item.CheckedAt is not null);
 }
+/// <summary>A time and the weekdays it applies to. Bit 0 of <paramref name="Days"/> is Sunday.</summary>
+public sealed record RoutineReminder(TimeOnly Time, int Days);
 public sealed record RoutineRunItem(string Title, DateTimeOffset? CheckedAt);
 public sealed record RoutineRun(long Id, DateTimeOffset ResetAt, bool Scheduled, IReadOnlyList<RoutineRunItem> Items);
 
@@ -43,7 +45,7 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
         await using var c = await OpenAsync(ct);
         await ApplyDueResetsAsync(c, s, ct);
         await using var q = Command(c, $"""
-            SELECT r.id,r.name,r.on_dashboard,r.keep_history,r.reset_frequency,r.reset_interval,r.reset_anchor,r.reset_time,r.next_reset_at,i.id,i.title,i.checked_at
+            SELECT r.id,r.name,r.on_dashboard,r.keep_history,r.reset_frequency,r.reset_interval,r.reset_anchor,r.reset_time,r.next_reset_at,i.id,i.title,i.checked_at,r.reminder_time,r.reminder_days
             FROM householdhub.routines r LEFT JOIN householdhub.routine_items i ON i.routine_id=r.id
             WHERE {Mine} AND (@all OR r.id=@id) ORDER BY lower(r.name),r.id,i.position,i.id
             """, null, ("user", s.UserId), ("all", id is null), ("id", id ?? Guid.Empty));
@@ -52,7 +54,7 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
         while (await r.ReadAsync(ct))
         {
             if (rows.Count == 0 || rows[^1].Id != r.GetGuid(0))
-                rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetBoolean(2), r.GetBoolean(3), ReadRule(r, 4), r.IsDBNull(8) ? null : r.GetFieldValue<DateTimeOffset>(8), items = []));
+                rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetBoolean(2), r.GetBoolean(3), ReadRule(r, 4), r.IsDBNull(8) ? null : r.GetFieldValue<DateTimeOffset>(8), items = [], r.IsDBNull(12) ? null : new(r.GetFieldValue<TimeOnly>(12), r.GetInt16(13))));
             if (!r.IsDBNull(9)) items.Add(new(r.GetGuid(9), r.GetString(10), r.IsDBNull(11) ? null : r.GetFieldValue<DateTimeOffset>(11)));
         }
         return rows;
@@ -61,13 +63,13 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
     private RecurrenceRule? ReadRule(NpgsqlDataReader r, int at) => r.IsDBNull(at) ? null :
         new(r.GetString(at), r.GetInt32(at + 1), r.GetFieldValue<DateOnly>(at + 2), r.GetFieldValue<TimeOnly>(at + 3), zone.Id, null);
 
-    public async Task<Guid?> CreateAsync(AuthSession s, string name, bool onDashboard, bool keepHistory, RecurrenceRule? reset, IReadOnlyList<string> items, CancellationToken ct)
+    public async Task<Guid?> CreateAsync(AuthSession s, string name, bool onDashboard, bool keepHistory, RecurrenceRule? reset, RoutineReminder? reminder, IReadOnlyList<string> items, CancellationToken ct)
     {
         await using var c = await OpenAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
-        await using var q = Command(c, "INSERT INTO householdhub.routines(id,owner_id,name,on_dashboard,keep_history,reset_frequency,reset_interval,reset_anchor,reset_time,next_reset_at) SELECT @id,@user,@name,@dashboard,@history,@frequency,@interval,@anchor,@time,@next WHERE EXISTS(SELECT 1 FROM householdhub.users WHERE id=@user AND removed_at IS NULL) RETURNING id", tx,
+        await using var q = Command(c, "INSERT INTO householdhub.routines(id,owner_id,name,on_dashboard,keep_history,reset_frequency,reset_interval,reset_anchor,reset_time,next_reset_at,reminder_time,reminder_days) SELECT @id,@user,@name,@dashboard,@history,@frequency,@interval,@anchor,@time,@next,@reminderTime,@reminderDays WHERE EXISTS(SELECT 1 FROM householdhub.users WHERE id=@user AND removed_at IS NULL) RETURNING id", tx,
             ("id", Guid.NewGuid()), ("user", s.UserId), ("name", name), ("dashboard", onDashboard), ("history", keepHistory));
-        AddSchedule(q, reset);
+        AddSchedule(q, reset, reminder);
         if (await q.ExecuteScalarAsync(ct) is not Guid id) return null;
         await SaveItemsAsync(c, tx, id, items, ct);
         await tx.CommitAsync(ct);
@@ -75,23 +77,24 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
     }
 
     /// <summary>Saves the settings and the whole item list. Items whose text is unchanged keep their check marks.</summary>
-    public Task<bool> UpdateAsync(AuthSession s, Guid id, string name, bool onDashboard, bool keepHistory, RecurrenceRule? reset, IReadOnlyList<string> items, CancellationToken ct) =>
+    public Task<bool> UpdateAsync(AuthSession s, Guid id, string name, bool onDashboard, bool keepHistory, RecurrenceRule? reset, RoutineReminder? reminder, IReadOnlyList<string> items, CancellationToken ct) =>
         ChangeAsync(s, id, async (c, tx) =>
         {
-            await using var q = Command(c, "UPDATE householdhub.routines SET name=@name,on_dashboard=@dashboard,keep_history=@history,reset_frequency=@frequency,reset_interval=@interval,reset_anchor=@anchor,reset_time=@time,next_reset_at=@next,updated_at=now() WHERE id=@id", tx,
+            await using var q = Command(c, "UPDATE householdhub.routines SET name=@name,on_dashboard=@dashboard,keep_history=@history,reset_frequency=@frequency,reset_interval=@interval,reset_anchor=@anchor,reset_time=@time,next_reset_at=@next,reminder_time=@reminderTime,reminder_days=@reminderDays,reminders_from=CASE WHEN (reminder_time,reminder_days) IS DISTINCT FROM (@reminderTime,@reminderDays) THEN now() ELSE reminders_from END,updated_at=now() WHERE id=@id", tx,
                 ("id", id), ("name", name), ("dashboard", onDashboard), ("history", keepHistory));
-            AddSchedule(q, reset);
+            AddSchedule(q, reset, reminder);
             await q.ExecuteNonQueryAsync(ct);
             await SaveItemsAsync(c, tx, id, items, ct);
             return true;
         }, ct);
 
-    private void AddSchedule(NpgsqlCommand q, RecurrenceRule? reset)
+    private void AddSchedule(NpgsqlCommand q, RecurrenceRule? reset, RoutineReminder? reminder)
     {
         void Add(string name, NpgsqlDbType type, object? value) => q.Parameters.Add(new(name, type) { Value = value ?? DBNull.Value });
         Add("frequency", NpgsqlDbType.Text, reset?.Frequency); Add("interval", NpgsqlDbType.Integer, reset?.Interval ?? 1);
         Add("anchor", NpgsqlDbType.Date, reset?.AnchorDate); Add("time", NpgsqlDbType.Time, reset?.AnchorTime);
         Add("next", NpgsqlDbType.TimestampTz, reset is null ? null : Recurrence.NextAfter(reset, DateTimeOffset.UtcNow, zone).DueAt);
+        Add("reminderTime", NpgsqlDbType.Time, reminder?.Time); Add("reminderDays", NpgsqlDbType.Smallint, (short)(reminder?.Days ?? 127));
     }
 
     private static async Task SaveItemsAsync(NpgsqlConnection c, NpgsqlTransaction tx, Guid routine, IReadOnlyList<string> titles, CancellationToken ct)

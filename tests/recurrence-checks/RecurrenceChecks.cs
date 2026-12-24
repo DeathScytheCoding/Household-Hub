@@ -21,14 +21,14 @@ public sealed class RecurrenceChecks
     [Fact]
     public void WeeklyCadenceDoesNotDependOnCompletionDate()
     {
-        var rule=new RecurrenceRule("weekly",1,new DateOnly(2026,11,30),new TimeOnly(9,0),"America/Indianapolis",null);
+        var rule=new RecurrenceRule("weekly",1,new DateOnly(2026,11,30),new TimeOnly(9,0),"America/Indiana/Indianapolis",null);
         Assert.Equal(new DateOnly(2026,12,7),Recurrence.DateAt(rule,1));
     }
 
     [Fact]
     public void DaylightSavingGapMovesToFirstValidTime()
     {
-        var rule=new RecurrenceRule("yearly",1,new DateOnly(2026,3,8),new TimeOnly(2,30),"America/Indianapolis",null);
+        var rule=new RecurrenceRule("yearly",1,new DateOnly(2026,3,8),new TimeOnly(2,30),"America/Indiana/Indianapolis",null);
         var occurrence=Recurrence.At(rule,0,TimeZoneInfo.FindSystemTimeZoneById(rule.TimeZoneId));
         Assert.Equal(new DateOnly(2026,3,8),occurrence.Date);
         Assert.Equal(new DateTimeOffset(2026,3,8,7,0,0,TimeSpan.Zero),occurrence.DueAt);
@@ -37,7 +37,7 @@ public sealed class RecurrenceChecks
     [Fact]
     public void DaylightSavingOverlapSelectsEarlierInstant()
     {
-        var rule=new RecurrenceRule("yearly",1,new DateOnly(2026,11,1),new TimeOnly(1,30),"America/Indianapolis",null);
+        var rule=new RecurrenceRule("yearly",1,new DateOnly(2026,11,1),new TimeOnly(1,30),"America/Indiana/Indianapolis",null);
         var occurrence=Recurrence.At(rule,0,TimeZoneInfo.FindSystemTimeZoneById(rule.TimeZoneId));
         Assert.Equal(new DateTimeOffset(2026,11,1,5,30,0,TimeSpan.Zero),occurrence.DueAt);
     }
@@ -78,7 +78,7 @@ public sealed class RecurrenceChecks
     [Fact]
     public void DateOnlyOccurrenceResolvesToLocalMidnight()
     {
-        var rule=new RecurrenceRule("daily",1,new DateOnly(2026,6,10),null,"America/Indianapolis",null);
+        var rule=new RecurrenceRule("daily",1,new DateOnly(2026,6,10),null,"America/Indiana/Indianapolis",null);
         var item=Recurrence.At(rule,0,TimeZoneInfo.FindSystemTimeZoneById(rule.TimeZoneId));
         Assert.Null(item.Time);
         Assert.Equal(new DateTimeOffset(2026,6,10,4,0,0,TimeSpan.Zero),item.DueAt);

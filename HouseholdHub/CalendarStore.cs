@@ -1,6 +1,6 @@
 using Npgsql;
 
-public sealed record CalendarEventDetails(string Title, string Location, string Notes, bool IsShared, DateOnly StartDate, TimeOnly? StartTime, DateOnly EndDate, TimeOnly? EndTime, string TimeZoneId, RecurrenceRule? Rule);
+public sealed record CalendarEventDetails(string Title, string Location, string Notes, bool IsShared, DateOnly StartDate, TimeOnly? StartTime, DateOnly EndDate, TimeOnly? EndTime, string TimeZoneId, RecurrenceRule? Rule, int? ReminderOffset, TimeOnly? ReminderTime);
 public sealed record EventTask(Guid Id, Guid ListId, string Title, string ListName, bool IsShared);
 public enum EventSaveResult { Saved, NotFound, Conflict }
 
@@ -11,7 +11,7 @@ public sealed class CalendarStore(string? connectionString)
     private const string VisibleTaskList = "(l.is_shared OR (l.owner_id=@user AND EXISTS(SELECT 1 FROM householdhub.users owner WHERE owner.id=l.owner_id AND owner.removed_at IS NULL)))";
     private const string SelectEvent = """
         SELECT e.id,e.owner_id,e.title,e.location,e.notes,e.is_shared,e.start_date,e.start_time,e.end_date,e.end_time,e.time_zone_id,e.frequency,e.interval_count,e.until_date,e.version,e.updated_at,
-            CASE WHEN u.removed_at IS NULL THEN u.email END,ARRAY(SELECT k.occurrence_date FROM householdhub.calendar_event_skips k WHERE k.event_id=e.id ORDER BY k.occurrence_date)
+            CASE WHEN u.removed_at IS NULL THEN u.email END,ARRAY(SELECT k.occurrence_date FROM householdhub.calendar_event_skips k WHERE k.event_id=e.id ORDER BY k.occurrence_date),e.reminder_offset_minutes,e.reminder_local_time
         FROM householdhub.calendar_events e LEFT JOIN householdhub.users u ON u.id=e.updated_by
         """;
 
@@ -51,22 +51,22 @@ public sealed class CalendarStore(string? connectionString)
         while (await r.ReadAsync(ct))
             rows.Add(new(r.GetGuid(0), r.IsDBNull(1) ? null : r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(5), r.GetFieldValue<DateOnly>(6), r.IsDBNull(7) ? null : r.GetFieldValue<TimeOnly>(7),
                 r.GetFieldValue<DateOnly>(8), r.IsDBNull(9) ? null : r.GetFieldValue<TimeOnly>(9), r.GetString(10), r.GetString(11), r.GetInt32(12), r.IsDBNull(13) ? null : r.GetFieldValue<DateOnly>(13),
-                r.GetInt32(14), r.GetFieldValue<DateTimeOffset>(15), r.IsDBNull(16) ? null : r.GetString(16), r.GetFieldValue<DateOnly[]>(17)));
+                r.GetInt32(14), r.GetFieldValue<DateTimeOffset>(15), r.IsDBNull(16) ? null : r.GetString(16), r.GetFieldValue<DateOnly[]>(17), r.IsDBNull(18) ? null : r.GetInt32(18), r.IsDBNull(19) ? null : r.GetFieldValue<TimeOnly>(19)));
         return rows;
     }
 
     private static (string, object?)[] Values(AuthSession s, Guid id, CalendarEventDetails d) =>
     [
         ("id", id), ("user", s.UserId), ("title", d.Title), ("location", d.Location), ("notes", d.Notes), ("shared", d.IsShared), ("start", d.StartDate), ("startTime", d.StartTime), ("end", d.EndDate), ("endTime", d.EndTime),
-        ("zone", d.TimeZoneId), ("frequency", d.Rule?.Frequency ?? "none"), ("interval", d.Rule?.Interval ?? 1), ("until", d.Rule?.UntilDate)
+        ("zone", d.TimeZoneId), ("frequency", d.Rule?.Frequency ?? "none"), ("interval", d.Rule?.Interval ?? 1), ("until", d.Rule?.UntilDate), ("reminder", d.ReminderOffset), ("reminderTime", d.ReminderTime)
     ];
 
     public async Task<Guid?> CreateAsync(AuthSession s, CalendarEventDetails details, CancellationToken ct)
     {
         await using var c = await OpenAsync(ct);
         await using var q = Command(c, """
-            INSERT INTO householdhub.calendar_events(id,owner_id,title,location,notes,is_shared,start_date,start_time,end_date,end_time,time_zone_id,frequency,interval_count,until_date,updated_by)
-            SELECT @id,@user,@title,@location,@notes,@shared,@start,@startTime::time,@end,@endTime::time,@zone,@frequency,@interval,@until::date,@user
+            INSERT INTO householdhub.calendar_events(id,owner_id,title,location,notes,is_shared,start_date,start_time,end_date,end_time,time_zone_id,frequency,interval_count,until_date,updated_by,reminder_offset_minutes,reminder_local_time)
+            SELECT @id,@user,@title,@location,@notes,@shared,@start,@startTime::time,@end,@endTime::time,@zone,@frequency,@interval,@until::date,@user,@reminder::integer,@reminderTime::time
             WHERE EXISTS(SELECT 1 FROM householdhub.users WHERE id=@user AND removed_at IS NULL) RETURNING id
             """, null, Values(s, Guid.NewGuid(), details));
         return await q.ExecuteScalarAsync(ct) as Guid?;
@@ -83,7 +83,10 @@ public sealed class CalendarStore(string? connectionString)
             await skips.ExecuteNonQueryAsync(ct);
             await using var q = Command(c, $"""
                 UPDATE householdhub.calendar_events e SET title=@title,location=@location,notes=@notes,is_shared=CASE WHEN e.owner_id=@user THEN @shared ELSE e.is_shared END,start_date=@start,start_time=@startTime::time,end_date=@end,end_time=@endTime::time,
-                    time_zone_id=@zone,frequency=@frequency,interval_count=@interval,until_date=@until::date,version=e.version+1,updated_by=@user,updated_at=now()
+                    time_zone_id=@zone,frequency=@frequency,interval_count=@interval,until_date=@until::date,reminder_offset_minutes=@reminder::integer,reminder_local_time=@reminderTime::time,
+                    reminders_from=CASE WHEN (e.start_date,e.start_time,e.end_date,e.end_time,e.frequency,e.interval_count,e.reminder_offset_minutes,e.reminder_local_time) IS DISTINCT FROM (@start,@startTime::time,@end,@endTime::time,@frequency,@interval,@reminder::integer,@reminderTime::time)
+                        OR (e.owner_id=@user AND e.is_shared<>@shared) THEN now() ELSE e.reminders_from END,
+                    version=e.version+1,updated_by=@user,updated_at=now()
                 WHERE e.id=@id AND e.version=@version AND {VisibleEvent}
                 """, tx, [.. Values(s, id, details), ("version", version)]);
             if (await q.ExecuteNonQueryAsync(ct) == 1) { await tx.CommitAsync(ct); return EventSaveResult.Saved; }

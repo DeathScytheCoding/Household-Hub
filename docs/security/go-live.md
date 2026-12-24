@@ -19,6 +19,8 @@ Run commands from the repository folder. Python 3.11 or newer, Docker, and `age`
   docker compose -f compose.yaml up -d
   ```
 
+  If you use push notifications, add `-f compose.push.yaml` after `-f compose.yaml` in the last command.
+
 - [ ] On a new installation, create the first administrator. The form asks for a setup code, which is in `docker compose logs app`.
 
 ## 2. Test network isolation from the server
@@ -31,7 +33,7 @@ Run commands from the repository folder. Python 3.11 or newer, Docker, and `age`
 
 - [ ] Fix every `FAIL`. Read each `REVIEW` and decide whether it is acceptable.
 
-The app container needs firewall rules on the server, because it shares a network with the reverse proxy and that network has a way out. Block the app's address from `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and `169.254.0.0/16`, except its own two Docker networks. Allow HTTPS to the internet only if you use push reminders. On Linux, forwarded container traffic is filtered in the `DOCKER-USER` chain, not by ordinary host rules. The server's own ports are the other way round: containers reach SSH and other services on the server unless its ordinary incoming rules block both Docker networks. Restart Docker once and run the check again, because rules can be lost then.
+The app container needs firewall rules on the server, because it shares a network with the reverse proxy and that network has a way out. Block the app's address from `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and `169.254.0.0/16`, except its own two Docker networks. Allow HTTPS to the internet only if you use push notifications. On Linux, forwarded container traffic is filtered in the `DOCKER-USER` chain, not by ordinary host rules. The server's own ports are the other way round: containers reach SSH and other services on the server unless its ordinary incoming rules block both Docker networks. Restart Docker once and run the check again, because rules can be lost then.
 
 ## 3. Test from another device at home
 
@@ -62,7 +64,7 @@ The app container needs firewall rules on the server, because it shares a networ
 
 ## 6. Approve
 
-- [ ] Read the newest [security review](.) and confirm that nothing critical or high is open.
+- [ ] Read the newest security review, currently [24 December 2026](review-2026-12-24.md). Confirm that nothing critical or high is open, and that you accept the listed risks and the lack of an independent penetration test.
 - [ ] Record the results below, and update SEC-02, SEC-03, and SEC-08 in the [backlog](../../BACKLOG.md).
 
 | Date | Version (commit) | Deployment check | Public check | Restore drill | Approved by |

@@ -5,6 +5,12 @@ $composeArgs = @('-f', (Join-Path $repoRoot 'compose.yaml'))
 $databaseId = docker compose @composeArgs ps --status running -q db
 if ($LASTEXITCODE -ne 0 -or -not $databaseId) { throw 'Start the database service before replacing its passwords.' }
 
+# Start the app again with the same files, such as compose.push.yaml.
+$appId = docker compose @composeArgs ps -aq app
+if ($LASTEXITCODE -ne 0 -or -not $appId) { throw 'The app container was not found. Start the app once before replacing the passwords.' }
+$appFiles = (docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' $appId.Trim()) -split ','
+$appArgs = foreach ($file in $appFiles) { '-f'; $file }
+
 $names = @('db_password.txt', 'db_app_password.txt')
 foreach ($name in $names) {
     $path = Join-Path $repoRoot "secrets/$name"
@@ -26,7 +32,7 @@ $sql = "\getenv admin_password DB_ADMIN_PASSWORD`nALTER ROLE householdhub PASSWO
 $sql | docker compose @composeArgs exec -T db sh -eu -c 'export DB_ADMIN_PASSWORD="$(cat /run/secrets/db_password)"; psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --set=ON_ERROR_STOP=1'
 if ($LASTEXITCODE -ne 0) { throw 'Could not change the administrator password. The previous passwords are in secrets/*.old.' }
 & (Join-Path $PSScriptRoot 'Initialize-DatabaseRoles.ps1')
-docker compose @composeArgs up -d --no-build --force-recreate --wait app
+docker compose @appArgs up -d --no-build --no-deps --force-recreate --wait app
 if ($LASTEXITCODE -ne 0) { throw 'The app did not start with the new password. The previous passwords are in secrets/*.old.' }
 foreach ($name in $names) { Remove-Item -LiteralPath (Join-Path $repoRoot "secrets/$name.old") }
 Write-Host 'Both database passwords were replaced, and the app is running with the new one.'

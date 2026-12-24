@@ -781,6 +781,72 @@ try {
         $auditPurge = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -qAtc "INSERT INTO householdhub.audit_events(event,occurred_at) VALUES('test.old',now()-interval '61 days'),('test.kept',now()-interval '59 days'); SET ROLE householdhub_app; SELECT householdhub.purge_audit_events(); RESET ROLE; SELECT string_agg(event,',') FROM householdhub.audit_events WHERE event LIKE 'test.%'"
         if ($LASTEXITCODE -ne 0 -or ($auditPurge | Out-String).Trim() -ne 'test.kept') { throw "Activity cleanup did not follow the retention setting: $auditPurge" }
 
+        $authStage = 'reminders and notifications'
+        $guardGet = {
+            param([string]$Path, [bool]$SignedIn = $true)
+            $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "http://127.0.0.1:8081$Path")
+            if ($SignedIn) { [void]$request.Headers.TryAddWithoutValidation('Cookie', "householdhub_session=$guardToken") }
+            $response = $script:AuthHttpClient.SendAsync($request).GetAwaiter().GetResult()
+            [pscustomobject]@{ StatusCode = [int]$response.StatusCode; Location = [string]$response.Headers.Location; Content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() }
+        }
+        $guardPost = { param([string]$Path, [hashtable]$Fields) Invoke-HouseholdForm -Uri "http://127.0.0.1:8081$Path" -Headers $guardHeaders -Fields (@{ csrf=$guardCsrf } + $Fields) }
+        $worker = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/sw.js'
+        if ($worker.Headers['Content-Type'] -notmatch 'text/javascript' -or $worker.Headers['Cache-Control'] -notmatch 'no-cache' -or $worker.Content -notmatch '^// Build [0-9a-f]{16}' -or $worker.Content -match 'caches\.|\("fetch"') { throw 'The service worker was missing its build, could be cached, or stores pages.' }
+        if ($guardForm.Headers['Content-Security-Policy'] -notmatch "worker-src 'self'; connect-src 'self'") { throw 'The content security policy blocks the service worker.' }
+        if ((& $guardGet '/notifications' $false).Location -ne '/login') { throw 'The notifications page was open without signing in.' }
+        $reminderList = & $guardPost '/lists' @{ name='Reminder checks' }
+        $reminderListId = (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.task_lists WHERE name='Reminder checks'" | Out-String).Trim()
+        $localNow = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTimeOffset]::UtcNow, 'America/Indiana/Indianapolis')
+        $dueTask = @{ title='Water <the> plants'; priority='2'; notifications='yes'; dueDate=$localNow.ToString('yyyy-MM-dd'); dueTime=$localNow.ToString('HH:mm'); reminderOffset='0'; reminderTime='09:00' }
+        if ((& $guardPost "/lists/$reminderListId/tasks" ($dueTask + @{ interval='1' })).StatusCode -ne 302) { throw 'A task with a reminder could not be added.' }
+        if ((& $guardPost "/lists/$reminderListId/tasks" (@{ title='Bad'; priority='2'; reminderOffset='7' })).StatusCode -ne 400) { throw 'An unsupported reminder time was accepted.' }
+        $eventFields = @{ title='Reminder event'; startDate=$localNow.AddDays(3).ToString('yyyy-MM-dd'); startTime='15:00'; recurrence='none'; reminderTime='09:00' }
+        $reminderEvent = & $guardPost '/calendar' ($eventFields + @{ reminderOffset='60' })
+        if ($reminderEvent.StatusCode -ne 302 -or (& $guardGet $reminderEvent.Headers['Location']).Content -notmatch 'Reminder: 1 hour before') { throw 'An event reminder was not saved.' }
+        if ((& $guardGet "$($reminderEvent.Headers['Location'])/edit").Content -notmatch "<option value='60' selected>") { throw 'The event form lost its reminder.' }
+        if ((& $guardPost '/calendar' ($eventFields + @{ reminderOffset='7' })).StatusCode -ne 400) { throw 'An unsupported event reminder was accepted.' }
+        $routineFields = @{ name='Reminder routine'; items='One'; reset='none'; notifications='yes'; reminderTime='20:00' }
+        $reminderRoutine = & $guardPost '/routines' ($routineFields + @{ remind1='yes'; remind3='yes' })
+        if ($reminderRoutine.StatusCode -ne 302 -or (& $guardGet $reminderRoutine.Headers['Location']).Content -notmatch 'Reminds you on Mon, Wed at 8:00 PM') { throw 'A routine reminder was not saved.' }
+        if ((& $guardPost '/routines' $routineFields).StatusCode -ne 400) { throw 'A routine reminder without any days was accepted.' }
+        foreach ($quiet in @(@{ quietStart='22:00'; quietEnd='' }, @{ quietStart='22:00'; quietEnd='22:00' }, @{ quietStart='late'; quietEnd='07:00' })) {
+            if ((& $guardPost '/notifications/settings' $quiet).StatusCode -ne 400) { throw 'Invalid quiet hours were accepted.' }
+        }
+        if ((& $guardPost '/notifications/settings' @{ tasks='yes'; calendar='yes'; quietStart='22:00'; quietEnd='07:00' }).StatusCode -ne 302) { throw 'Notification settings could not be saved.' }
+        $notifications = & $guardGet '/notifications'
+        if ($notifications.Content -notmatch "name='tasks' value='yes' checked" -or $notifications.Content -match "name='routines' value='yes' checked" -or $notifications.Content -notmatch "name='quietStart' value='22:00'") { throw 'Notification settings were not kept.' }
+        # The background pass runs every 30 seconds.
+        $reminderId = ''
+        for ($wait = 0; $wait -lt 45 -and -not $reminderId; $wait++) {
+            Start-Sleep -Seconds 1
+            $reminderId = (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT r.id FROM householdhub.reminders r JOIN householdhub.tasks t ON t.id=r.task_id WHERE t.title LIKE 'Water%'" | Out-String).Trim()
+        }
+        if (-not $reminderId) { throw 'The background pass did not record a due reminder.' }
+        $reminderDashboard = & $guardGet '/dashboard'
+        if ($reminderDashboard.Content -notmatch "/notifications/$reminderId/open'>Water &lt;the&gt; plants</a>") { throw 'The dashboard omitted a due reminder.' }
+        $tapped = & $guardGet "/notifications/$reminderId/open" $false
+        if ($tapped.Location -ne "/login?reminder=$reminderId" -or (& $guardGet $tapped.Location $false).Content -notmatch "name='reminder' value='$reminderId'") { throw 'A tapped notification was lost at the sign-in page.' }
+        if ((& $guardGet '/login?reminder=//evil.example' $false).Content -match 'evil') { throw 'The sign-in page repeated an invalid reminder.' }
+        $resumed = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/login' -Headers $formHeaders -Fields @{ csrf='first-run-form-token-v1'; email='admin@example.test'; password='a-different-secure-passphrase-for-this-test'; reminder=$reminderId }
+        if ($resumed.StatusCode -ne 302 -or $resumed.Headers['Location'] -ne "/notifications/$reminderId/open") { throw 'Signing in did not continue to the reminder.' }
+        if ((& $guardGet "/notifications/$reminderId/open").Location -notmatch "^/lists/$reminderListId/tasks/") { throw 'A reminder did not open its task.' }
+        if ((& $guardGet '/dashboard').Content -match "/notifications/$reminderId/open") { throw 'An opened reminder stayed on the dashboard.' }
+        if ((Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/notifications/$reminderId/dismiss" -Headers $guardHeaders -Fields @{ csrf='invalid' }).StatusCode -ne 400) { throw 'A reminder change without a valid token was accepted.' }
+        if ((& $guardPost "/notifications/$([guid]::NewGuid())/dismiss" @{}).StatusCode -ne 404) { throw 'A missing reminder was dismissed.' }
+        $deviceFields = @{ p256dh='BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4'; auth='BTBZMqHH6r4Tts7J_aSIgg' }
+        $device = & $guardPost '/notifications/devices' ($deviceFields + @{ endpoint='https://web.push.apple.com/integration-check' })
+        if (docker exec $appId printenv PushKeyFile) {
+            if ($device.StatusCode -ne 302) { throw "A device could not be turned on: $($device.Content)" }
+            foreach ($address in @('http://web.push.apple.com/a', 'https://localhost/a', 'https://192.168.1.10/a', 'https://db:5432/', 'https://web.push.apple.com.example.test/a')) {
+                if ((& $guardPost '/notifications/devices' ($deviceFields + @{ endpoint=$address })).StatusCode -ne 400) { throw "The push address $address was accepted." }
+            }
+            $devicePage = & $guardGet '/notifications'
+            $deviceId = [regex]::Match($devicePage.Content, '/notifications/devices/([0-9a-f-]{36})/remove').Groups[1].Value
+            if (-not $deviceId -or $devicePage.Content -match 'integration-check') { throw 'The device list was missing the device or showed its push address.' }
+            if ((& $guardPost "/notifications/devices/$deviceId/remove" @{}).StatusCode -ne 302 -or (& $guardPost "/notifications/devices/$deviceId/remove" @{}).StatusCode -ne 404) { throw 'A device could not be removed.' }
+        }
+        elseif ($device.StatusCode -ne 400 -or $device.Content -notmatch 'not set up' -or $notifications.Content -notmatch 'not set up') { throw 'Push did not report that it is not set up.' }
+
         $authStage = 'sign-in rate limit'
         $limited = $null
         for ($attempt = 0; $attempt -lt 21; $attempt++) {

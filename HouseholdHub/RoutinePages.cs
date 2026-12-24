@@ -8,7 +8,7 @@ public static class RoutinePages
     private const long MaxRoutineRequest = 512 * 1024;
     private static readonly TimeOnly DefaultResetTime = new(4, 0);
     /// <summary>The form as typed, so that a mistake can be shown again without losing anything.</summary>
-    private sealed record Draft(string Name, string Items, string Reset, string Interval, string Day, string FirstDate, string Time, bool OnDashboard, bool KeepHistory);
+    private sealed record Draft(string Name, string Items, string Reset, string Interval, string Day, string FirstDate, string Time, bool OnDashboard, bool KeepHistory, bool Remind = false, string ReminderTime = "09:00", int ReminderDays = 127);
 
     public static void MapRoutinePages(this IEndpointRouteBuilder app, PageRenderer html, Func<IFormCollection, AuthSession, bool> validCsrf, TimeZoneInfo zone)
     {
@@ -38,9 +38,9 @@ public static class RoutinePages
             if (session is null) return SignIn(ctx);
             var form = await ctx.Request.ReadFormAsync(ct);
             if (!validCsrf(form, session)) return Results.BadRequest("Invalid request.");
-            var draft = ReadDraft(form); var problem = Parse(draft, zone, out var items, out var reset);
+            var draft = ReadDraft(form); var problem = Parse(draft, zone, out var items, out var reset, out var reminder);
             if (problem is not null) return html(ctx, "New routine", Editor(ctx, session, null, draft, zone, problem), 400, "routines", session);
-            var id = await store.CreateAsync(session, draft.Name, draft.OnDashboard, draft.KeepHistory, reset, items, ct);
+            var id = await store.CreateAsync(session, draft.Name, draft.OnDashboard, draft.KeepHistory, reset, reminder, items, ct);
             return id is null ? Results.NotFound() : Results.Redirect($"/routines/{id}");
         }).WithMetadata(new RequestSizeLimitAttribute(MaxRoutineRequest));
 
@@ -59,7 +59,8 @@ public static class RoutinePages
             var rule = routine.Reset;
             var draft = new Draft(routine.Name, string.Join('\n', routine.Items.Select(item => item.Title)), rule?.Frequency ?? "none",
                 (rule?.Frequency.StartsWith("custom-", StringComparison.Ordinal) == true ? rule.Interval : 2).ToString(CultureInfo.InvariantCulture), (rule?.AnchorDate ?? Today(zone)).DayOfWeek.ToString("d"),
-                Date(rule?.AnchorDate ?? Today(zone).AddDays(1)), Time(rule?.AnchorTime ?? DefaultResetTime), routine.OnDashboard, routine.KeepHistory);
+                Date(rule?.AnchorDate ?? Today(zone).AddDays(1)), Time(rule?.AnchorTime ?? DefaultResetTime), routine.OnDashboard, routine.KeepHistory,
+                routine.Reminder is not null, Time(routine.Reminder?.Time ?? ReminderTiming.DefaultTime), routine.Reminder?.Days ?? 127);
             return html(ctx, "Edit routine", Editor(ctx, session, id, draft, zone), nav: "routines", session: session);
         });
 
@@ -70,9 +71,9 @@ public static class RoutinePages
             var form = await ctx.Request.ReadFormAsync(ct);
             if (!validCsrf(form, session)) return Results.BadRequest("Invalid request.");
             if (await store.FindAsync(session, id, ct) is null) return Results.NotFound();
-            var draft = ReadDraft(form); var problem = Parse(draft, zone, out var items, out var reset);
+            var draft = ReadDraft(form); var problem = Parse(draft, zone, out var items, out var reset, out var reminder);
             if (problem is not null) return html(ctx, "Edit routine", Editor(ctx, session, id, draft, zone, problem), 400, "routines", session);
-            return await store.UpdateAsync(session, id, draft.Name, draft.OnDashboard, draft.KeepHistory, reset, items, ct) ? Results.Redirect($"/routines/{id}") : Results.NotFound();
+            return await store.UpdateAsync(session, id, draft.Name, draft.OnDashboard, draft.KeepHistory, reset, reminder, items, ct) ? Results.Redirect($"/routines/{id}") : Results.NotFound();
         }).WithMetadata(new RequestSizeLimitAttribute(MaxRoutineRequest));
 
         app.MapPost("/routines/{id:guid}/items", async (Guid id, HttpContext ctx, AuthStore auth, RoutineStore store, CancellationToken ct) =>
@@ -149,7 +150,7 @@ public static class RoutinePages
             })) + "</ul>";
         if (r.Done > 0) body += $"<form class='routine-reset' method='post' action='/routines/{r.Id}/reset'>{csrf}<button>Reset checklist</button><p>{(r.KeepHistory ? "Clears every check mark. What you finished stays in the history." : "Clears every check mark. History is off for this routine.")}</p></form>";
         if (r.Items.Count < RoutineStore.MaxItems) body += $"<form class='link-picker' method='post' action='/routines/{r.Id}/items'>{csrf}<label>Add an item<input name='title' maxlength='200' required autocomplete='off'></label><button class='secondary'>Add</button></form>";
-        body += $"<p class='field-hint'>{E(DescribeReset(r.Reset))}{(r.NextResetAt is { } next ? $" Next reset: {E(Moment(next, zone))}." : "")}</p><p><a href='/routines/{r.Id}/history'>View history</a></p>";
+        body += $"<p class='field-hint'>{E(DescribeReset(r.Reset))}{(r.NextResetAt is { } next ? $" Next reset: {E(Moment(next, zone))}." : "")}{(r.Reminder is { } reminder ? $" {E(DescribeReminder(reminder))}" : "")}</p><p><a href='/routines/{r.Id}/history'>View history</a></p>";
         body += $"<details class='list-settings'><summary>Delete this routine</summary><form method='post' action='/routines/{r.Id}/delete'>{csrf}<p>This removes the routine and its history. It cannot be undone.</p><label class='check-label'><input type='checkbox' name='confirm' value='yes' required><span>Yes, delete this routine</span></label><button class='danger'>Delete routine</button></form></details>";
         return body + $"<script nonce='{ctx.Items["CspNonce"]}'>{ChecklistScript}</script>";
     }
@@ -181,6 +182,7 @@ public static class RoutinePages
         body += $"<label data-for='custom'>Number of days, weeks, or months between resets<input name='interval' type='number' min='1' max='999' value='{E(draft.Interval)}'></label><label data-for='custom'>First reset<input name='firstDate' type='date' min='2000-01-01' max='2199-12-31' value='{E(draft.FirstDate)}'></label>";
         body += $"<label data-for='weekly'>Reset day<select name='day'>{string.Concat(Enum.GetValues<DayOfWeek>().Select(day => Option(day.ToString("d"), day.ToString(), draft.Day)))}</select></label>";
         body += $"<label data-for='daily weekly custom'>Reset time<input name='time' type='time' value='{E(draft.Time)}'></label><p>Uses {E(zone.Id)} time. An early morning time keeps a night routine together when it runs past midnight.</p></fieldset>";
+        body += $"<fieldset class='recurrence'><legend>Reminder</legend><label class='check-label'><input type='checkbox' name='notifications' value='yes'{(draft.Remind ? " checked" : "")}><span>Remind me if this is not finished</span></label><div data-reminder-fields{(draft.Remind ? "" : " hidden")}><label>Reminder time<input name='reminderTime' type='time' value='{E(draft.ReminderTime)}'></label><div class='day-choices' role='group' aria-label='Reminder days'>{string.Concat(Enum.GetValues<DayOfWeek>().Select(day => $"<label class='check-label'><input type='checkbox' name='remind{day:d}' value='yes'{((draft.ReminderDays & (1 << (int)day)) != 0 ? " checked" : "")}><span>{day.ToString()[..3]}</span></label>"))}</div></div></fieldset>";
         body += $"<label class='check-label'><input type='checkbox' name='dashboard' value='yes'{(draft.OnDashboard ? " checked" : "")}><span>Show progress on the dashboard</span></label><label class='check-label'><input type='checkbox' name='history' value='yes'{(draft.KeepHistory ? " checked" : "")}><span>Keep a history of what I finished before each reset</span></label>";
         body += $"<div class='form-actions'><button>Save routine</button><a class='button-link secondary' href='{(id is null ? "/routines" : $"/routines/{id}")}'>Cancel</a></div></form>";
         return body + $"<script nonce='{ctx.Items["CspNonce"]}'>{EditorScript}</script>";
@@ -214,16 +216,23 @@ public static class RoutinePages
         """;
 
     private static Draft ReadDraft(IFormCollection form) => new(form["name"].ToString().Trim(), form["items"].ToString().Replace("\r\n", "\n"), form["reset"].ToString(), form["interval"].ToString(),
-        form["day"].ToString(), form["firstDate"].ToString(), form["time"].ToString(), form["dashboard"] == "yes", form["history"] == "yes");
+        form["day"].ToString(), form["firstDate"].ToString(), form["time"].ToString(), form["dashboard"] == "yes", form["history"] == "yes",
+        form["notifications"] == "yes", form["reminderTime"].ToString(), Enumerable.Range(0, 7).Where(day => form[$"remind{day}"] == "yes").Sum(day => 1 << day));
 
-    private static string? Parse(Draft draft, TimeZoneInfo zone, out List<string> items, out RecurrenceRule? reset)
+    private static string? Parse(Draft draft, TimeZoneInfo zone, out List<string> items, out RecurrenceRule? reset, out RoutineReminder? reminder)
     {
-        reset = null;
+        reset = null; reminder = null;
         items = draft.Items.Split('\n').Select(line => line.Replace('\t', ' ').Trim()).Where(line => line.Length > 0).ToList();
         if (draft.Name.Length is 0 or > 100 || !RequestGuards.IsSingleLine(draft.Name)) return "Enter a name of up to 100 characters.";
         if (items.Count > RoutineStore.MaxItems) return $"Use up to {RoutineStore.MaxItems} items.";
         if (items.Any(item => item.Length > 200)) return "Shorten each item to 200 characters or fewer.";
         if (!items.All(RequestGuards.IsSingleLine)) return "Remove unsupported characters from the items.";
+        if (draft.Remind)
+        {
+            if (!ReminderTiming.TryTime(draft.ReminderTime, out var remindAt) || remindAt is null) return "Enter a reminder time.";
+            if (draft.ReminderDays == 0) return "Choose at least one day for the reminder.";
+            reminder = new(remindAt.Value, draft.ReminderDays);
+        }
         if (draft.Reset == "none") return null;
         if (draft.Reset is not ("daily" or "weekly" or "custom-days" or "custom-weeks" or "custom-months")) return "Choose when the checklist resets.";
         if (!TimeOnly.TryParseExact(draft.Time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)) return "Enter a reset time.";
@@ -253,6 +262,8 @@ public static class RoutinePages
         };
         return $"Resets {when} at {(rule.AnchorTime ?? TimeOnly.MinValue).ToString("h:mm tt", CultureInfo.InvariantCulture)}.";
     }
+
+    private static string DescribeReminder(RoutineReminder r) => $"Reminds you {(r.Days == 127 ? "every day" : "on " + string.Join(", ", Enum.GetValues<DayOfWeek>().Where(day => (r.Days & (1 << (int)day)) != 0).Select(day => day.ToString()[..3])))} at {r.Time.ToString("h:mm tt", CultureInfo.InvariantCulture)} if it is not finished.";
 
     private static async Task<AuthSession?> SessionAsync(HttpContext ctx, AuthStore auth, CancellationToken ct) => await auth.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     private static IResult SignIn(HttpContext ctx) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }

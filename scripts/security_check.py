@@ -166,7 +166,7 @@ def check_deployment(lan: list[tuple[str, int]], development: bool) -> None:
         for host, port in lan:
             must_block(f"{name} cannot reach {host}:{port} on the home network", probe_from(info, host, port))
     must_block("database cannot reach the internet", probe_from(db, "1.1.1.1", 443))
-    record("INFO", "app to the internet over HTTPS", f"{probe_from(app, '1.1.1.1', 443)}. Only push reminders need this")
+    record("INFO", "app to the internet over HTTPS", f"{probe_from(app, '1.1.1.1', 443)}. Only push notifications need this")
     if not lan:
         record("REVIEW", "home network isolation was not tested", "run again with --lan ADDRESS:PORT for a device that is on, such as the router's web page")
     for host, port in lan:

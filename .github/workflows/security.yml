@@ -57,6 +57,9 @@ jobs:
       - name: Check centralized authorization rules
         run: dotnet run --project tests/HouseholdHub.AuthorizationChecks.csproj --configuration Release
 
+      - name: Check schedules, reminder times, and push messages
+        run: dotnet test tests/recurrence-checks/HouseholdHub.RecurrenceChecks.csproj --configuration Release
+
       - name: Create temporary Compose secret for validation
         run: |
           mkdir -p -m 700 secrets
@@ -65,6 +68,9 @@ jobs:
 
       - name: Validate Compose configuration
         run: docker compose -f compose.yaml -f compose.dev.yaml config --quiet
+
+      - name: Create temporary push key
+        run: pwsh -File scripts/New-PushKey.ps1 -Contact mailto:ci@example.test
 
       - name: Verify container security boundaries
         run: python scripts/validate-compose.py
@@ -159,9 +165,12 @@ jobs:
           path: build-record/
           retention-days: 90
 
+      - name: Check reminders against an upgraded database
+        run: python tests/Reminders.Integration.py
+
       - name: Start Compose stack and verify app
         run: |
-          docker compose -f compose.yaml -f compose.dev.yaml up --build -d --wait --wait-timeout 120 || {
+          docker compose -f compose.yaml -f compose.dev.yaml -f compose.push.yaml up --build -d --wait --wait-timeout 120 || {
             docker compose -f compose.yaml -f compose.dev.yaml logs --no-color db
             exit 1
           }

@@ -27,7 +27,7 @@ The daily job makes an encrypted backup, copies it to another place, checks the 
 
 5. Every three months, and before any large upgrade, run the restore drill in [Before going public](go-live.md#5-prove-that-a-backup-can-be-restored).
 
-The passwords in `secrets/` are not in the backup. A new installation makes its own, and a restore does not need the old ones.
+The files in `secrets/` are not in the backup. A new installation makes its own passwords, and a restore does not need the old ones. If you use push notifications, keep a private copy of `push_key.txt`, or every device has to be turned on again.
 
 ## Updates
 
@@ -55,8 +55,9 @@ To go back, check out the noted version and restore the backup made in step 1, b
 | Lost administrator password | `./scripts/Reopen-FirstAdminSetup.ps1`, then the setup code from `docker compose logs app` | Locks the old administrator account |
 | Everyone's sign-in | `docker compose exec db psql -U householdhub -d householdhub -c "DELETE FROM householdhub.sessions"` | Everyone signs in again |
 | Backup key | Make a new key, use its public key in the daily job, and keep the old private file as long as you keep backups made with it | New backups only |
+| Push notification key | `./scripts/New-PushKey.ps1 -Contact mailto:YOU -Force`, then start the app again with `compose.push.yaml` | Every device has to be turned on again |
 
-The app keeps no signing keys. Sessions are random codes, and the database holds only their hashes.
+Sessions are random codes, and the database holds only their hashes.
 
 ## If something goes wrong
 
@@ -77,9 +78,9 @@ Act in this order. Restarting a container does not remove someone who has got fu
 
 | What happened | What to do |
 |---|---|
-| A member's account was used by someone else | Sign out everyone, have the member change the password on a clean device, and check what the account changed. Everything shared was visible to it. |
+| A member's account was used by someone else | Sign out everyone, have the member change the password on a clean device, and check what the account changed. Everything shared was visible to it. Under **Notifications**, remove devices the member does not recognize, because signing out does not remove them. |
 | The administrator account was used by someone else | Stop the app. Run the lost administrator steps above, sign out everyone, then revoke invitations and remove accounts you do not recognize. |
-| The app container was taken over | Treat all household data and the app's database password as seen. Rebuild from a reviewed commit with `docker compose build --no-cache`, replace the database passwords, sign out everyone, and have every member change their password. Restore a backup from before the break-in if data was changed. |
+| The app container was taken over | Treat all household data, the app's database password, and the push key as seen. Rebuild from a reviewed commit with `docker compose build --no-cache`, replace the database passwords and push key, sign out everyone, and have every member change their password. Restore a backup from before the break-in if data was changed. |
 | A database password leaked | Replace both. The database is not reachable from outside, so also find out how it leaked. |
 | A secret was committed to Git | Replace it at once. Removing it from the newest commit is not enough. |
 | A harmful image or package was deployed | Same as a container takeover. Compare the image and its parts list with the build record from CI. |

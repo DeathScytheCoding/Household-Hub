@@ -23,6 +23,7 @@ COMPOSE = ["docker", "compose", "-f", str(ROOT / "compose.yaml"), "-f", str(ROOT
 # public   anyone, signed in or not. The value is the status an anonymous visitor gets once setup is done.
 # member   any signed-in member, for their own new or listed records.
 # private  a record that belongs to one member. Everyone else, administrators included, gets "not found".
+# reminder opens the item for the member it belongs to. Everyone else goes to their own dashboard and learns nothing.
 # admin    administrators. Everyone else gets "not found".
 LIST = {"name": "Changed", "description": ""}
 TASK = {"title": "Changed", "description": "", "priority": "2", "scheduleScope": "future"}
@@ -35,7 +36,7 @@ ACCESS = {
     "GET /login": ("public", 200), "POST /login": ("public", 401), "POST /logout": ("public", 302),
     "GET /invite/claim": ("public", 200), "POST /invite/claim": ("public", 400),
     "GET /health/live": ("public", 200), "GET /health/ready": ("public", 200),
-    "GET /app.css": ("public", 200), "GET /manifest.webmanifest": ("public", 200),
+    "GET /sw.js": ("public", 200), "GET /app.css": ("public", 200), "GET /manifest.webmanifest": ("public", 200),
     "GET /icon.svg": ("public", 200), "GET /icon-192.png": ("public", 200), "GET /icon-512.png": ("public", 200),
 
     "GET /dashboard": ("member",), "GET /account": ("member",),
@@ -74,6 +75,10 @@ ACCESS = {
     "POST /calendar/{id:guid}/edit": ("private", EVENT), "POST /calendar/{id:guid}/delete": ("private", CONFIRM),
     "POST /calendar/{id:guid}/skip": ("private", {"date": "2030-01-08"}), "POST /calendar/{id:guid}/unskip": ("private", {"date": "2030-01-09"}),
     "POST /calendar/{id:guid}/tasks": ("private", {"task": "{own_task}"}), "POST /calendar/{id:guid}/tasks/remove": ("private", {"task": "{own_task}"}),
+
+    "GET /notifications": ("member",), "POST /notifications/settings": ("member",), "POST /notifications/devices": ("member",),
+    "GET /notifications/{id:guid}/open": ("reminder",), "POST /notifications/{id:guid}/dismiss": ("private",),
+    "POST /notifications/devices/{id:guid}/remove": ("private",), "POST /notifications/devices/{id:guid}/test": ("private",),
 
     "GET /routines": ("member",), "GET /routines/new": ("member",), "POST /routines": ("member",),
     "GET /routines/{id:guid}": ("private",), "GET /routines/{id:guid}/edit": ("private",), "GET /routines/{id:guid}/history": ("private",),
@@ -136,7 +141,7 @@ def new_person(role: str) -> dict:
 
 
 def new_records() -> dict:
-    return {kind: str(uuid.uuid4()) for kind in ("list", "task", "occurrence", "page", "file", "event", "routine", "item")}
+    return {kind: str(uuid.uuid4()) for kind in ("list", "task", "occurrence", "page", "file", "event", "routine", "item", "reminder", "device")}
 
 
 def seed(person: dict, records: dict) -> str:
@@ -153,6 +158,8 @@ def seed(person: dict, records: dict) -> str:
         INSERT INTO householdhub.calendar_event_skips(event_id,occurrence_date) VALUES ('{r['event']}','2030-01-09');
         INSERT INTO householdhub.routines(id,owner_id,name) VALUES ('{r['routine']}','{p}','Private routine');
         INSERT INTO householdhub.routine_items(id,routine_id,position,title) VALUES ('{r['item']}','{r['routine']}',1,'Private item');
+        INSERT INTO householdhub.reminders(id,recipient_id,task_id,occurrence_id,item_date,remind_at,stale_at) VALUES ('{r['reminder']}','{p}','{r['task']}','{r['occurrence']}','2030-01-07',now(),now()+interval '1 day');
+        INSERT INTO householdhub.notification_devices(id,user_id,name,endpoint,p256dh,auth_secret,status) VALUES ('{r['device']}','{p}','Private device','https://web.push.apple.com/{r['device']}','x','x','expired');
     """
 
 
@@ -166,13 +173,14 @@ def snapshot(records: dict) -> str:
         SELECT f FROM householdhub.page_files f WHERE page_id='{r['page']}'; SELECT e FROM householdhub.calendar_events e WHERE id='{r['event']}';
         SELECT s FROM householdhub.calendar_event_skips s WHERE event_id='{r['event']}'; SELECT k FROM householdhub.calendar_event_tasks k WHERE event_id='{r['event']}' OR task_id='{r['task']}';
         SELECT r FROM householdhub.routines r WHERE id='{r['routine']}'; SELECT i FROM householdhub.routine_items i WHERE routine_id='{r['routine']}' ORDER BY id;
+        SELECT m FROM householdhub.reminders m WHERE id='{r['reminder']}'; SELECT d FROM householdhub.notification_devices d WHERE id='{r['device']}';
     """)
 
 
 def address(route: str, records: dict) -> str:
     """Fill a route's ids. The first one belongs to the section, such as a list for /lists."""
     path = route.split(" ")[1]
-    section = {"lists": "list", "pages": "page", "calendar": "event", "routines": "routine"}.get(path.split("/")[1], "")
+    section = {"lists": "list", "pages": "page", "calendar": "event", "routines": "routine", "notifications": "device" if "/devices/" in path else "reminder"}.get(path.split("/")[1], "")
     names = {"taskId": "task", "occurrenceId": "occurrence", "fileId": "file", "item": "item"}
     return re.sub(r"\{(\w+):guid\}", lambda m: records[names.get(m.group(1), section)], path)
 
@@ -210,6 +218,11 @@ def main() -> int:
         if kind == "public":
             expect(f"{route} as a visitor", status, detail[0])
             continue
+        if kind == "reminder":
+            expect(f"{route} as a visitor", (status, location), (302, f"/login?reminder={theirs['reminder']}"))
+            for label, person in (("another member", stranger), ("an administrator", administrator)):
+                expect(f"{route} as {label}", request(method, path, person), (302, "/dashboard"))
+            continue
         if kind == "admin":
             expect(f"{route} as a visitor", status, 404)
             expect(f"{route} as a standard member", request(method, path, stranger, fill(fields, own))[0], 404)
@@ -243,11 +256,12 @@ def main() -> int:
         expect(label, request("POST", path, stranger, fields)[0], 404)
     for path in ("/logout", "/account/revoke-sessions", f"/pages/{theirs['page']}/files"):
         expect(f"POST {path} from another site", request("POST", path, owner, origin="https://attacker.example")[0], 403)
+    expect("the member's private records are unchanged", snapshot(theirs) == before, True)
+    expect("a member opens their own reminder", request("GET", f"/notifications/{theirs['reminder']}/open", owner), (302, f"/lists/{theirs['list']}/tasks/{theirs['task']}"))
     # A private record stays private when its owner's session ends.
     psql(f"UPDATE householdhub.sessions SET last_seen_at=now()-interval '31 minutes' WHERE user_id='{owner['id']}'")
     expect("an expired session", request("GET", f"/pages/{theirs['page']}", owner), (302, "/login"))
 
-    expect("the member's private records are unchanged", snapshot(theirs) == before, True)
     if failures:
         print("FAIL:\n  " + "\n  ".join(failures))
         return 1

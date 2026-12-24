@@ -26,7 +26,7 @@ Run `scripts/Initialize-AuthSchema.ps1` to apply migration `011` before starting
 
 ## Not included
 
-- Routine reminders wait for the notification work (P1-06 and P1-10), which is on hold until the rest of the MVP is ready.
+- Routine reminders came later, in [Reminders and Notifications](reminders-and-notifications.md).
 
 ## Verification record
 
