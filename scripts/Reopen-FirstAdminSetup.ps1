@@ -13,4 +13,4 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not reopen first-administrator setup.' }
 # Recorded separately so that a database without the audit log can still be recovered.
 docker compose @composeArgs exec -T db psql --username householdhub --dbname householdhub --set=ON_ERROR_STOP=1 --command "INSERT INTO householdhub.audit_events(event) VALUES('setup.reopened')"
 if ($LASTEXITCODE -ne 0) { Write-Warning 'Recovery succeeded, but it could not be added to the activity log. Run scripts/Initialize-AuthSchema.ps1 to install the log.' }
-Write-Host 'Administrator credentials and sessions were revoked. Open Household Hub and create a new first administrator.'
+Write-Host 'Administrator credentials and sessions were revoked. Open Household Hub, then run: docker compose logs app. The newest setup code in the log is needed to create the new administrator.'

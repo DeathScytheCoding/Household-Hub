@@ -42,6 +42,10 @@ def main() -> int:
         "app filesystem is read-only": app.get("read_only") is True,
         "app drops all capabilities": "ALL" in app.get("cap_drop", []),
         "app prevents privilege escalation": "no-new-privileges:true" in app.get("security_opt", []),
+        "database drops all capabilities except its start-up needs": "ALL" in db.get("cap_drop", [])
+        and set(db.get("cap_add", [])) <= {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"},
+        "database prevents privilege escalation": "no-new-privileges:true" in db.get("security_opt", []),
+        "every service limits its logs": all("max-size" in service.get("logging", {}).get("options", {}) for service in services.values()),
         "app has resource limits": bool(app.get("mem_limit")) and bool(app.get("cpus")) and bool(app.get("pids_limit")),
         "app receives only runtime DB secret": "db_app_password" in app_secrets and "db_password" not in app_secrets,
         "database is not attached to proxy network": "proxy" not in db.get("networks", {}),

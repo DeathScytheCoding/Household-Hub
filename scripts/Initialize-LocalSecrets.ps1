@@ -8,6 +8,8 @@ $passwordPaths = @(
 )
 
 New-Item -ItemType Directory -Path $secretsDirectory -Force | Out-Null
+# The containers read these files as other users, so on Linux and macOS the folder keeps other people on the server out.
+if ($IsLinux -or $IsMacOS) { chmod 700 $secretsDirectory }
 
 foreach ($passwordPath in $passwordPaths) {
     if (-not (Test-Path -LiteralPath $passwordPath)) {

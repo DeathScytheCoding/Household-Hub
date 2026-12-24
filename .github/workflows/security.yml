@@ -5,19 +5,51 @@ on:
     branches:
       - main
   pull_request:
+  schedule:
+    # New vulnerabilities turn up in unchanged code and images, so check main every Monday too.
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+    inputs:
+      attack_scan:
+        description: Also send attack requests to the disposable copy (adds up to 45 minutes)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   pull-requests: read
 
 jobs:
-  checks:
+  static-analysis:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
+
+      - name: Run the .NET security rules
+        run: dotnet build HouseholdHub/HouseholdHub.csproj --configuration Release -p:SecurityAnalysis=true
+
+      - name: Run Semgrep
+        run: |
+          pipx install semgrep==1.190.0
+          semgrep scan --error --metrics=off --config p/csharp --config p/python --config p/javascript --config p/dockerfile --config p/github-actions --config p/security-audit
+
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The commit itself, not GitHub's test merge, so that images and records name a commit that exists.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Restore locked .NET dependencies
         run: dotnet restore HouseholdHub/HouseholdHub.csproj --locked-mode
@@ -30,7 +62,7 @@ jobs:
 
       - name: Create temporary Compose secret for validation
         run: |
-          mkdir -p secrets
+          mkdir -p -m 700 secrets
           printf 'ci-only-secret' > secrets/db_password.txt
           printf 'ci-only-app-secret' > secrets/db_app_password.txt
 
@@ -47,22 +79,22 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_*.py' -v
 
       - name: Lint Dockerfile
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
         with:
           dockerfile: Dockerfile
 
       - name: Lint PostgreSQL Dockerfile
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
         with:
           dockerfile: Dockerfile.postgres
 
       - name: Scan repository for secrets
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Scan application dependencies
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.70.0
           scan-type: fs
@@ -73,13 +105,13 @@ jobs:
           ignore-unfixed: true
 
       - name: Build production image
-        run: docker build --tag household-hub:ci .
+        run: docker build --build-arg SOURCE_REVISION --tag household-hub:ci .
 
       - name: Build hardened PostgreSQL image
-        run: docker build --tag household-hub-postgres:ci --file Dockerfile.postgres .
+        run: docker build --build-arg SOURCE_REVISION --tag household-hub-postgres:ci --file Dockerfile.postgres .
 
       - name: Scan built application image
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.70.0
           image-ref: household-hub:ci
@@ -90,7 +122,7 @@ jobs:
           ignore-unfixed: true
 
       - name: Scan PostgreSQL image
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.70.0
           image-ref: household-hub-postgres:ci
@@ -99,6 +131,39 @@ jobs:
           severity: CRITICAL,HIGH
           exit-code: '1'
           ignore-unfixed: true
+
+      - name: Create the build record folder
+        run: mkdir -p build-record
+
+      - name: List the parts of the application image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          image-ref: household-hub:ci
+          scan-type: image
+          format: cyclonedx
+          output: build-record/app.cdx.json
+
+      - name: List the parts of the database image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          image-ref: household-hub-postgres:ci
+          scan-type: image
+          format: cyclonedx
+          output: build-record/database.cdx.json
+
+      - name: Record the source, base images, and parts lists
+        run: >-
+          python scripts/build_record.py --image household-hub:ci --image household-hub-postgres:ci
+          --sbom build-record/app.cdx.json --sbom build-record/database.cdx.json --output build-record/build-record.json
+
+      - name: Keep the build record
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-record
+          path: build-record/
+          retention-days: 90
 
       - name: Check reminders against an upgraded database
         run: python tests/Reminders.Integration.py
@@ -111,11 +176,36 @@ jobs:
           }
           pwsh -File tests/HouseholdHub.Integration.ps1
 
+      - name: Check who can open every route
+        run: python tests/RouteAccess.Integration.py
+
+      - name: Check the running containers and network isolation
+        run: python scripts/security_check.py deployment --development
+
       - name: Install age for recovery exercise
         run: sudo apt-get update && sudo apt-get install -y age
 
       - name: Exercise encrypted backup and restore
         run: python tests/BackupRestore.Integration.py
+
+      - name: Scan every page
+        env:
+          ATTACK_SCAN: ${{ inputs.attack_scan }}
+        run: |
+          if [ "$ATTACK_SCAN" = true ]; then
+            python tests/PageScan.Integration.py --attack
+          else
+            python tests/PageScan.Integration.py
+          fi
+
+      - name: Keep the page scan report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: page-scan
+          path: page-scan/report.*
+          retention-days: 30
+          if-no-files-found: ignore
 
       - name: Stop Compose stack
         if: always()

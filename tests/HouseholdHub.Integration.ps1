@@ -78,8 +78,17 @@ try {
         $authStage = 'invalid setup CSRF rejection'
         $invalidCsrf = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/setup' -Headers $formHeaders -Fields @{ csrf='invalid'; email='admin@example.test'; password='a-secure-test-passphrase-with-15-chars' }
         if ($invalidCsrf.StatusCode -ne 400) { throw 'Invalid setup CSRF token was not rejected.' }
+        $authStage = 'setup code'
+        $setupLog = docker logs $appId 2>&1 | Out-String
+        $setupCodes = [regex]::Matches($setupLog, 'Setup code: ([0-9A-F]{5}(?:-[0-9A-F]{5}){3})')
+        if ($initialHome.Content -notmatch "name='code'" -or $initialHome.Content -match 'Setup code: ' -or $setupCodes.Count -lt 1) { throw 'The setup code was not in the server log, or the page showed it.' }
+        $setupCode = $setupCodes[$setupCodes.Count - 1].Groups[1].Value
+        foreach ($wrongCode in @('', '00000-00000-00000-00000')) {
+            $withoutCode = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/setup' -Headers $formHeaders -Fields @{ csrf='first-run-form-token-v1'; code=$wrongCode; email='admin@example.test'; password='a-secure-test-passphrase-with-15-chars' }
+            if ($withoutCode.StatusCode -ne 400 -or $withoutCode.Headers['Set-Cookie'] -or $withoutCode.Content -notmatch 'setup code was not accepted') { throw 'Setup accepted a wrong setup code.' }
+        }
         $authStage = 'first administrator setup'
-        $setupResponse = Invoke-HouseholdForm -Uri 'http://localhost:8081/setup' -Headers @{ Origin = 'http://localhost:8081' } -Fields @{ csrf='first-run-form-token-v1'; email='admin@example.test'; password='a-secure-test-passphrase-with-15-chars' }
+        $setupResponse = Invoke-HouseholdForm -Uri 'http://localhost:8081/setup' -Headers @{ Origin = 'http://localhost:8081' } -Fields @{ csrf='first-run-form-token-v1'; code=$setupCode; email='admin@example.test'; password='a-secure-test-passphrase-with-15-chars' }
         if ($setupResponse.StatusCode -ne 302) { throw "First-run setup did not create administrator (HTTP $($setupResponse.StatusCode))." }
         $sessionCookie = [string]$setupResponse.Headers['Set-Cookie']
         $sessionCookieMatch = [regex]::Match($sessionCookie, 'householdhub_session=([0-9a-f]{64})')
@@ -725,7 +734,7 @@ try {
             $expiredAccount = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/account' -Headers @{ Cookie="householdhub_session=$($expiryCookieMatch.Groups[1].Value)" }
             if ($expiredAccount.Content -notmatch 'Sign in') { throw "Session was not rejected after $expiry expiry." }
         }
-        $again = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/setup' -Headers $formHeaders -Fields @{ csrf='first-run-form-token-v1'; email='second@example.test'; password='another-secure-test-passphrase' }
+        $again = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/setup' -Headers $formHeaders -Fields @{ csrf='first-run-form-token-v1'; code=$setupCode; email='second@example.test'; password='another-secure-test-passphrase' }
         if ($again.StatusCode -ne 404) { throw 'First-run setup remained available after administrator creation.' }
         $authStage = 'safe error pages'
         $guardToken = [regex]::Match([string]$newLogin.Headers['Set-Cookie'], 'householdhub_session=([0-9a-f]{64})').Groups[1].Value

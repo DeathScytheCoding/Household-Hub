@@ -369,6 +369,9 @@ public sealed class AuthStore(string? connectionString)
     { await using var c=await OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct); await using(var gate=new NpgsqlCommand("SELECT pg_advisory_xact_lock(728104236)",c,tx))await gate.ExecuteNonQueryAsync(ct); await using var q=new NpgsqlCommand("SELECT role FROM householdhub.users WHERE id=@id AND removed_at IS NULL FOR UPDATE",c,tx);q.Parameters.AddWithValue("id",id);var role=(string?)await q.ExecuteScalarAsync(ct);if(role is null)return false; if(role=="administrator"){await using var n=new NpgsqlCommand("SELECT count(*) FROM householdhub.users WHERE role='administrator' AND removed_at IS NULL",c,tx);if(Convert.ToInt32(await n.ExecuteScalarAsync(ct))<=1)return false;} await using var d=new NpgsqlCommand("UPDATE householdhub.users SET removed_at=now(),purge_after=now()+((SELECT value::int FROM householdhub.settings WHERE key='account_recovery_days')*interval '1 day') WHERE id=@id; DELETE FROM householdhub.sessions WHERE user_id=@id",c,tx);d.Parameters.AddWithValue("id",id);await d.ExecuteNonQueryAsync(ct);await tx.CommitAsync(ct);return true; }
     public async Task<bool> RestoreAccountAsync(Guid id,CancellationToken ct)
     { await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand("UPDATE householdhub.users SET removed_at=NULL,purge_after=NULL,reminders_from=now() WHERE id=@id AND removed_at IS NOT NULL AND purge_after>now()",c);q.Parameters.AddWithValue("id",id);return await q.ExecuteNonQueryAsync(ct)==1; }
+    /// <summary>Deletes sessions that can no longer be used, so their records do not build up.</summary>
+    public async Task PurgeExpiredSessionsAsync(CancellationToken ct)
+    { await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand("DELETE FROM householdhub.sessions WHERE expires_at<=now() OR last_seen_at<=now()-interval '30 minutes'",c);await q.ExecuteNonQueryAsync(ct); }
     public async Task RevokeAllSessionsAsync(Guid id,CancellationToken ct)
     { await using var c=await OpenAsync(ct);await using var q=new NpgsqlCommand("DELETE FROM householdhub.sessions WHERE user_id=@id",c);q.Parameters.AddWithValue("id",id);await q.ExecuteNonQueryAsync(ct); }
 
@@ -384,7 +387,7 @@ public sealed class AccountPurgeService(AuthStore store,PageFileStore files,ILog
         using var timer=new PeriodicTimer(TimeSpan.FromMinutes(5));
         while(await timer.WaitForNextTickAsync(stoppingToken))
         {
-            try { await store.PurgeExpiredAccountsAsync(stoppingToken); await files.DeleteQueuedAsync(stoppingToken); }
+            try { await store.PurgeExpiredSessionsAsync(stoppingToken); await store.PurgeExpiredAccountsAsync(stoppingToken); await files.DeleteQueuedAsync(stoppingToken); }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
             catch(Exception ex) { logger.LogError(ex,"Expired account cleanup failed."); }
         }

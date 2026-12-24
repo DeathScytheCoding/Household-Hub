@@ -1,0 +1,4 @@
+# Used only by scripts/restore_drill.py. The temporary copy gets no way out, so it cannot send anything to real devices.
+networks:
+  proxy:
+    internal: true

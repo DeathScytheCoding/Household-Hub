@@ -32,6 +32,7 @@ if (string.IsNullOrWhiteSpace(pageFilesPath))
 }
 builder.Services.AddSingleton(services => new PageFileStore(configuredConnection, pageFilesPath, services.GetRequiredService<ILogger<PageFileStore>>()));
 builder.Services.AddSingleton(services => new AuditLog(configuredConnection, services.GetRequiredService<ILogger<AuditLog>>()));
+builder.Services.AddSingleton<SetupCode>();
 builder.Services.AddHostedService<AccountPurgeService>();
 builder.Services.AddHostedService<AuditCleanupService>();
 builder.Services.AddHostedService<OccurrenceGenerationService>();
@@ -92,13 +93,14 @@ routes.MapGet("/icon.svg", () => Results.File(Path.Combine(app.Environment.Conte
 routes.MapGet("/icon-192.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-192.png"), "image/png"));
 routes.MapGet("/icon-512.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-512.png"), "image/png"));
 
-routes.MapGet("/", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapGet("/", async (HttpContext ctx, AuthStore store, SetupCode setupCode, CancellationToken ct) =>
 {
     if (!await store.SchemaReadyAsync(ct)) return Html(ctx, "Setup required", "Authentication schema is not initialized. The operator must run scripts/Initialize-AuthSchema.ps1.");
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     var setup = await store.HasAdministratorAsync(ct);
     if (session is not null) return Results.Redirect("/dashboard");
-    return setup ? Html(ctx, "Welcome to Household Hub", "<p>Sign in to continue.</p><p><a href='/login'>Sign in</a></p>") : Html(ctx, "Set up Household Hub", "<p>Create the first administrator account. Setup closes permanently after this account is created.</p><form method='post' action='/setup'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Email <input name='email' type='email' maxlength='254' required></label><label>Password <input name='password' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Create administrator</button></form>");
+    if (!setup) setupCode.Announce();
+    return setup ? Html(ctx, "Welcome to Household Hub", "<p>Sign in to continue.</p><p><a href='/login'>Sign in</a></p>") : Html(ctx, "Set up Household Hub", "<p>Create the first administrator account. Setup closes permanently after this account is created.</p><p>The setup code is in the server log. On the server, run <code>docker compose logs app</code> and look for the newest <strong>Setup code</strong>.</p><form method='post' action='/setup'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Setup code <input name='code' maxlength='40' required autocomplete='off' autocapitalize='characters' spellcheck='false'></label><label>Email <input name='email' type='email' maxlength='254' required></label><label>Password <input name='password' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Create administrator</button></form>");
 });
 
 routes.MapGet("/setup", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
@@ -108,15 +110,22 @@ routes.MapGet("/setup", async (HttpContext ctx, AuthStore store, CancellationTok
     return Results.Redirect("/");
 });
 
-routes.MapPost("/setup", async (HttpContext ctx, AuthStore store, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
+routes.MapPost("/setup", async (HttpContext ctx, AuthStore store, SetupCode setupCode, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
 {
     var form = await ctx.Request.ReadFormAsync(ct);
     if (form["csrf"] != AuthStore.SetupCsrf) return Results.BadRequest("Invalid request.");
+    if (await store.HasAdministratorAsync(ct)) return Results.NotFound();
+    if (!setupCode.Matches(form["code"]))
+    {
+        await audit.WriteAsync(ctx, AuditLog.SetupCodeFailed, null);
+        return Html(ctx, "Setup needs attention", "<p>That setup code was not accepted. Copy the newest one from the server log. It changes when the app restarts.</p><p><a href='/'>Try again</a></p>", 400);
+    }
     var email = form["email"].ToString().Trim(); var password = form["password"].ToString();
     if (!ValidEmail(email) || password.Length is < 15 or > 256) return Html(ctx, "Setup needs attention", "<p>Enter a valid email and a password with at least 15 characters.</p><p><a href='/'>Try again</a></p>", 400);
     var user = new AppUser(Guid.NewGuid(), email, email.ToUpperInvariant(), "administrator");
     var hash = hasher.HashPassword(user, password);
     if (!await store.CreateFirstAdministratorAsync(user, hash, ct)) return Results.NotFound();
+    setupCode.Replace();
     await audit.WriteAsync(ctx, AuditLog.SetupCompleted, user.Id);
     var session = await store.CreateSessionAsync(user.Id, ct);
     AuthStore.SetCookie(ctx, session.Token);

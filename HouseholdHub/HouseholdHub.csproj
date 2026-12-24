@@ -15,4 +15,14 @@
     <Compile Remove="RecurrenceChecks.cs" />
   </ItemGroup>
 
+  <!-- Used by CI: dotnet build -p:SecurityAnalysis=true. It takes longer than a normal build. -->
+  <PropertyGroup Condition="'$(SecurityAnalysis)' == 'true'">
+    <AnalysisModeSecurity>All</AnalysisModeSecurity>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(SecurityAnalysis)' == 'true'">
+    <GlobalAnalyzerConfigFiles Include="../security.globalconfig" />
+  </ItemGroup>
+
 </Project>
