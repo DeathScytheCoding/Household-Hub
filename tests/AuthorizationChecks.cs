@@ -31,6 +31,7 @@ PageFileTypeChecks.Run();
 RequestGuardChecks.Run();
 ImageMetadataChecks.Run();
 CalendarScheduleChecks.Run();
+RoutineChecks.Run();
 
 static void Require(bool condition, string check)
 {

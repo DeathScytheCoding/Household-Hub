@@ -520,6 +520,85 @@ try {
         if ($standardDenied.StatusCode -ne 404) { throw 'Standard user could access administrator account management.' }
         $standardInviteDenied = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie="householdhub_session=$memberToken" }) -Fields @{ csrf=$inviteCsrf.Groups[1].Value; email='forbidden@example.test' }
         if ($standardInviteDenied.StatusCode -ne 404) { throw 'Standard user could issue an invitation.' }
+        $authStage = 'routines'
+        function Invoke-TestSql([string]$Sql) {
+            $result = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -Atc $Sql
+            if ($LASTEXITCODE -ne 0) { throw "Database check failed: $Sql" }
+            (@($result) -join "`n").Trim()
+        }
+        $routineFields = @{ csrf=$memberPageCsrf; name='Morning <b>routine</b>'; items="Make bed`r`n`r`nFeed cat`r`nStretch"; reset='daily'; time='04:00'; dashboard='yes'; history='yes' }
+        $routineCreated = Invoke-HouseholdForm -Uri "$base/routines" -Headers $memberHeaders -Fields $routineFields
+        $routineMatch = [regex]::Match([string]$routineCreated.Headers['Location'], '^/routines/([0-9a-f-]{36})$')
+        if ($routineCreated.StatusCode -ne 302 -or -not $routineMatch.Success) { throw "Routine creation failed (HTTP $($routineCreated.StatusCode))." }
+        $routineId = $routineMatch.Groups[1].Value
+        $routineView = Invoke-WebRequest -Uri "$base/routines/$routineId" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($routineView.Content -notmatch '0 of 3 done' -or $routineView.Content -notmatch 'Resets every day at 4:00 AM' -or $routineView.Content -match '<b>routine' -or $routineView.Content -match 'Reset checklist') { throw 'A new routine was not shown correctly.' }
+        # Routines are never shared, so another member, even an administrator, must not reach any part of one.
+        $itemIds = (Invoke-TestSql "SELECT id FROM householdhub.routine_items WHERE routine_id='$routineId' ORDER BY position") -split "`n"
+        $adminRoutineReads = foreach ($path in @('', '/edit', '/history')) { (Invoke-WebRequest -Uri "$base/routines/$routineId$path" -Headers @{ Cookie="householdhub_session=$sessionToken" } -SkipHttpErrorCheck).StatusCode }
+        $adminRoutineWrites = @(
+            (Invoke-HouseholdForm -Uri "$base/routines/$routineId/items/$($itemIds[0])" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; done='yes' }).StatusCode
+            (Invoke-HouseholdForm -Uri "$base/routines/$routineId/items" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; title='Intruder' }).StatusCode
+            (Invoke-HouseholdForm -Uri "$base/routines/$routineId/reset" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf }).StatusCode
+            (Invoke-HouseholdForm -Uri "$base/routines/$routineId/edit" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; name='Taken'; items='Taken'; reset='none' }).StatusCode
+            (Invoke-HouseholdForm -Uri "$base/routines/$routineId/delete" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; confirm='yes' }).StatusCode
+        )
+        if ((@($adminRoutineReads) + $adminRoutineWrites | Where-Object { $_ -ne 404 }).Count -gt 0) { throw "Another member could reach a routine: $adminRoutineReads $adminRoutineWrites" }
+        $adminRoutineList = Invoke-WebRequest -Uri "$base/routines" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        $adminDashboard = Invoke-WebRequest -Uri "$base/dashboard" -Headers @{ Cookie="householdhub_session=$sessionToken" }
+        $anonymousRoutine = Invoke-WebRequest -Uri "$base/routines/$routineId"
+        if ($adminRoutineList.Content -match $routineId -or $adminDashboard.Content -match '<h2>Routines</h2>' -or $anonymousRoutine.Content -notmatch 'Sign in') { throw 'A routine was visible to someone else, or an empty dashboard section was shown.' }
+        $routineBad = @(
+            (Invoke-HouseholdForm -Uri "$base/routines" -Headers $memberHeaders -Fields @{ csrf='invalid'; name='Forged'; items='One'; reset='none' }).StatusCode
+            (Invoke-HouseholdForm -Uri "$base/routines" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; name='Too many'; items=((1..101) -join "`n"); reset='none' }).StatusCode
+            (Invoke-HouseholdForm -Uri "$base/routines" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; name='No interval'; items='One'; reset='custom-days'; interval='0'; firstDate='2026-12-24'; time='04:00' }).StatusCode
+            (Invoke-HouseholdForm -Uri "$base/routines/$routineId/items/$($itemIds[0])" -Headers $memberHeaders -Fields @{ csrf='invalid'; done='yes' }).StatusCode
+            (Invoke-HouseholdForm -Uri "$base/routines/$routineId/reset" -Headers $memberHeaders -Fields @{ csrf='invalid' }).StatusCode
+            (Invoke-HouseholdForm -Uri "$base/routines/$routineId/delete" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf }).StatusCode
+        )
+        if (($routineBad | Where-Object { $_ -ne 400 }).Count -gt 0) { throw "Invalid routine requests returned $routineBad." }
+        # Repeating a check must not clear it. The last item is checked, cleared, and stays clear.
+        foreach ($tap in @(@(0, 'yes'), @(0, 'yes'), @(1, 'yes'), @(2, 'yes'), @(2, 'no'))) {
+            $tapped = Invoke-HouseholdForm -Uri "$base/routines/$routineId/items/$($itemIds[$tap[0]])" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; done=$tap[1] }
+            if ($tapped.StatusCode -ne 302) { throw "Checking a routine item failed (HTTP $($tapped.StatusCode))." }
+        }
+        $memberDashboard = Invoke-WebRequest -Uri "$base/dashboard" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($memberDashboard.Content -notmatch '2 of 3 done' -or $memberDashboard.Content -notmatch 'Next: Stretch') { throw 'The dashboard did not show routine progress.' }
+        # Editing keeps the check marks of unchanged lines, including ones that move.
+        $routineEdit = Invoke-HouseholdForm -Uri "$base/routines/$routineId/edit" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; name='Morning'; items="Feed cat`nDrink water`nMake bed"; reset='daily'; time='04:00'; dashboard='yes'; history='yes' }
+        $itemState = Invoke-TestSql "SELECT string_agg(title || ':' || (checked_at IS NOT NULL)::text, ',' ORDER BY position) FROM householdhub.routine_items WHERE routine_id='$routineId'"
+        if ($routineEdit.StatusCode -ne 302 -or $itemState -ne 'Feed cat:true,Drink water:false,Make bed:true') { throw "Editing a routine lost its order or check marks: $itemState" }
+        $routineReset = Invoke-HouseholdForm -Uri "$base/routines/$routineId/reset" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf }
+        $secondReset = Invoke-HouseholdForm -Uri "$base/routines/$routineId/reset" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf }
+        $afterReset = Invoke-TestSql "SELECT (SELECT count(*) FROM householdhub.routine_items WHERE routine_id='$routineId' AND checked_at IS NOT NULL) || ':' || (SELECT string_agg(scheduled::text, ',') FROM householdhub.routine_runs WHERE routine_id='$routineId')"
+        if ($routineReset.StatusCode -ne 302 -or $secondReset.StatusCode -ne 302 -or $afterReset -ne '0:false') { throw "Resetting a routine did not clear it and record it once: $afterReset" }
+        # A schedule missed for several days records the checklist once, at the first missed time.
+        $bedId = Invoke-TestSql "SELECT id FROM householdhub.routine_items WHERE routine_id='$routineId' AND title='Make bed'"
+        [void](Invoke-HouseholdForm -Uri "$base/routines/$routineId/items/$bedId" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; done='yes' })
+        [void](Invoke-TestSql "UPDATE householdhub.routines SET next_reset_at=next_reset_at-interval '4 days' WHERE id='$routineId'")
+        $dueReads = 1..4 | ForEach-Object -Parallel { (Invoke-WebRequest -Uri "$using:base/routines/$using:routineId" -Headers @{ Cookie="householdhub_session=$using:memberToken" }).Content }
+        $scheduledRun = Invoke-TestSql "SELECT (SELECT count(*) FROM householdhub.routine_runs WHERE routine_id=r.id AND scheduled) || ':' || (r.next_reset_at>now() AND r.next_reset_at<=now()+interval '25 hours')::text || ':' || (SELECT max(reset_at)<now()-interval '2 days' FROM householdhub.routine_runs WHERE routine_id=r.id AND scheduled)::text FROM householdhub.routines r WHERE r.id='$routineId'"
+        if (@($dueReads | Where-Object { $_ -notmatch '0 of 3 done' }).Count -gt 0 -or $scheduledRun -ne '1:true:true') { throw "A missed scheduled reset was not applied once: $scheduledRun" }
+        $routineHistory = Invoke-WebRequest -Uri "$base/routines/$routineId/history" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($routineHistory.Content -notmatch '1 of 3 done' -or $routineHistory.Content -notmatch '2 of 3 done' -or $routineHistory.Content -notmatch 'Reset on schedule' -or $routineHistory.Content -notmatch 'Reset by you') { throw 'Routine history was incomplete.' }
+        # Turning history off stops new entries and keeps the old ones. Off the dashboard, the routine is not listed there.
+        [void](Invoke-HouseholdForm -Uri "$base/routines/$routineId/edit" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; name='Morning'; items='Make bed'; reset='none' })
+        [void](Invoke-HouseholdForm -Uri "$base/routines/$routineId/items/$bedId" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; done='yes' })
+        [void](Invoke-HouseholdForm -Uri "$base/routines/$routineId/reset" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf })
+        $runsAfterOff = Invoke-TestSql "SELECT (SELECT count(*) FROM householdhub.routine_runs WHERE routine_id='$routineId') || ':' || (SELECT count(*) FROM householdhub.routine_items WHERE routine_id='$routineId' AND checked_at IS NOT NULL) || ':' || (SELECT next_reset_at IS NULL FROM householdhub.routines WHERE id='$routineId')::text"
+        $quietDashboard = Invoke-WebRequest -Uri "$base/dashboard" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($runsAfterOff -ne '2:0:true' -or $quietDashboard.Content -match '<h2>Routines</h2>') { throw "Routine options were not applied: $runsAfterOff" }
+        $historyRights = Invoke-TestSql "SELECT string_agg(has_table_privilege('householdhub_app', 'householdhub.' || t, p)::text, ',') FROM unnest(ARRAY['routine_runs','routine_run_items']) t, unnest(ARRAY['UPDATE','DELETE','TRUNCATE']) p"
+        if ($historyRights -match 'true') { throw 'The app role can change or delete routine history.' }
+        $spareRoutine = Invoke-HouseholdForm -Uri "$base/routines" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; name='Spare'; items='One'; reset='weekly'; day='1'; time='05:30'; history='yes' }
+        $spareAdd = Invoke-HouseholdForm -Uri "$base$($spareRoutine.Headers['Location'])/items" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; title='Two' }
+        $spareView = Invoke-WebRequest -Uri "$base$($spareRoutine.Headers['Location'])" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        # The editor must show the saved interval, or saving another change would alter the schedule.
+        [void](Invoke-HouseholdForm -Uri "$base$($spareRoutine.Headers['Location'])/edit" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; name='Spare'; items='One'; reset='custom-months'; interval='1'; firstDate='2026-01-31'; time='05:30' })
+        $spareEditor = Invoke-WebRequest -Uri "$base$($spareRoutine.Headers['Location'])/edit" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ($spareEditor.Content -notmatch "name='interval'[^>]* value='1'" -or $spareEditor.Content -notmatch "value='custom-months' selected" -or $spareEditor.Content -notmatch "value='2026-01-31'") { throw 'The routine editor did not show the saved schedule.' }
+        $spareDelete = Invoke-HouseholdForm -Uri "$base$($spareRoutine.Headers['Location'])/delete" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; confirm='yes' }
+        if ($spareAdd.StatusCode -ne 302 -or $spareView.Content -notmatch 'every Monday at 5:30 AM' -or $spareView.Content -notmatch '0 of 2 done' -or $spareDelete.StatusCode -ne 302) { throw 'A weekly routine could not be created, extended, or deleted.' }
         $authStage = 'member removal and restore'
         $adminPage = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/admin/accounts' -Headers @{ Cookie="householdhub_session=$sessionToken" }
         $adminCsrf = [regex]::Match($adminPage.Content, "action='/admin/remove'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
@@ -563,6 +642,8 @@ try {
         if ($restoredLogin.StatusCode -ne 302 -or -not $restoredCookie.Success) { throw 'Restored member could not establish a new session.' }
         $restoredPrivate = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberPrivateListId.Trim())" -Headers @{ Cookie="householdhub_session=$($restoredCookie.Groups[1].Value)" }
         if ($restoredPrivate.Content -notmatch 'Member private list') { throw 'Restoring the account did not restore access to personal content.' }
+        $restoredRoutine = Invoke-WebRequest -Uri "$base/routines/$routineId/history" -Headers @{ Cookie="householdhub_session=$($restoredCookie.Groups[1].Value)" }
+        if ($restoredRoutine.Content -notmatch '1 of 3 done') { throw 'Restoring the account did not restore its routine history.' }
         $restoredPage = Invoke-WebRequest -Uri "$base/pages/$memberPersonalPage" -Headers @{ Cookie="householdhub_session=$($restoredCookie.Groups[1].Value)" }
         if ($restoredPage.Content -notmatch 'Recovery test') { throw 'Restoring the account did not restore its personal page.' }
         $memberRelogin = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/login' -Headers $formHeaders -Fields @{ csrf='first-run-form-token-v1'; email='member@example.test'; password='a-member-secure-passphrase-with-15-chars' }
@@ -584,6 +665,7 @@ try {
         if ($pagesAfterPurge.Trim() -ne '0:1') { throw "Expired account purge did not remove the personal page and keep the shared page: $pagesAfterPurge" }
         $eventsAfterPurge = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT (SELECT count(*) FROM householdhub.calendar_events WHERE id='$memberPersonalEvent') || ':' || (SELECT count(*) FROM householdhub.calendar_events WHERE id='$memberSharedEvent' AND owner_id IS NULL)"
         if ($eventsAfterPurge.Trim() -ne '0:1') { throw "Expired account purge did not remove the personal event and keep the shared event: $eventsAfterPurge" }
+        if ((Invoke-TestSql "SELECT (SELECT count(*) FROM householdhub.routines WHERE id='$routineId') + (SELECT count(*) FROM householdhub.routine_runs WHERE routine_id='$routineId')") -ne '0') { throw 'Expired account purge kept a routine or its history.' }
         # The contents are deleted by the next cleanup run, so until then the file must be queued.
         $fileAfterPurge = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT (SELECT count(*) FROM householdhub.page_files WHERE id='$memberFileId') || ':' || (SELECT count(*) FROM householdhub.page_file_deletions WHERE id='$memberFileId')"
         if ($fileAfterPurge.Trim() -ne '0:1' -and ($fileAfterPurge.Trim() -ne '0:0' -or (Test-StoredFile $memberFileId))) { throw "Expired account purge did not delete its personal page files: $fileAfterPurge" }
