@@ -397,6 +397,17 @@ try {
         if ([string]$memberImage.Headers['Content-Type'] -ne 'image/png' -or [string]$memberImage.Headers['X-Content-Type-Options'] -ne 'nosniff' -or [Convert]::ToBase64String($memberImage.Content) -ne [Convert]::ToBase64String($png)) { throw 'An uploaded image was not returned intact.' }
         if ([string]$adminPdf.Headers['Content-Type'] -ne 'application/pdf' -or [string]$adminPdf.Headers['Content-Disposition'] -notmatch '^attachment') { throw 'A PDF was not served as a download.' }
         if ($memberPdf.StatusCode -ne 404 -or $crossPage.StatusCode -ne 404 -or [string]$anonymousImage.Content -notmatch 'Sign in') { throw 'A page file was available to someone who cannot open its page.' }
+        # A photo holds its location in EXIF. The stored copy must not, but it must still be turned upright.
+        $jpegStart = [Convert]::FromHexString('FFD8'); $jpegPicture = [Convert]::FromHexString('FFDA00021234FFD9')
+        $exif = [Convert]::FromHexString('4578696600004D4D002A00000008000101120003000000010006000000000000')
+        $gps = [System.Text.Encoding]::ASCII.GetBytes('GPS 39.7684N 86.1581W')
+        $photo = [byte[]]($jpegStart + @(0xFF, 0xE1, 0, ($exif.Length + $gps.Length + 2)) + $exif + $gps + $jpegPicture + $gps)
+        $cleanPhoto = [byte[]]($jpegStart + @(0xFF, 0xE1, 0, ($exif.Length + 2)) + $exif + $jpegPicture)
+        $photoUpload = Send-PageFile $sharedPage $memberHeaders $memberPageCsrf 'photo.jpg' $photo
+        $damagedUpload = Send-PageFile $sharedPage $memberHeaders $memberPageCsrf 'damaged.jpg' ([byte[]]$photo[0..40])
+        if ($photoUpload.StatusCode -ne 302 -or $damagedUpload.StatusCode -ne 400 -or $damagedUpload.Content -notmatch 'looks damaged') { throw "Photo uploads returned $($photoUpload.StatusCode) and $($damagedUpload.StatusCode)." }
+        $storedPhoto = Invoke-WebRequest -Uri "$base/pages/$sharedPage/files/$(Get-PageFileId 'photo.jpg')" -Headers @{ Cookie="householdhub_session=$memberToken" }
+        if ([Convert]::ToHexString($storedPhoto.Content) -ne [Convert]::ToHexString($cleanPhoto)) { throw 'An uploaded photo kept its location or lost its orientation.' }
         $placed = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/edit" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; version='2'; title='Furnace filter'; category='Appliances'; body="![Panel](file:$sharedPngId)" }
         $placedView = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie="householdhub_session=$memberToken" }
         if ($placed.StatusCode -ne 302 -or $placedView.Content -notmatch "<img src='/pages/$sharedPage/files/$sharedPngId' alt='Panel'") { throw "An image was not shown in the page text (HTTP $($placed.StatusCode))." }
@@ -503,7 +514,9 @@ try {
         $orphanedPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
         if ($orphanedPage.Content -notmatch 'Member shared list renamed' -or $orphanedPage.Content -notmatch 'Blank description task') { throw 'Shared content became inaccessible after its creator was purged.' }
         $orphanedDeleteCsrf = [regex]::Match($orphanedPage.Content, "action='/lists/$($memberSharedListId.Trim())/delete'.*?name='csrf' value='([0-9a-f]{64})'")
-        $orphanedDelete = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())/delete" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$orphanedDeleteCsrf.Groups[1].Value }
+        $unconfirmedListDelete = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())/delete" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$orphanedDeleteCsrf.Groups[1].Value }
+        if ($unconfirmedListDelete.StatusCode -ne 400 -or $orphanedPage.Content -match 'onsubmit=' -or $orphanedPage.Content -notmatch "name='confirm' value='yes' required><span>Yes, delete this list") { throw 'List deletion did not require confirmation.' }
+        $orphanedDelete = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())/delete" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$orphanedDeleteCsrf.Groups[1].Value; confirm='yes' }
         if (-not $orphanedDeleteCsrf.Success -or $orphanedDelete.StatusCode -ne 302) { throw 'An active member could not delete an orphaned shared list.' }
         # Inviting an expired account's address again cleans up its personal pages without waiting for the purge.
         $expireWithPage = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -Atc "WITH expired AS (UPDATE householdhub.users SET removed_at=now()-interval '2 days',purge_after=now()-interval '1 day' WHERE email_normalized='CONCURRENT@EXAMPLE.TEST' RETURNING id) INSERT INTO householdhub.knowledge_pages(id,owner_id,title) SELECT gen_random_uuid(),id,'Expired personal page' FROM expired"

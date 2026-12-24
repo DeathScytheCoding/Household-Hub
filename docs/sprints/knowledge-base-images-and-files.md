@@ -9,6 +9,7 @@ Backlog item P1-07, second slice. It builds on [Knowledge Base Pages and Links](
 - **Types:** JPEG, PNG, WebP, GIF, and PDF, recognized from the file's leading bytes. SVG and HTML are refused.
 - **Backups:** `scripts/db_backup.py` backs up and restores the database and the folder together, as two encrypted archives with matching names. File cleanup pauses while a backup runs, so both archives match.
 - **Deletion:** removing a file, deleting its page, or purging its owner's account deletes the contents. Older backups still hold them.
+- **Photo details:** location, camera, and editing details are removed from images on upload. The picture is not re-encoded. Extra pictures or video that phones append to a photo are removed too, because they can hold the location again.
 - **Scanning:** none for now. A scanner needs more memory than the rest of the app.
 
 ## Delivered
@@ -21,7 +22,7 @@ Backlog item P1-07, second slice. It builds on [Knowledge Base Pages and Links](
 ## Not included
 
 - Uploading several files at once, smaller preview copies of images, and HEIC photos.
-- Location details stored inside photos are kept, so members who can open a page can read them.
+- Removing details from PDFs. A PDF made from photos can still hold their locations.
 - Searching by file name or inside PDFs.
 
 ## Verification record
@@ -29,5 +30,6 @@ Backlog item P1-07, second slice. It builds on [Knowledge Base Pages and Links](
 - The authorization, page markup, and file type checks passed.
 - `tests/HouseholdHub.Integration.ps1` passed against a fresh disposable database, covering size and storage limits, disguised files, forged requests, access through another page, removal, and page deletion.
 - `tests/BackupRestore.Integration.py` restored the database and files, and refused a damaged files archive without changing anything.
+- Photo detail removal was checked in Chromium with generated JPEG, PNG, WebP, and GIF files. The pictures were unchanged, the locations were gone, and each was shown the same way up as its original.
 - These local runs used stand-in images; CI builds the production images.
 - Desktop and 390px layouts were reviewed in Chromium. iPhone Safari was not tested.
