@@ -29,6 +29,7 @@ Console.WriteLine("PASS: forwarded client metadata is consumed only from configu
 PageMarkupChecks.Run();
 PageFileTypeChecks.Run();
 RequestGuardChecks.Run();
+ImageMetadataChecks.Run();
 
 static void Require(bool condition, string check)
 {

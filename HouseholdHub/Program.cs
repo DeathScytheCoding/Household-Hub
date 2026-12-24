@@ -195,7 +195,9 @@ routes.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore sto
     var body = $"<header class='list-heading'><div><p>{(list.IsShared ? "Shared with household" : "Personal list")}</p>{(string.IsNullOrEmpty(list.Description) ? "" : $"<p>{E(list.Description)}</p>")}</div><div class='list-actions'><a class='button-link mobile-add-task' href='/lists/{id}/tasks/new'>Add task</a><a class='button-link desktop-add-task' href='/lists/{id}?newTask=1'>Add task</a></div></header><div class='list-layout'><section class='list-content' aria-label='Tasks'>";
     if (tasks.Count > 0) { body += "<ul class='task-list'>"; foreach (var task in tasks) body += TaskCard(task, session, zone, showCompleted: true, editable: true, shared: list.IsShared, members: members); body += "</ul>"; }
     else body += "<p>No tasks yet.</p>";
-    body += $"</section><aside id='task-composer' class='task-composer' {(showTaskComposer ? "" : "hidden")}><h2>New task</h2>{taskForm}</aside></div><details id='list-settings' class='list-settings'><summary>Settings</summary><form method='post' action='/lists/{id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' value='{E(list.Name)}' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'>{E(list.Description)}</textarea></label><button>Save</button></form><form method='post' action='/lists/{id}/delete' onsubmit=\"return confirm('Delete this list and all its tasks?')\"><input type='hidden' name='csrf' value='{session.Csrf}'><button class='danger'>Delete list and its tasks</button></form></details>";
+    body += $"</section><aside id='task-composer' class='task-composer' {(showTaskComposer ? "" : "hidden")}><h2>New task</h2>{taskForm}</aside></div><details id='list-settings' class='list-settings'><summary>Settings</summary><form method='post' action='/lists/{id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' value='{E(list.Name)}' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'>{E(list.Description)}</textarea></label><button>Save</button></form></details>";
+    // The content security policy blocks inline confirm() handlers, so deletion uses a required checkbox, as on pages.
+    body += $"<details class='list-settings'><summary>Delete this list</summary><form method='post' action='/lists/{id}/delete'><input type='hidden' name='csrf' value='{session.Csrf}'><p>{(list.IsShared ? "This removes the list and all its tasks for everyone in the household." : "This removes your personal list and all its tasks.")} It cannot be undone.</p><label class='check-label'><input type='checkbox' name='confirm' value='yes' required><span>Yes, delete this list</span></label><button class='danger'>Delete list and its tasks</button></form></details>";
     return Html(ctx, list.Name, body, nav: "lists", session: session);
 });
 
@@ -316,7 +318,7 @@ routes.MapPost("/lists/{id:guid}/delete", async (Guid id, HttpContext ctx, AuthS
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) return Results.Redirect("/login");
     var form = await ctx.Request.ReadFormAsync(ct);
-    if (!ValidCsrf(form, session)) return Results.BadRequest("Invalid request.");
+    if (!ValidCsrf(form, session) || form["confirm"] != "yes") return Results.BadRequest("Invalid request.");
     if (!await store.DeleteListAsync(session, id, ct)) return Results.NotFound();
     return Results.Redirect("/lists");
 });
