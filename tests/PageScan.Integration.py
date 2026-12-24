@@ -31,6 +31,9 @@ def main() -> int:
     shutil.copy(ROOT / "tests" / "page-scan-rules.tsv", work / "rules.tsv")
     cookie = {"description": "session", "enabled": "true", "matchtype": "REQ_HEADER", "matchstr": "Cookie", "regex": "false", "replacement": f"householdhub_session={person['token']}"}
     options = " ".join(f"-config replacer.full_list(0).{name}={value}" for name, value in cookie.items())
+    if not attack:
+        # Sending forms would sign the scan out or delete the pages it is meant to read.
+        options += " -config spider.postform=false"
     limits = ["-m", "3", "-T", "40"] if attack else ["-m", "3"]
     result = subprocess.run([
         "docker", "run", "--rm", "--network", "host", "-v", f"{work}:/zap/wrk:rw", ZAP,
