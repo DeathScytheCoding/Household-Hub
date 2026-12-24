@@ -12,7 +12,7 @@ public static class CalendarPages
     private static readonly DateOnly Latest = new(2199, 12, 31);
 
     /// <summary>The form as the member typed it, so a rejected save keeps every field.</summary>
-    private sealed record Draft(string Title, string Location, string Notes, bool Shared, bool AllDay, string StartDate, string StartTime, string EndDate, string EndTime, string Frequency = "none", string Interval = "1", string Until = "", int Version = 0);
+    private sealed record Draft(string Title, string Location, string Notes, bool Shared, bool AllDay, string StartDate, string StartTime, string EndDate, string EndTime, string Frequency = "none", string Interval = "1", string Until = "", int Version = 0, string Reminder = "none", string ReminderTime = "");
 
     public static void MapCalendarPages(this IEndpointRouteBuilder app, PageRenderer html, Func<IFormCollection, AuthSession, bool> validCsrf, TimeZoneInfo zone, Func<RecurrenceRule?, TimeZoneInfo, string> repeatFields)
     {
@@ -81,7 +81,8 @@ public static class CalendarPages
             if (session is null) return KnowledgePages.SignIn(ctx);
             if (await store.EventAsync(session, id, ct) is not { } item) return Results.NotFound();
             var draft = new Draft(item.Title, item.Location, item.Notes, item.IsShared, item.AllDay, Iso(item.StartDate), Clock(item.StartTime), item.EndDate == item.StartDate ? "" : Iso(item.EndDate), Clock(item.EndTime),
-                item.Frequency, item.Interval.ToString(CultureInfo.InvariantCulture), item.UntilDate is { } until ? Iso(until) : "", item.Version);
+                item.Frequency, item.Interval.ToString(CultureInfo.InvariantCulture), item.UntilDate is { } until ? Iso(until) : "", item.Version,
+                item.ReminderOffset?.ToString(CultureInfo.InvariantCulture) ?? "none", Clock(item.ReminderTime));
             return html(ctx, "Edit event", Editor(ctx, session, id, draft, item.OwnerId == session.UserId, TimeZoneInfo.FindSystemTimeZoneById(item.TimeZoneId), repeatFields), nav: "calendar", session: session);
         });
 
@@ -212,6 +213,7 @@ public static class CalendarPages
         body += $"<section class='next event-detail'><h2>{E(When(shown))}</h2>";
         if (item.Repeats) body += $"<p>{E(Recurrence.Describe(item.Rule))} from {Text(item.StartDate, "MMM d, yyyy")}{(item.UntilDate is { } until ? $" until {Text(until, "MMM d, yyyy")}" : "")}</p>";
         if (item.TimeZoneId != zone.Id && !item.AllDay) body += $"<p>Entered in {E(item.TimeZoneId)} time and shown in {E(zone.Id)} time.</p>";
+        if (item.ReminderOffset is { } offset) body += $"<p>Reminder: {E(ReminderTiming.Describe(offset, !item.AllDay, item.ReminderTime))}</p>";
         if (item.Location.Length > 0) body += $"<h3>Location</h3><p>{E(item.Location)}</p>";
         if (item.Notes.Length > 0) body += $"<h3>Notes</h3><p class='event-notes'>{E(item.Notes)}</p>";
         body += $"<p><a href='/calendar?day={Iso(shown.FirstDay)}#day'>See this day on the calendar</a></p></section>";
@@ -244,6 +246,8 @@ public static class CalendarPages
         body += $"<div class='field-pair'><label>Starts<input type='date' name='startDate' value='{E(draft.StartDate)}' min='2000-01-01' max='2199-12-31' required></label><label data-time>Start time<input type='time' name='startTime' value='{E(draft.StartTime)}'></label></div>";
         body += $"<div class='field-pair'><label>Ends (if on another day)<input type='date' name='endDate' value='{E(draft.EndDate)}' min='2000-01-01' max='2199-12-31'></label><label data-time>End time (optional)<input type='time' name='endTime' value='{E(draft.EndTime)}'></label></div>";
         body += repeatFields(rule, zone);
+        var reminder = ReminderTiming.TryOffset(draft.Reminder, out var offset); ReminderTiming.TryTime(draft.ReminderTime, out var reminderTime);
+        body += $"<fieldset class='recurrence'><legend>Reminder</legend>{NotificationPages.TimingFields(offset, reminderTime, week: true, "No reminder", reminder)}<p>A shared event reminds everyone in the household. Each member can turn calendar reminders off for themselves.</p></fieldset>";
         body += $"<label>Location (optional)<input name='location' value='{E(draft.Location)}' maxlength='200'></label>";
         // The HTML parser drops one newline straight after the opening tag, so write one to keep the member's own.
         body += $"<label>Notes (optional)<textarea name='notes' maxlength='4000'>\n{E(draft.Notes)}</textarea></label>";
@@ -264,7 +268,7 @@ public static class CalendarPages
         """;
 
     private static Draft ReadDraft(IFormCollection form) => new(form["title"].ToString().Trim(), form["location"].ToString().Trim(), form["notes"].ToString().ReplaceLineEndings("\n").Trim(), form["shared"] == "yes", form["allDay"] == "yes",
-        form["startDate"].ToString(), form["startTime"].ToString(), form["endDate"].ToString(), form["endTime"].ToString(), form["recurrence"].ToString() is { Length: > 0 } frequency ? frequency : "none", form["interval"].ToString(), form["untilDate"].ToString());
+        form["startDate"].ToString(), form["startTime"].ToString(), form["endDate"].ToString(), form["endTime"].ToString(), form["recurrence"].ToString() is { Length: > 0 } frequency ? frequency : "none", form["interval"].ToString(), form["untilDate"].ToString(), Reminder: form["reminderOffset"].ToString() is { Length: > 0 } reminder ? reminder : "none", ReminderTime: form["reminderTime"].ToString());
 
     private static (CalendarEventDetails? Details, string? Problem) Parse(Draft draft, TimeZoneInfo zone)
     {
@@ -292,8 +296,11 @@ public static class CalendarPages
             if (draft.Until.Length > 0) { if (Day(draft.Until) is not { } last) return (null, "Choose a repeat end date from 2000 to 2199."); until = last; }
             rule = new(draft.Frequency, interval, start, startTime, zone.Id, until);
         }
+        int? reminder = null;
+        if (draft.Reminder != "none") { if (!ReminderTiming.TryOffset(draft.Reminder, out var offset)) return (null, "Choose when to be reminded."); reminder = offset; }
+        if (!ReminderTiming.TryTime(draft.ReminderTime, out var reminderTime)) return (null, "Enter a valid reminder time.");
         var problem = CalendarSchedule.Validate(start, startTime, end, endTime, rule, zone);
-        return problem.Length > 0 ? (null, problem) : (new(draft.Title, draft.Location, draft.Notes, draft.Shared, start, startTime, end, endTime, zone.Id, rule), null);
+        return problem.Length > 0 ? (null, problem) : (new(draft.Title, draft.Location, draft.Notes, draft.Shared, start, startTime, end, endTime, zone.Id, rule, reminder, reminderTime), null);
     }
 
     /// <summary>The full date and time of one occurrence, as plain text.</summary>
