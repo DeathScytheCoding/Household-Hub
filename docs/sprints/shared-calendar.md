@@ -1,6 +1,6 @@
 # Sprint: Shared Calendar
 
-Backlog item P1-08, without event reminders. Reminders (P1-06) are on hold until the rest of the MVP is ready.
+Backlog item P1-08. Event reminders came later, in [Reminders and Notifications](reminders-and-notifications.md).
 
 ## Delivered
 
@@ -30,7 +30,7 @@ Run `scripts/Initialize-AuthSchema.ps1` to apply migration `010` before starting
 
 ## Not included
 
-- Event reminders, assigning events to members, turning events into tasks, and syncing with other calendars.
+- Assigning events to members, turning events into tasks, and syncing with other calendars.
 - Changing one date of a repeating event. Remove that date and add a separate event instead.
 - Repeating on several weekdays with one event.
 

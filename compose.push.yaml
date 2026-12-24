@@ -1,0 +1,12 @@
+# Adds the push notification key. Create it first with scripts/New-PushKey.ps1.
+services:
+  app:
+    environment:
+      PushKeyFile: /run/secrets/push_key
+    secrets:
+      - db_app_password
+      - push_key
+
+secrets:
+  push_key:
+    file: ./secrets/push_key.txt

@@ -1,6 +1,6 @@
 /// <summary>An event as entered: wall-clock dates and times in <see cref="TimeZoneId"/>. An all-day event has no start time.</summary>
 public sealed record CalendarEvent(Guid Id, Guid? OwnerId, string Title, string Location, string Notes, bool IsShared, DateOnly StartDate, TimeOnly? StartTime, DateOnly EndDate, TimeOnly? EndTime,
-    string TimeZoneId, string Frequency, int Interval, DateOnly? UntilDate, int Version, DateTimeOffset UpdatedAt, string? UpdatedBy, IReadOnlyCollection<DateOnly> SkippedDates)
+    string TimeZoneId, string Frequency, int Interval, DateOnly? UntilDate, int Version, DateTimeOffset UpdatedAt, string? UpdatedBy, IReadOnlyCollection<DateOnly> SkippedDates, int? ReminderOffset = null, TimeOnly? ReminderTime = null)
 {
     public bool AllDay => StartTime is null;
     public bool Repeats => Frequency != "none";

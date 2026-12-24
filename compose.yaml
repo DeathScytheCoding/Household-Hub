@@ -70,6 +70,7 @@ services:
       - ./scripts/migrations/009-audit-log.sql:/docker-entrypoint-initdb.d/28-audit-log.sql:ro
       - ./scripts/migrations/010-calendar-events.sql:/docker-entrypoint-initdb.d/29-calendar-events.sql:ro
       - ./scripts/migrations/011-routines.sql:/docker-entrypoint-initdb.d/30-routines.sql:ro
+      - ./scripts/migrations/012-reminders.sql:/docker-entrypoint-initdb.d/31-reminders.sql:ro
     networks:
       - backend
     # The official image needs its entrypoint's initial root phase to repair
