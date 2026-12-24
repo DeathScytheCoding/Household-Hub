@@ -32,6 +32,8 @@ public static class CalendarScheduleChecks
         Require(CalendarSchedule.IsScheduled(monthly, Day("2026-02-28")) && !CalendarSchedule.IsScheduled(monthly, Day("2026-02-27")), "only scheduled dates can be removed");
         Require(Problem("2026-12-24", "10:00", "2026-12-24", "09:00").Contains("after it starts"), "an event cannot end before it starts");
         Require(Problem("2026-12-24", "22:00", "2026-12-25", "06:00", "daily") == "", "a nightly event may run past midnight");
+        Require(Problem("2026-12-24", "10:00", "2026-12-25", "11:00", "daily").Contains("repeats before it ends"), "a timed event cannot run into its next repeat");
+        Require(Problem("2026-12-24", "10:00", "2026-12-25", "10:00", "daily") == "", "a repeat may start when the last one ends");
         Require(Problem("2026-12-24", null, "2026-12-25", null, "daily").Contains("repeats before it ends"), "an event cannot overlap its own repeats");
         Require(Problem("2026-03-08", "02:30", "2026-03-08", null).Contains("does not exist"), "a start time skipped by the clock change is refused");
         Require(Problem("2026-12-24", null, "2026-12-24", null, "hourly") != "", "an unknown schedule is refused");

@@ -32,7 +32,7 @@ public static class CalendarSchedule
         if (rule is null) return "";
         if (Recurrence.Validate(rule.Frequency, rule.Interval, rule.AnchorDate, rule.AnchorTime, rule.UntilDate) is { Length: > 0 } problem) return problem;
         var next = Recurrence.DateAt(rule, 1);
-        return next < end || (startTime is null && next == end) ? "The event repeats before it ends. Shorten it or repeat it less often." : "";
+        return next < end || (next == end && (startTime is null || endTime > startTime)) ? "The event repeats before it ends. Shorten it or repeat it less often." : "";
     }
 
     /// <summary>Occurrences that touch the days from <paramref name="from"/> to <paramref name="to"/>, in schedule order.</summary>
