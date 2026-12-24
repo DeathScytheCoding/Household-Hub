@@ -1,0 +1,4 @@
+# The published example device keys from the Web Push standard (RFC 8291, appendix A), used in tests. They are not secrets.
+5d7b2b239fa1ddabe594aead778560d09dddad90:tests/HouseholdHub.Integration.ps1:generic-api-key:827
+5d7b2b239fa1ddabe594aead778560d09dddad90:tests/recurrence-checks/WebPushChecks.cs:generic-api-key:9
+5d7b2b239fa1ddabe594aead778560d09dddad90:tests/recurrence-checks/WebPushChecks.cs:generic-api-key:10
