@@ -5,3 +5,4 @@
 10111	IGNORE	(Only notes that a sign-in form exists)
 10049	IGNORE	(Pages hold private data, so shared caches must not store them)
 90004	IGNORE	(The app loads nothing from other sites, and this header matters only for features it does not use)
+2	IGNORE	(The activity log shows visitor addresses on purpose, and only administrators can open it)
