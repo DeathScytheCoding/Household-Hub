@@ -441,6 +441,79 @@ try {
         if ($memberUpload.StatusCode -ne 302) { throw 'A member could not add a file to a personal page.' }
         $memberFileId = Get-PageFileId 'member.png'
         $memberSharedPageId = New-TestPage $memberHeaders $memberPageCsrf 'Member shared page' 'Kept after removal' 'yes'
+        $authStage = 'shared calendar'
+        $householdNow = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTimeOffset]::UtcNow, 'America/Indiana/Indianapolis')
+        $todayIso = $householdNow.ToString('yyyy-MM-dd'); $soonIso = $householdNow.AddDays(3).ToString('yyyy-MM-dd')
+        function New-TestEvent([hashtable]$Headers, [string]$Csrf, [hashtable]$Fields) {
+            $created = Invoke-HouseholdForm -Uri "$base/calendar" -Headers $Headers -Fields (@{ csrf=$Csrf } + $Fields)
+            if ($created.StatusCode -ne 302 -or [string]$created.Headers['Location'] -notmatch '/calendar/([0-9a-f-]{36})$') { throw "Could not create the event '$($Fields.title)' (HTTP $($created.StatusCode))." }
+            $Matches[1]
+        }
+        function Get-Page([hashtable]$Headers, [string]$Path) { Invoke-WebRequest -Uri "$base$Path" -Headers $Headers -SkipHttpErrorCheck }
+        $emptyDashboard = Get-Page $adminHeaders '/dashboard'
+        if ($emptyDashboard.Content -match '<h2>Calendar</h2>') { throw 'Dashboard showed an empty calendar section.' }
+        $sharedEvent = New-TestEvent $adminHeaders $adminPageCsrf @{ title='Dentist <b>visit</b>'; startDate=$todayIso; startTime='09:00'; endTime='10:30'; location='Main St'; notes="Bring card`nPark behind"; shared='yes' }
+        $privateEvent = New-TestEvent $adminHeaders $adminPageCsrf @{ title='Admin surprise plan'; startDate=$todayIso; allDay='yes' }
+        $weeklyEvent = New-TestEvent $adminHeaders $adminPageCsrf @{ title='Bin day'; startDate='2026-01-05'; allDay='yes'; recurrence='weekly'; shared='yes' }
+        $soonEvent = New-TestEvent $adminHeaders $adminPageCsrf @{ title='Visit from Sam'; startDate=$soonIso; startTime='18:00'; shared='yes' }
+        foreach ($path in @('/dashboard', '/calendar', '/calendar/upcoming')) {
+            $memberView = Get-Page $memberHeaders $path; $adminView = Get-Page $adminHeaders $path
+            if ($memberView.StatusCode -ne 200 -or $memberView.Content -notmatch 'Dentist &lt;b&gt;visit' -or $memberView.Content -match 'Admin surprise plan') { throw "Member calendar visibility failed on $path." }
+            if ($adminView.Content -notmatch 'Admin surprise plan') { throw "Personal event was missing on $path." }
+        }
+        if ((Get-Page $memberHeaders '/dashboard').Content -notmatch 'Coming up.*Visit from Sam') { throw 'Dashboard omitted an upcoming event.' }
+        $february = Get-Page $memberHeaders '/calendar?month=2026-02'
+        if ([regex]::Matches($february.Content, "class='chip shared' href='/calendar/$weeklyEvent\?date=2026-02-(02|09|16|23)'").Count -ne 4) { throw 'Weekly event dates were wrong in the month view.' }
+        foreach ($path in @('/calendar?month=0000-99&day=x', '/calendar?month=2199-12', '/calendar?month=2000-01', '/calendar?month=2026-01&day=2199-12-31', '/calendar/upcoming?from=2199-12-31', '/calendar/new?date=nonsense')) {
+            if ((Get-Page $adminHeaders $path).StatusCode -ne 200) { throw "Calendar failed for $path." }
+        }
+        $eventView = Get-Page $memberHeaders "/calendar/$sharedEvent"
+        if ($eventView.Content -notmatch '9:00 AM to 10:30 AM' -or $eventView.Content -notmatch 'Main St') { throw 'Event details were incomplete.' }
+        foreach ($path in @("/calendar/$privateEvent", "/calendar/$privateEvent/edit")) { if ((Get-Page $memberHeaders $path).StatusCode -ne 404) { throw 'A member could open a personal event.' } }
+        foreach ($attempt in @(@('edit', @{ version='1'; title='Taken'; startDate=$todayIso; allDay='yes' }), @('delete', @{ confirm='yes' }), @('skip', @{ date=$todayIso }))) {
+            $denied = Invoke-HouseholdForm -Uri "$base/calendar/$privateEvent/$($attempt[0])" -Headers $memberHeaders -Fields (@{ csrf=$memberPageCsrf } + $attempt[1])
+            if ($denied.StatusCode -ne 404) { throw "A member could $($attempt[0]) a personal event." }
+        }
+        if ((Invoke-HouseholdForm -Uri "$base/calendar" -Headers $adminHeaders -Fields @{ csrf='invalid'; title='Bad'; startDate=$todayIso; allDay='yes' }).StatusCode -ne 400) { throw 'Event creation accepted an invalid CSRF token.' }
+        foreach ($bad in @(@{ title='Kept title'; startDate=$todayIso }, @{ title='Kept title'; startDate=$todayIso; startTime='10:00'; endTime='09:00' }, @{ title='Kept title'; startDate='1999-01-01'; allDay='yes' }, @{ title='Kept title'; startDate=$todayIso; allDay='yes'; recurrence='hourly' })) {
+            $rejected = Invoke-HouseholdForm -Uri "$base/calendar" -Headers $adminHeaders -Fields (@{ csrf=$adminPageCsrf } + $bad)
+            if ($rejected.StatusCode -ne 400 -or $rejected.Content -notmatch 'form-problem' -or $rejected.Content -notmatch 'Kept title') { throw 'An invalid event was accepted or its form was lost.' }
+        }
+        # A member may edit a shared event but cannot make it personal. A stale save is held.
+        $longNotes = [string]::new([char]0x20AC, 4000)
+        $memberEdit = Invoke-HouseholdForm -Uri "$base/calendar/$sharedEvent/edit" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; version='1'; title='Dentist moved'; startDate=$todayIso; startTime='11:00'; notes=$longNotes }
+        $staleEdit = Invoke-HouseholdForm -Uri "$base/calendar/$sharedEvent/edit" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; version='1'; title='Stale title'; startDate=$todayIso; startTime='12:00'; shared='yes' }
+        $afterEdit = Get-Page $memberHeaders "/calendar/$sharedEvent"
+        if ($memberEdit.StatusCode -ne 302 -or $staleEdit.StatusCode -ne 409 -or $staleEdit.Content -notmatch 'Stale title' -or $afterEdit.Content -notmatch 'Dentist moved' -or $afterEdit.Content -notmatch 'Shared with household') { throw 'Shared event editing or stale-save protection failed.' }
+        # One date of a repeating event can be removed and put back. Unscheduled dates are refused.
+        $skipHeaders = @{ Headers=$memberHeaders }
+        if ((Invoke-HouseholdForm -Uri "$base/calendar/$weeklyEvent/skip" @skipHeaders -Fields @{ csrf=$memberPageCsrf; date='2026-02-10' }).StatusCode -ne 404) { throw 'An unscheduled date was removed.' }
+        if ((Invoke-HouseholdForm -Uri "$base/calendar/$weeklyEvent/skip" @skipHeaders -Fields @{ csrf=$memberPageCsrf; date='2026-02-09' }).StatusCode -ne 302) { throw 'A repeating event date could not be removed.' }
+        $february = Get-Page $memberHeaders '/calendar?month=2026-02'
+        if ($february.Content -match "$weeklyEvent\?date=2026-02-09" -or $february.Content -notmatch "$weeklyEvent\?date=2026-02-16") { throw 'Removing one date changed the wrong dates.' }
+        if ((Invoke-HouseholdForm -Uri "$base/calendar/$weeklyEvent/unskip" @skipHeaders -Fields @{ csrf=$memberPageCsrf; date='2026-02-09' }).StatusCode -ne 302 -or (Get-Page $memberHeaders '/calendar?month=2026-02').Content -notmatch "$weeklyEvent\?date=2026-02-09") { throw 'A removed date could not be put back.' }
+        # Changing the schedule clears removed dates; changing only the title keeps them.
+        $null = Invoke-HouseholdForm -Uri "$base/calendar/$weeklyEvent/skip" @skipHeaders -Fields @{ csrf=$memberPageCsrf; date='2026-02-09' }
+        $renameWeekly = Invoke-HouseholdForm -Uri "$base/calendar/$weeklyEvent/edit" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; version='1'; title='Bins out'; startDate='2026-01-05'; allDay='yes'; recurrence='weekly'; shared='yes' }
+        $keptSkip = (Get-Page $adminHeaders "/calendar/$weeklyEvent").Content -match 'Removed dates'
+        $moveWeekly = Invoke-HouseholdForm -Uri "$base/calendar/$weeklyEvent/edit" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; version='2'; title='Bins out'; startDate='2026-01-06'; allDay='yes'; recurrence='weekly'; shared='yes' }
+        if ($renameWeekly.StatusCode -ne 302 -or -not $keptSkip -or $moveWeekly.StatusCode -ne 302 -or (Get-Page $adminHeaders "/calendar/$weeklyEvent").Content -match 'Removed dates') { throw 'Removed dates were not kept or cleared as expected.' }
+        # Task links follow the visibility of both sides.
+        $linkTasks = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "WITH l AS (INSERT INTO householdhub.task_lists(id,owner_id,name,is_shared) SELECT gen_random_uuid(),id,'Calendar links '||s,s FROM householdhub.users,(VALUES(true),(false)) v(s) WHERE email_normalized='ADMIN@EXAMPLE.TEST' RETURNING id,is_shared), t AS (INSERT INTO householdhub.tasks(id,list_id,title) SELECT gen_random_uuid(),id,CASE WHEN is_shared THEN 'Shared linked task' ELSE 'Private linked task' END FROM l RETURNING id,list_id,title) SELECT id||'|'||list_id FROM t ORDER BY title DESC"
+        $sharedTask, $sharedTaskList = $linkTasks[0].Trim().Split('|'); $privateTask = $linkTasks[1].Trim().Split('|')[0]
+        foreach ($task in @($sharedTask, $privateTask)) { if ((Invoke-HouseholdForm -Uri "$base/calendar/$sharedEvent/tasks" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; task=$task }).StatusCode -ne 302) { throw 'A task could not be linked to an event.' } }
+        $memberLinkPrivate = Invoke-HouseholdForm -Uri "$base/calendar/$sharedEvent/tasks" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; task=$privateTask }
+        $null = Invoke-HouseholdForm -Uri "$base/calendar/$privateEvent/tasks" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf; task=$sharedTask }
+        $memberEvent = Get-Page $memberHeaders "/calendar/$sharedEvent"; $adminEvent = Get-Page $adminHeaders "/calendar/$sharedEvent"
+        if ($memberLinkPrivate.StatusCode -ne 404 -or $memberEvent.Content -notmatch 'Shared linked task' -or $memberEvent.Content -match 'Private linked task' -or $adminEvent.Content -notmatch 'Private linked task</a>.*Other members cannot see this link') { throw 'Event task links exposed a personal task or omitted a shared one.' }
+        $memberTask = Get-Page $memberHeaders "/lists/$sharedTaskList/tasks/$sharedTask"
+        if ($memberTask.Content -notmatch 'Dentist moved' -or $memberTask.Content -match 'Admin surprise plan') { throw 'Task details exposed a personal event or omitted a shared one.' }
+        if ((Invoke-HouseholdForm -Uri "$base/calendar/$sharedEvent/tasks/remove" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; task=$sharedTask }).StatusCode -ne 302) { throw 'A task link could not be removed.' }
+        $unconfirmed = Invoke-HouseholdForm -Uri "$base/calendar/$soonEvent/delete" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf }
+        $confirmed = Invoke-HouseholdForm -Uri "$base/calendar/$soonEvent/delete" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; confirm='yes' }
+        if ($unconfirmed.StatusCode -ne 400 -or $confirmed.StatusCode -ne 302 -or (Get-Page $adminHeaders "/calendar/$soonEvent").StatusCode -ne 404) { throw 'Event deletion did not require confirmation or failed.' }
+        $memberPersonalEvent = New-TestEvent $memberHeaders $memberPageCsrf @{ title='Member personal event'; startDate=$todayIso; allDay='yes' }
+        $memberSharedEvent = New-TestEvent $memberHeaders $memberPageCsrf @{ title='Member shared event'; startDate=$todayIso; allDay='yes'; shared='yes' }
         $noCsrf = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/lists' -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf='invalid'; name='Should not persist'; description=''; shared='yes' }
         if ($noCsrf.StatusCode -ne 400) { throw 'List mutation accepted an invalid CSRF token.' }
         $standardDenied = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/admin/accounts' -Headers @{ Cookie="householdhub_session=$memberToken" } -SkipHttpErrorCheck
@@ -546,6 +619,7 @@ try {
         $personalPageDuringRecovery = Invoke-WebRequest -Uri "$base/pages/$memberPersonalPage" -Headers @{ Cookie="householdhub_session=$sessionToken" } -SkipHttpErrorCheck
         $sharedPageDuringRecovery = Invoke-WebRequest -Uri "$base/pages/$memberSharedPageId" -Headers @{ Cookie="householdhub_session=$sessionToken" }
         if ($personalPageDuringRecovery.StatusCode -ne 404 -or $sharedPageDuringRecovery.Content -notmatch 'Kept after removal') { throw 'Account recovery did not hide a personal page or keep a shared page.' }
+        if ((Get-Page $adminHeaders "/calendar/$memberPersonalEvent").StatusCode -ne 404 -or (Get-Page $adminHeaders "/calendar/$memberSharedEvent").Content -notmatch 'Member shared event') { throw 'Account recovery did not hide a personal event or keep a shared event.' }
         $retainedSharedPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())" -Headers @{ Cookie="householdhub_session=$sessionToken" }
         $retainedEditCsrf = [regex]::Match($retainedSharedPage.Content, "action='/lists/$($memberSharedListId.Trim())/edit'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         $retainedEdit = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($memberSharedListId.Trim())/edit" -Headers ($formHeaders + @{ Cookie="householdhub_session=$sessionToken" }) -Fields @{ csrf=$retainedEditCsrf.Groups[1].Value; name='Member shared list renamed'; description='' }
@@ -589,6 +663,8 @@ try {
         if ($adminPageAfterPurge.StatusCode -ne 200 -or $LASTEXITCODE -ne 0 -or $remaining.Trim() -ne '0' -or $sharedSurvivedPurge.Trim() -ne '1' -or $privatePurged.Trim() -ne '0' -or $orphanedShared.Trim() -ne '1') { throw 'Expired account purge did not remove personal data and preserve shared data.' }
         $pagesAfterPurge = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT (SELECT count(*) FROM householdhub.knowledge_pages WHERE id='$memberPersonalPage') || ':' || (SELECT count(*) FROM householdhub.knowledge_pages WHERE id='$memberSharedPageId' AND owner_id IS NULL)"
         if ($pagesAfterPurge.Trim() -ne '0:1') { throw "Expired account purge did not remove the personal page and keep the shared page: $pagesAfterPurge" }
+        $eventsAfterPurge = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT (SELECT count(*) FROM householdhub.calendar_events WHERE id='$memberPersonalEvent') || ':' || (SELECT count(*) FROM householdhub.calendar_events WHERE id='$memberSharedEvent' AND owner_id IS NULL)"
+        if ($eventsAfterPurge.Trim() -ne '0:1') { throw "Expired account purge did not remove the personal event and keep the shared event: $eventsAfterPurge" }
         if ((Invoke-TestSql "SELECT (SELECT count(*) FROM householdhub.routines WHERE id='$routineId') + (SELECT count(*) FROM householdhub.routine_runs WHERE routine_id='$routineId')") -ne '0') { throw 'Expired account purge kept a routine or its history.' }
         # The contents are deleted by the next cleanup run, so until then the file must be queued.
         $fileAfterPurge = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT (SELECT count(*) FROM householdhub.page_files WHERE id='$memberFileId') || ':' || (SELECT count(*) FROM householdhub.page_file_deletions WHERE id='$memberFileId')"
