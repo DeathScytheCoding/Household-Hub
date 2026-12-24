@@ -266,6 +266,23 @@ await Check("turning a kind of reminder off and on again does not release the on
     await store.SaveSettingsAsync(a.UserId, new(true, true, true, null, null), ct); await Pass(At(2, 10)); Equal(0L, await Recorded(a));
 });
 
+await Check("turning a kind of reminder off dismisses the ones still waiting and leaves other kinds alone", async () =>
+{
+    var a = await Member("a@example.test"); await Device(a, "a", At(1, 0)); await Task_(a, await List(a, false), At(2, 9)); await SaveEvent(a, Event(false, new(2026, 6, 2), new(9, 0), new(12, 0)));
+    await store.RecordDueAsync(At(2, 9).ToUniversalTime(), ct); Equal(2, await Unread(a, At(2, 9)));
+    await store.SaveSettingsAsync(a.UserId, new(false, true, true, null, null), ct); await store.SaveSettingsAsync(a.UserId, new(true, true, true, null, null), ct);
+    await store.SendDueAsync(sender, At(2, 9, 1).ToUniversalTime(), ct); Equal(1, service.Sent.Count); Equal("Calendar reminder", service.Sent[0].Title); Equal(1, await Unread(a, At(2, 9, 1)));
+});
+
+await Check("ending a repeating event earlier drops the waiting reminder for a removed date", async () =>
+{
+    var a = await Member("a@example.test"); RecurrenceRule Until(int day) => new("daily", 1, new(2026, 6, 1), new(9, 0), zone.Id, new(2026, 6, day));
+    var id = await SaveEvent(a, Event(false, new(2026, 6, 1), new(9, 0), rule: Until(5), offset: 1440)); await store.RecordDueAsync(At(2, 9).ToUniversalTime(), ct); Equal(1, await Unread(a, At(2, 11)));
+    // By 11 AM the June 2 event is over, so only the reminder for June 3 is left.
+    await calendar.UpdateAsync(a, id, 1, Event(false, new(2026, 6, 1), new(9, 0), rule: Until(3), offset: 1440), ct); Equal(1, await Unread(a, At(2, 11)));
+    await calendar.UpdateAsync(a, id, 2, Event(false, new(2026, 6, 1), new(9, 0), rule: Until(2), offset: 1440), ct); Equal(0, await Unread(a, At(2, 11)));
+});
+
 await Check("old reminders are deleted and do not return", async () =>
 {
     var a = await Member("a@example.test"); await Task_(a, await List(a, false), At(2, 9)); await Pass(At(2, 9));

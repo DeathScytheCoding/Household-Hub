@@ -40,7 +40,7 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
     private const string Current = $"""
         r.remind_at>=date_trunc('minute',COALESCE(t.reminders_from,e.reminders_from,n.reminders_from)) AND (
             (t.id IS NOT NULL AND u.remind_tasks AND t.notifications_enabled AND o.state='pending' AND r.recipient_id={TaskRecipient})
-            OR (e.id IS NOT NULL AND u.remind_calendar AND e.reminder_offset_minutes IS NOT NULL AND (e.is_shared OR e.owner_id=u.id) AND r.stale_at>@now
+            OR (e.id IS NOT NULL AND u.remind_calendar AND e.reminder_offset_minutes IS NOT NULL AND (e.is_shared OR e.owner_id=u.id) AND r.stale_at>@now AND (e.until_date IS NULL OR r.item_date<=e.until_date)
                 AND NOT EXISTS(SELECT 1 FROM householdhub.calendar_event_skips k WHERE k.event_id=e.id AND k.occurrence_date=r.item_date))
             OR (n.id IS NOT NULL AND u.remind_routines AND n.reminder_time IS NOT NULL AND n.owner_id=u.id AND r.stale_at>@now AND {RoutineUnfinished}))
         """;
@@ -219,11 +219,14 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
     public async Task SaveSettingsAsync(Guid member, ReminderSettings s, CancellationToken ct)
     {
         await using var c = await OpenAsync(ct);
-        // Turning a kind back on starts from now instead of sending what was missed while it was off.
+        // Turning a kind back on starts from now instead of sending what was missed while it was off,
+        // and turning it off dismisses what is still waiting, so that cannot return either.
         await using var q = Command(c, """
             UPDATE householdhub.users SET remind_tasks=@tasks,remind_calendar=@calendar,remind_routines=@routines,quiet_hours_start=@start::time,quiet_hours_end=@end::time,
                 reminders_from=CASE WHEN (@tasks AND NOT remind_tasks) OR (@calendar AND NOT remind_calendar) OR (@routines AND NOT remind_routines) THEN now() ELSE reminders_from END
-            WHERE id=@member AND removed_at IS NULL
+            WHERE id=@member AND removed_at IS NULL;
+            UPDATE householdhub.reminders SET read_at=now() WHERE recipient_id=@member AND read_at IS NULL
+                AND ((task_id IS NOT NULL AND NOT @tasks) OR (event_id IS NOT NULL AND NOT @calendar) OR (routine_id IS NOT NULL AND NOT @routines))
             """, ("member", member), ("tasks", s.Tasks), ("calendar", s.Calendar), ("routines", s.Routines), ("start", s.QuietStart), ("end", s.QuietEnd));
         await q.ExecuteNonQueryAsync(ct);
     }
