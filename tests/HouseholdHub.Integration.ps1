@@ -478,6 +478,58 @@ try {
         }
         $again = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/setup' -Headers $formHeaders -Fields @{ csrf='first-run-form-token-v1'; email='second@example.test'; password='another-secure-test-passphrase' }
         if ($again.StatusCode -ne 404) { throw 'First-run setup remained available after administrator creation.' }
+        $authStage = 'safe error pages'
+        $guardToken = [regex]::Match([string]$newLogin.Headers['Set-Cookie'], 'householdhub_session=([0-9a-f]{64})').Groups[1].Value
+        $guardHeaders = $formHeaders + @{ Cookie="householdhub_session=$guardToken" }
+        $guardForm = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/lists/new' -Headers @{ Cookie="householdhub_session=$guardToken" }
+        $guardCsrf = [regex]::Match($guardForm.Content, "action='/lists'><input type='hidden' name='csrf' value='([0-9a-f]{64})'").Groups[1].Value
+        if ($guardForm.Headers['Permissions-Policy'] -notmatch 'camera=\(\)' -or $guardForm.Headers['Cache-Control'] -notmatch 'private') { throw 'Pages omitted a security or caching header.' }
+        $missing = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/no-such-page' -SkipHttpErrorCheck
+        if ($missing.StatusCode -ne 404 -or $missing.Content -notmatch '<h1>Page not found</h1>' -or -not $missing.Headers['Content-Security-Policy']) { throw 'A missing page did not show the error page.' }
+        $badList = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/lists' -Headers $guardHeaders -Fields @{ csrf=$guardCsrf; name='' }
+        if ($badList.StatusCode -ne 400 -or $badList.Content -notmatch '<p>Invalid list details\.</p>') { throw 'A rejected form did not show its reason on the error page.' }
+        foreach ($name in @("nul$([char]0)name", "line`nname")) {
+            $badName = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/lists' -Headers $guardHeaders -Fields @{ csrf=$guardCsrf; name=$name }
+            if ($badName.StatusCode -ne 400) { throw "A list name with control characters returned HTTP $($badName.StatusCode)." }
+        }
+        $badQuery = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/pages?q=a%00b' -Headers @{ Cookie="householdhub_session=$guardToken" } -SkipHttpErrorCheck
+        if ($badQuery.StatusCode -ne 400) { throw 'A search with a NUL character was not rejected.' }
+        $jsonPost = Invoke-WebRequest -Method Post -Uri 'http://127.0.0.1:8081/lists' -Headers $guardHeaders -ContentType 'application/json' -Body '{}' -SkipHttpErrorCheck
+        if ($jsonPost.StatusCode -ne 415) { throw 'A JSON body was accepted by a form route.' }
+        $largePost = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/lists' -Headers $guardHeaders -Fields @{ csrf=$guardCsrf; name='Large'; description=('x' * 20000) }
+        if ($largePost.StatusCode -ne 413 -or $largePost.Content -notmatch 'larger than Household Hub accepts') { throw 'An oversized form did not show the size error.' }
+        docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -c 'ALTER TABLE householdhub.task_lists RENAME TO task_lists_hidden' | Out-Null
+        try { $broken = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/lists' -Headers @{ Cookie="householdhub_session=$guardToken" } -SkipHttpErrorCheck }
+        finally { docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -c 'ALTER TABLE householdhub.task_lists_hidden RENAME TO task_lists' | Out-Null }
+        $brokenReference = [regex]::Match($broken.Content, 'server log: <code>([^<]+)</code>').Groups[1].Value
+        if ($broken.StatusCode -ne 500 -or -not $brokenReference -or $broken.Content -match 'task_lists|Npgsql|42P01| at ' -or -not $broken.Headers['Content-Security-Policy']) { throw 'An unexpected error exposed details or omitted its reference.' }
+        if ((docker logs $appId 2>&1 | Out-String) -notmatch [regex]::Escape($brokenReference)) { throw 'The error reference was missing from the server log.' }
+
+        $authStage = 'activity log'
+        $auditEvents = @(docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc 'SELECT DISTINCT event FROM householdhub.audit_events')
+        foreach ($expected in @('setup.completed','login.succeeded','login.failed','logout','password.changed','invite.created','invite.revoked','invite.claimed','invite.claim_failed','account.removed','account.restored','account.purged')) {
+            if ($auditEvents -notcontains $expected) { throw "The activity log omitted $expected." }
+        }
+        $activity = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/admin/activity' -Headers @{ Cookie="householdhub_session=$guardToken" }
+        if ($activity.StatusCode -ne 200 -or $activity.Content -notmatch 'Signed in' -or $activity.Content -notmatch 'Older activity|audit-log') { throw 'The administrator activity page failed.' }
+        $anonymousActivity = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/admin/activity' -SkipHttpErrorCheck
+        if ($anonymousActivity.StatusCode -ne 404) { throw 'The activity page was visible without signing in.' }
+        $retentionCsrf = [regex]::Match($activity.Content, "action='/admin/activity/retention'><input type='hidden' name='csrf' value='([0-9a-f]{64})'").Groups[1].Value
+        $shortRetention = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/activity/retention' -Headers $guardHeaders -Fields @{ csrf=$retentionCsrf; days='1' }
+        $newRetention = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/activity/retention' -Headers $guardHeaders -Fields @{ csrf=$retentionCsrf; days='60' }
+        if ($shortRetention.StatusCode -ne 400 -or $newRetention.StatusCode -ne 302) { throw 'Activity retention limits were not enforced.' }
+        $auditGrants = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT has_table_privilege('householdhub_app','householdhub.audit_events','UPDATE') OR has_table_privilege('householdhub_app','householdhub.audit_events','DELETE') OR has_table_privilege('householdhub_app','householdhub.audit_events','TRUNCATE') OR has_column_privilege('householdhub_app','householdhub.audit_events','occurred_at','INSERT')"
+        if ($auditGrants.Trim() -ne 'f') { throw 'The app database role can alter activity history.' }
+        $auditPurge = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -qAtc "INSERT INTO householdhub.audit_events(event,occurred_at) VALUES('test.old',now()-interval '61 days'),('test.kept',now()-interval '59 days'); SET ROLE householdhub_app; SELECT householdhub.purge_audit_events(); RESET ROLE; SELECT string_agg(event,',') FROM householdhub.audit_events WHERE event LIKE 'test.%'"
+        if ($LASTEXITCODE -ne 0 -or ($auditPurge | Out-String).Trim() -ne 'test.kept') { throw "Activity cleanup did not follow the retention setting: $auditPurge" }
+
+        $authStage = 'sign-in rate limit'
+        $limited = $null
+        for ($attempt = 0; $attempt -lt 21; $attempt++) {
+            $limited = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/invite/claim' -Headers $formHeaders -Fields @{ csrf='first-run-form-token-v1'; code='none'; password='a-member-secure-passphrase-with-15-chars' }
+            if ($limited.StatusCode -eq 429) { break }
+        }
+        if ($limited.StatusCode -ne 429 -or $limited.Headers['Retry-After'] -ne '60' -or $limited.Content -notmatch 'Too many requests') { throw "Repeated attempts were not limited (HTTP $($limited.StatusCode))." }
         $authStage = 'revoke all own sessions'
         $selfTokenMatch = [regex]::Match([string]$newLogin.Headers['Set-Cookie'], 'householdhub_session=([0-9a-f]{64})')
         if (-not $selfTokenMatch.Success) { throw 'Could not prepare self-revocation check.' }

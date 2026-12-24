@@ -27,6 +27,7 @@ Require(noProxyOptions.KnownProxies.Count == 0 && noProxyOptions.KnownIPNetworks
 Console.WriteLine("PASS: administrator, standard-user, ownership, shared-resource, and anonymous authorization checks.");
 Console.WriteLine("PASS: forwarded client metadata is consumed only from configured proxy addresses and networks.");
 PageMarkupChecks.Run();
+RequestGuardChecks.Run();
 
 static void Require(bool condition, string check)
 {
