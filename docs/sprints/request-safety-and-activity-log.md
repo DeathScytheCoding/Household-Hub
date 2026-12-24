@@ -6,8 +6,8 @@ Backlog item SEC-06.
 
 - **Activity log.** Administrators can open **Household accounts → View sign-in and administrator activity**. It records first-time setup, sign-ins and failures, sign-outs, password changes, invitations, account removal, restoration and deletion, settings changes, administrator recovery on the server, and standard members trying administrator pages.
 - **Error pages.** Every error without its own page gets a plain one with the reason. Unexpected errors show a reference that matches the server log; the exception itself is only logged. A database outage returns 503.
-- **Form checks.** Forms must be URL-encoded, may not repeat a field, and may not contain NUL characters. Names, titles, and categories must be one line without control characters. Due dates must fall between 2000 and 2199, because a repeating task creates an occurrence for every missed date.
-- **Rate limits.** Each client address gets 1,200 page views and 240 changes a minute across the app. Sign-in, setup, invitation, password, and account removal routes keep their limit of 10 a minute. Limited requests now return 429 instead of 503. IPv6 addresses in one /64 share a limit. Health checks are exempt.
+- **Form checks.** Forms must be URL-encoded, except file uploads, which have their own checks. They may not repeat a field, and may not contain NUL characters. Names, titles, and categories must be one line without control characters. Due dates must fall between 2000 and 2199, because a repeating task creates an occurrence for every missed date.
+- **Rate limits.** Each client address gets 1,200 page views and 240 changes a minute across the app, including at most 30 file uploads. Sign-in, setup, invitation, password, and account removal routes keep their limit of 10 a minute. Limited requests now return 429 instead of 503. IPv6 addresses in one /64 share a limit. Health checks are exempt.
 - **Headers.** Added `Permissions-Policy`, cross-origin opener and resource policies, `private, no-cache` on pages, and a 30-day `Strict-Transport-Security` over HTTPS.
 
 ## Rules

@@ -44,7 +44,7 @@ public sealed class AuthStore(string? connectionString)
         try
         {
             await using var c = await OpenAsync(ct);
-            await using var cmd = new NpgsqlCommand("SELECT to_regclass('householdhub.users') IS NOT NULL AND to_regclass('householdhub.sessions') IS NOT NULL AND to_regclass('householdhub.task_lists') IS NOT NULL AND to_regclass('householdhub.task_occurrences') IS NOT NULL AND to_regclass('householdhub.task_occurrence_events') IS NOT NULL AND to_regclass('householdhub.knowledge_pages') IS NOT NULL AND to_regclass('householdhub.knowledge_page_links') IS NOT NULL AND to_regclass('householdhub.task_page_links') IS NOT NULL AND to_regclass('householdhub.audit_events') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='task_recurrences' AND column_name='sequence_offset')", c);
+            await using var cmd = new NpgsqlCommand("SELECT to_regclass('householdhub.users') IS NOT NULL AND to_regclass('householdhub.sessions') IS NOT NULL AND to_regclass('householdhub.task_lists') IS NOT NULL AND to_regclass('householdhub.task_occurrences') IS NOT NULL AND to_regclass('householdhub.task_occurrence_events') IS NOT NULL AND to_regclass('householdhub.knowledge_pages') IS NOT NULL AND to_regclass('householdhub.knowledge_page_links') IS NOT NULL AND to_regclass('householdhub.task_page_links') IS NOT NULL AND to_regclass('householdhub.page_files') IS NOT NULL AND to_regclass('householdhub.audit_events') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='task_recurrences' AND column_name='sequence_offset')", c);
             return (bool)(await cmd.ExecuteScalarAsync(ct) ?? false);
         }
         catch (PostgresException) { return false; }
@@ -377,14 +377,14 @@ public sealed class AuthStore(string? connectionString)
     public static void ClearCookie(HttpContext context) => context.Response.Cookies.Delete(CookieName, new CookieOptions { HttpOnly = true, Secure = SecureCookie(context), SameSite = SameSiteMode.Strict, Path = "/" });
 }
 
-public sealed class AccountPurgeService(AuthStore store,ILogger<AccountPurgeService> logger):BackgroundService
+public sealed class AccountPurgeService(AuthStore store,PageFileStore files,ILogger<AccountPurgeService> logger):BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer=new PeriodicTimer(TimeSpan.FromMinutes(5));
         while(await timer.WaitForNextTickAsync(stoppingToken))
         {
-            try { await store.PurgeExpiredAccountsAsync(stoppingToken); }
+            try { await store.PurgeExpiredAccountsAsync(stoppingToken); await files.DeleteQueuedAsync(stoppingToken); }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
             catch(Exception ex) { logger.LogError(ex,"Expired account cleanup failed."); }
         }

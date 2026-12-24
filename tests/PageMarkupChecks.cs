@@ -15,8 +15,14 @@ public static class PageMarkupChecks
             Require(!PageMarkup.ToHtml($"[x]({address})").Contains("<a", StringComparison.Ordinal), $"unsafe link address {address} is not rendered");
         Require(!PageMarkup.ToHtml("[x](https://example.test/'onmouseover='alert(1))").Contains("'onmouseover", StringComparison.Ordinal), "link addresses cannot break out of the attribute");
 
+        var image = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        string? Url(Guid id) => id == image ? "/i" : null;
+        Require(PageMarkup.ToHtml($"![A 'b' <c>](file:{image})", Url) == "<p><img src='/i' alt='A &#39;b&#39; &lt;c&gt;' loading='lazy'></p>", "page images are shown with an encoded description");
+        Require(PageMarkup.ToHtml($"![Gone](file:{Guid.Empty})", Url) == "<p><em>Image not available: Gone</em></p>", "images from elsewhere are not shown");
+        Require(!PageMarkup.ToHtml("![x](https://example.test/a.png)", Url).Contains("<img", StringComparison.Ordinal), "outside images are not loaded");
+
         var timer = System.Diagnostics.Stopwatch.StartNew();
-        foreach (var unit in new[] { "*", "**a", "[", "[a](", "`", "> ", "- ", "https://", "](", "*a ", "1. " }) PageMarkup.ToHtml(string.Concat(Enumerable.Repeat(unit, 50_000 / unit.Length)));
+        foreach (var unit in new[] { "*", "**a", "[", "[a](", "`", "> ", "- ", "https://", "](", "*a ", "1. ", "![", "![a](file:" }) PageMarkup.ToHtml(string.Concat(Enumerable.Repeat(unit, 50_000 / unit.Length)));
         Require(timer.Elapsed < TimeSpan.FromSeconds(10), $"repeated marks render quickly (took {timer.Elapsed})");
         Console.WriteLine($"PASS: page formatting, HTML encoding, link safety, and worst-case rendering ({timer.ElapsedMilliseconds} ms).");
     }

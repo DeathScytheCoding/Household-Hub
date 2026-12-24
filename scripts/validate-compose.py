@@ -50,6 +50,10 @@ def main() -> int:
             for volume in db.get("volumes", [])
         ),
     }
+    checks["only the app mounts the page files volume"] = [
+        name for name, service in services.items()
+        if any(v.get("type") == "volume" and v.get("source") == "page_files" for v in service.get("volumes", []))
+    ] == ["app"]
     dockerfile = open("Dockerfile", encoding="utf-8").read()
     checks["runtime image switches to non-root app user"] = "USER app" in dockerfile
     failed = [name for name, passed in checks.items() if not passed]

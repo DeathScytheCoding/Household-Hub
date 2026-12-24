@@ -4,6 +4,7 @@
 .vscode/
 secrets/
 backups/
+HouseholdHub/App_Data/
 .env
 .nuget/
 .tmp/
