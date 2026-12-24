@@ -100,6 +100,7 @@ public static class KnowledgePages
                 PageFileResult.TooLarge => await ViewAsync(ctx, session, id, store, files, "That file is larger than 10 MB. Choose a smaller one.", 413, ct),
                 PageFileResult.StorageFull => await ViewAsync(ctx, session, id, store, files, "The household's 2 GB of file space is full. Remove files you no longer need, then try again.", 507, ct),
                 PageFileResult.Empty => await ViewAsync(ctx, session, id, store, files, "Choose a file that is not empty.", 400, ct),
+                PageFileResult.Damaged => await ViewAsync(ctx, session, id, store, files, "That image looks damaged, so it was not saved. Open it on your device, save a new copy, then upload the copy.", 400, ct),
                 _ => await ViewAsync(ctx, session, id, store, files, "Choose a JPEG, PNG, WebP, or GIF image, or a PDF. Other types are not accepted, even if they are renamed.", 415, ct)
             };
         }).WithMetadata(new RequestSizeLimitAttribute(MaxFileRequest));

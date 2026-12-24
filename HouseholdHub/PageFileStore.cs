@@ -4,7 +4,7 @@ public sealed record PageFile(Guid Id, string Name, string ContentType, long Siz
 {
     public bool IsImage => PageFileType.IsImage(ContentType);
 }
-public enum PageFileResult { Saved, NotFound, TooLarge, Empty, UnsupportedType, StorageFull }
+public enum PageFileResult { Saved, NotFound, TooLarge, Empty, UnsupportedType, Damaged, StorageFull }
 
 /// <summary>Keeps page file contents in one folder and their details in the database. A file is visible exactly when its page is.</summary>
 public sealed class PageFileStore(string? connectionString, string folder, ILogger<PageFileStore> logger)
@@ -59,6 +59,7 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
         Directory.CreateDirectory(Incoming);
         var id = Guid.NewGuid();
         var temporary = Path.Combine(Incoming, id.ToString("N"));
+        var cleaned = temporary + ".cleaned";
         var final = PathFor(id);
         var committed = false;
         try
@@ -84,6 +85,18 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
                 }
                 output.Flush(flushToDisk: true);
             }
+            var ready = temporary;
+            if (PageFileType.IsImage(contentType))
+            {
+                // Photos can hold the place they were taken, which anyone who opens the page could read.
+                await using var input = new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.None, 81920);
+                await using var output = new FileStream(cleaned, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920);
+                if (!ImageMetadata.TryRemove(contentType, input, output)) return PageFileResult.Damaged;
+                output.Flush(flushToDisk: true);
+                size = output.Length;
+                if (size > MaxFile) return PageFileResult.TooLarge;
+                ready = cleaned;
+            }
             await using var c = await OpenAsync(ct);
             await using var tx = await c.BeginTransactionAsync(ct);
             // One upload at a time is counted, so two cannot both take the last of the space.
@@ -94,14 +107,16 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
                 ("id", id), ("page", page), ("name", PageFileType.CleanName(name, contentType)), ("type", contentType), ("size", size), ("user", s.UserId)))
                 if (await insert.ExecuteNonQueryAsync(ct) != 1) return PageFileResult.NotFound;
             // The row becomes visible only after its file is in place.
-            File.Move(temporary, final);
+            File.Move(ready, final);
             await tx.CommitAsync(CancellationToken.None);
             committed = true;
             return PageFileResult.Saved;
         }
         finally
         {
-            if (!committed) { File.Delete(temporary); File.Delete(final); }
+            File.Delete(temporary);
+            File.Delete(cleaned);
+            if (!committed) File.Delete(final);
         }
     }
 
