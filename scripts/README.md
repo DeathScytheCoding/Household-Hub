@@ -14,7 +14,7 @@ This workflow runs from the host and adds no container or Compose service. It co
    python scripts/db_backup.py backup --recipient age1...
    ```
 
-   The default output is a timestamped `.dump.age` file in `backups/`, with the page files beside it in a matching `.files.tar.age` file. Supply `--output PATH` to choose another location for both. Keep the two together: restore looks for the second one by name. Copy both encrypted archives to separate, protected storage and apply an explicit retention policy; this script deliberately does not delete old backups or provide off-host storage.
+   The default output is a timestamped `.dump.age` file in `backups/`, with the page files beside it in a matching `.files.tar.age` file. Supply `--output PATH` to choose another location for both. Keep the two together: restore looks for the second one by name. The app can keep running: contents of files removed during a backup are deleted after it finishes. Copy both encrypted archives to separate, protected storage and apply an explicit retention policy; this script deliberately does not delete old backups or provide off-host storage.
 
 3. For restore, stop the application to prevent writes, leave the database running, then decrypt and restore using the protected identity. The explicit confirmation flag is required because restore replaces matching database contents and all page files:
 

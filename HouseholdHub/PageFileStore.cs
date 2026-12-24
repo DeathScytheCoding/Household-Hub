@@ -12,6 +12,8 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
     public const long MaxFile = 10 * 1024 * 1024;
     public const long MaxTotal = 2L * 1024 * 1024 * 1024;
     private const long QuotaLock = 728104237;
+    // scripts/db_backup.py holds this lock while it copies the database and then the files.
+    private const long CleanupLock = 728104238;
     private string Incoming => Path.Combine(folder, "incoming");
 
     // Files are named only by a server-generated id, so no uploaded name reaches the file system.
@@ -116,16 +118,21 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
         try
         {
             await using var c = await OpenAsync(ct);
+            await using var tx = await c.BeginTransactionAsync(ct);
+            // During a backup, leave files queued so the copy still has every file the database copy names.
+            await using (var gate = Command(c, "SELECT pg_try_advisory_xact_lock_shared(@lock)", tx, ("lock", CleanupLock)))
+                if (await gate.ExecuteScalarAsync(ct) is not true) return;
             var ids = new List<Guid>();
-            await using (var q = Command(c, "SELECT id FROM householdhub.page_file_deletions", null))
+            await using (var q = Command(c, "SELECT id FROM householdhub.page_file_deletions", tx))
             await using (var r = await q.ExecuteReaderAsync(ct))
                 while (await r.ReadAsync(ct)) ids.Add(r.GetGuid(0));
             foreach (var id in ids)
             {
                 if (Directory.Exists(folder)) File.Delete(PathFor(id));
-                await using var done = Command(c, "DELETE FROM householdhub.page_file_deletions WHERE id=@id", null, ("id", id));
+                await using var done = Command(c, "DELETE FROM householdhub.page_file_deletions WHERE id=@id", tx, ("id", id));
                 await done.ExecuteNonQueryAsync(ct);
             }
+            await tx.CommitAsync(ct);
             // An upload cut off by a restart leaves a partial file behind.
             if (Directory.Exists(Incoming))
                 foreach (var partial in Directory.EnumerateFiles(Incoming).Where(path => File.GetLastWriteTimeUtc(path) < DateTime.UtcNow.AddDays(-1))) File.Delete(partial);

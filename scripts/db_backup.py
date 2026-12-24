@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 from pathlib import Path
 import shutil
@@ -16,6 +17,8 @@ COMPOSE = ["docker", "compose", "-f", str(ROOT / "compose.yaml")]
 DATABASE = "householdhub"
 PAGE_FILES = "/data/page-files"
 STAGED = f"{PAGE_FILES}/.restore"
+# PageFileStore skips deleting file contents while this lock is held.
+CLEANUP_LOCK = 728104238
 
 
 def files_archive(archive: Path) -> Path:
@@ -36,6 +39,29 @@ def app_command(*command: str) -> list[str]:
 def require_command(name: str) -> None:
     if shutil.which(name) is None:
         raise SystemExit(f"Required command not found on PATH: {name}")
+
+
+@contextlib.contextmanager
+def hold_page_file_cleanup():
+    """Keep removed files on disk until both archives are written."""
+    session = subprocess.Popen(
+        COMPOSE + ["exec", "-T", "db", "psql", "-qAt", "-v", "ON_ERROR_STOP=1", "-U", "householdhub", "-d", DATABASE],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        session.stdin.write(f"SELECT pg_advisory_lock({CLEANUP_LOCK});\n\\echo held\n")
+        session.stdin.flush()
+        if not any(line.strip() == "held" for line in iter(session.stdout.readline, "")):
+            raise SystemExit("Backup failed (could not pause page file cleanup).")
+        yield
+        if session.poll() is not None:
+            raise SystemExit("Backup failed (the pause on page file cleanup ended early).")
+    finally:
+        # Ending the session releases the lock.
+        with contextlib.suppress(OSError):
+            session.stdin.close()
+        session.wait()
+        session.stdout.close()
 
 
 def encrypt_output(command: list[str], recipient: str, output: Path, accepted: tuple[int, ...] = (0,)) -> None:
@@ -89,19 +115,21 @@ def backup(recipient: str, output: Path) -> None:
         if path.exists():
             raise SystemExit(f"Refusing to overwrite existing backup: {path}")
 
-    encrypt_output(
-        COMPOSE + ["exec", "-T", "db", "pg_dump", "-Fc", "-U", "householdhub", "-d", DATABASE],
-        recipient, output,
-    )
-    # Files are copied after the database, so every page saved in the dump finds its files unless a
-    # member deleted one in between. tar reports such a deletion with exit status 1.
     try:
-        encrypt_output(
-            app_command("tar", "-C", PAGE_FILES, "--exclude=./incoming", "--exclude=./.restore", "-cf", "-", "."),
-            recipient, files_output, accepted=(0, 1),
-        )
+        with hold_page_file_cleanup():
+            encrypt_output(
+                COMPOSE + ["exec", "-T", "db", "pg_dump", "-Fc", "-U", "householdhub", "-d", DATABASE],
+                recipient, output,
+            )
+            # Files are copied after the database, so an upload in between is only an unused extra.
+            # tar exits with status 1 when such an upload changes the folder while it is read.
+            encrypt_output(
+                app_command("tar", "-C", PAGE_FILES, "--exclude=./incoming", "--exclude=./.restore", "-cf", "-", "."),
+                recipient, files_output, accepted=(0, 1),
+            )
     except BaseException:
         output.unlink(missing_ok=True)
+        files_output.unlink(missing_ok=True)
         raise
     print(f"Encrypted backup written: {output} and {files_output}")
 

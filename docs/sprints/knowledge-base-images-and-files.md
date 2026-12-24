@@ -7,7 +7,7 @@ Backlog item P1-07, second slice. It builds on [Knowledge Base Pages and Links](
 - **Storage:** file contents live in a separate folder, the `page_files` volume, not in the database. Chosen by the product owner on 2026-12-24.
 - **Limits:** 10 MB per file and 2 GB for the household.
 - **Types:** JPEG, PNG, WebP, GIF, and PDF, recognized from the file's leading bytes. SVG and HTML are refused.
-- **Backups:** `scripts/db_backup.py` backs up and restores the database and the folder together, as two encrypted archives with matching names.
+- **Backups:** `scripts/db_backup.py` backs up and restores the database and the folder together, as two encrypted archives with matching names. File cleanup pauses while a backup runs, so both archives match.
 - **Deletion:** removing a file, deleting its page, or purging its owner's account deletes the contents. Older backups still hold them.
 - **Scanning:** none for now. A scanner needs more memory than the rest of the app.
 

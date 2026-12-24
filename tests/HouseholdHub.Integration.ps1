@@ -409,8 +409,16 @@ try {
         $largestId = Get-PageFileId 'largest.pdf'
         $deniedRemove = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/files/$privatePdfId/remove" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; confirm='yes' }
         $wasStored = (Test-StoredFile $largestId) -and (Test-StoredFile $privatePdfId)
+        # A backup holds this lock. Removing a file then must keep its contents until a later cleanup.
+        $smallId = Get-PageFileId 'small.png'
+        docker compose @composeArgs exec -d db psql -U householdhub -d householdhub -c 'SELECT pg_advisory_lock(728104238), pg_sleep(5)'
+        $lockSql = "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objid=728104238 AND mode='ExclusiveLock' AND granted"
+        for ($try = 0; $try -lt 20 -and (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc $lockSql).Trim() -ne '1'; $try++) { Start-Sleep -Milliseconds 100 }
+        $removedDuringBackup = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/files/$smallId/remove" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; confirm='yes' }
+        if ($removedDuringBackup.StatusCode -ne 302 -or -not (Test-StoredFile $smallId)) { throw 'A file removed during a backup did not keep its contents.' }
+        for ($try = 0; $try -lt 40 -and (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc $lockSql).Trim() -ne '0'; $try++) { Start-Sleep -Milliseconds 250 }
         $removedFile = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/files/$largestId/remove" -Headers $memberHeaders -Fields @{ csrf=$memberPageCsrf; confirm='yes' }
-        if ($deniedRemove.StatusCode -ne 404 -or $removedFile.StatusCode -ne 302 -or -not $wasStored -or (Test-StoredFile $largestId) -or -not (Test-StoredFile $privatePdfId)) { throw 'Removing a file did not follow page access or left its contents behind.' }
+        if ($deniedRemove.StatusCode -ne 404 -or $removedFile.StatusCode -ne 302 -or -not $wasStored -or (Test-StoredFile $largestId) -or (Test-StoredFile $smallId) -or -not (Test-StoredFile $privatePdfId)) { throw 'Removing a file did not follow page access or left its contents behind.' }
         $leftovers = docker exec $appId sh -c 'ls /data/page-files/incoming | wc -l'
         if ($leftovers.Trim() -ne '0') { throw 'Refused uploads left partial files behind.' }
         $unconfirmedDelete = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/delete" -Headers $adminHeaders -Fields @{ csrf=$adminPageCsrf }
