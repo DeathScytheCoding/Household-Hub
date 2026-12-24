@@ -195,7 +195,7 @@ def main() -> int:
     owner, stranger, administrator = new_person("standard"), new_person("standard"), new_person("administrator")
     theirs, own, admins = new_records(), new_records(), new_records()
     psql("BEGIN;" + seed(owner, theirs) + seed(stranger, own) + seed(administrator, admins) + "COMMIT;")
-    for records in (theirs, own):
+    for records in (theirs, own, admins):
         subprocess.run([*COMPOSE, "exec", "-T", "app", "sh", "-c", f"printf '%%PDF-1.4x' > /data/page-files/{records['file'].replace('-', '')}"], check=True)
     before = snapshot(theirs)
     failures, checks = [], 0
