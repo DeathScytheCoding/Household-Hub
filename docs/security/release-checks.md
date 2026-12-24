@@ -22,7 +22,7 @@ This covers the list in section 13 of [SECURITY-SPEC.md](../../SECURITY-SPEC.md)
 | Parts list and build record | CycloneDX lists for both images, and `build-record.json` with the commit, image ids, and base image digests. Kept for 90 days as the `build-record` artifact. |
 | Backup and restore | `tests/BackupRestore.Integration.py`, including the restore drill |
 
-The page scan opens every page while signed in and inspects the responses. Before a release that changes sign-in, access rules, or file handling, also start the workflow by hand with **attack_scan** on. It sends attack requests to the disposable copy.
+The page scan opens every page while signed in and inspects the responses. Before a release that changes sign-in, access rules, or file handling, also start the workflow by hand with **attack_scan** on. It sends attack requests to the disposable copy. The app's own rate limits refuse many of them, so for a deeper scan, raise the limits in `RequestGuards.cs` on a throwaway copy first.
 
 ## A version must not be deployed when
 
