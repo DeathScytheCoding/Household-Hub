@@ -59,7 +59,7 @@ jobs:
 
       - name: Create temporary Compose secret for validation
         run: |
-          mkdir -p secrets
+          mkdir -p -m 700 secrets
           printf 'ci-only-secret' > secrets/db_password.txt
           printf 'ci-only-app-secret' > secrets/db_app_password.txt
 
@@ -180,7 +180,14 @@ jobs:
         run: python tests/BackupRestore.Integration.py
 
       - name: Scan every page
-        run: python tests/PageScan.Integration.py ${{ inputs.attack_scan && '--attack' || '' }}
+        env:
+          ATTACK_SCAN: ${{ inputs.attack_scan }}
+        run: |
+          if [ "$ATTACK_SCAN" = true ]; then
+            python tests/PageScan.Integration.py --attack
+          else
+            python tests/PageScan.Integration.py
+          fi
 
       - name: Keep the page scan report
         if: always()

@@ -159,7 +159,8 @@ def check_deployment(lan: list[tuple[str, int]], development: bool) -> None:
         for gateway in gateways:
             answers = {port: probe_from(info, gateway, port) for port in HOST_PORTS}
             reached = [str(port) for port, result in answers.items() if result == "open"]
-            check(f"{name} cannot reach server ports {', '.join(map(str, HOST_PORTS))} on {gateway}", not reached, f"open: {', '.join(reached)}")
+            # A development computer often runs SSH without a firewall for containers.
+            record("PASS" if not reached else "REVIEW" if development else "FAIL", f"{name} cannot reach server ports {', '.join(map(str, HOST_PORTS))} on {gateway}", f"open: {', '.join(reached)}" if reached else "")
         if not development:
             must_block(f"{name} cannot reach a cloud metadata service", probe_from(info, "169.254.169.254", 80))
         for host, port in lan:
@@ -239,6 +240,8 @@ def check_public(host: str) -> None:
             check(f"TLS {name} is refused", not accepted)
 
     def get(path: str) -> tuple[int, dict[str, str], str]:
+        # The default context above checks the certificate and host name.
+        # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
         return fetch(http.client.HTTPSConnection(host, 443, timeout=8, context=context), path)
 
     status, headers, body = get("/login")
@@ -274,7 +277,7 @@ def main() -> int:
     inside.add_argument("--lan", type=target, action="append", default=[], metavar="ADDRESS:PORT", help="a home network device that is on, such as the router's web page. Repeat for more")
     outside = commands.add_parser("public", help="check the public address, from outside the home network")
     outside.add_argument("host", type=public_host, metavar="URL")
-    inside.add_argument("--development", action="store_true", help="for the development stack: allow its local port, and skip the reverse proxy and metadata checks")
+    inside.add_argument("--development", action="store_true", help="for the development stack: allow its local port, skip the reverse proxy and metadata checks, and only report open server ports")
     for command in (inside, outside):
         command.add_argument("--report", type=Path, help="also write the results to this Markdown file, as a record")
     args = parser.parse_args()

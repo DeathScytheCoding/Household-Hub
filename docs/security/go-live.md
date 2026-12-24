@@ -31,7 +31,7 @@ Run commands from the repository folder. Python 3.11 or newer, Docker, and `age`
 
 - [ ] Fix every `FAIL`. Read each `REVIEW` and decide whether it is acceptable.
 
-The app container needs firewall rules on the server, because it shares a network with the reverse proxy and that network has a way out. Block the app's address from `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and `169.254.0.0/16`, except its own two Docker networks. Allow HTTPS to the internet only if you use push reminders. On Linux, forwarded container traffic is filtered in the `DOCKER-USER` chain, not by ordinary host rules. Restart Docker once and run the check again, because rules can be lost then.
+The app container needs firewall rules on the server, because it shares a network with the reverse proxy and that network has a way out. Block the app's address from `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and `169.254.0.0/16`, except its own two Docker networks. Allow HTTPS to the internet only if you use push reminders. On Linux, forwarded container traffic is filtered in the `DOCKER-USER` chain, not by ordinary host rules. The server's own ports are the other way round: containers reach SSH and other services on the server unless its ordinary incoming rules block both Docker networks. Restart Docker once and run the check again, because rules can be lost then.
 
 ## 3. Test from another device at home
 
