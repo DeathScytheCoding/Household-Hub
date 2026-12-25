@@ -2,13 +2,13 @@
 
 | Field | Value |
 | --- | --- |
-| Status | In review |
+| Status | Ready to merge |
 | Branch | `sprint/01-standards-migration`, cut from `main` at `a098a47` |
 | Planned | 2026-12-25 |
 | Approved | 2026-12-25 (D-001) |
-| Review passed | not yet |
+| Review passed | 2026-12-25 |
 | Version | no release (the version is set to 0.1.0 as the starting point) |
-| Points | planned 19 (capacity 20); completed: filled in at the review |
+| Points | planned 19 (capacity 20); completed: 19 |
 | Sprint goal | The project is planned, written, committed and released by dev-standards 1.3.1, and the app behaves exactly as before |
 | Traceability | None: this sprint changes how the project is run, not what the app does |
 | Carried in | none |
@@ -76,40 +76,40 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 ### B-001 Dev standards setup
 
-- [ ] `AGENTS.md` holds every FIXED section of the 1.3.1 template character for character, and no `{{PLACEHOLDER}}` remains
-- [ ] Its Project notes record the two exceptions the user approved: Claude merges a sprint PR after the user approves that merge, and Claude credits and the "Requested by" line are allowed
-- [ ] The commit hook rejects a badly formatted message and accepts a correct one, with or without the credit lines
-- [ ] `.gitmessage` and the old commit rules are gone; `.editorconfig`, `.gitattributes`, the PR template and the `.gitignore` additions are in place
+- [x] `AGENTS.md` holds every FIXED section of the 1.3.1 template character for character, and no `{{PLACEHOLDER}}` remains
+- [x] Its Project notes record the two exceptions the user approved: Claude merges a sprint PR after the user approves that merge, and Claude credits and the "Requested by" line are allowed
+- [x] The commit hook rejects a badly formatted message and accepts a correct one, with or without the credit lines
+- [x] `.gitmessage` and the old commit rules are gone; `.editorconfig`, `.gitattributes`, the PR template and the `.gitignore` additions are in place
 
 ### B-002 Project documents
 
-- [ ] Every item of the old `BACKLOG.md` is in `docs/scrum/BACKLOG.md` with its ID and full scope text, and on `KANBAN.md` exactly once
-- [ ] Every old planning file is at the place listed in this sprint's plan, moved with `git mv` before it is edited
-- [ ] `docs/SPEC.md` keeps the wording and section numbers of `MASTER-DESIGN-SPEC.md` and has the "How to use this document" section
-- [ ] No link in a tracked Markdown file points to a file that is missing
+- [x] Every item of the old `BACKLOG.md` is in `docs/scrum/BACKLOG.md` with its ID and full scope text, and on `KANBAN.md` exactly once
+- [x] Every old planning file is at the place listed in this sprint's plan, moved with `git mv` before it is edited
+- [x] `docs/SPEC.md` keeps the wording and section numbers of `MASTER-DESIGN-SPEC.md` and has the "How to use this document" section
+- [x] No link in a tracked Markdown file points to a file that is missing
 
 ### B-003 Formatter and linter setup
 
-- [ ] One documented command each formats and checks C#, Python, shell and PowerShell
-- [ ] The linters report nothing except formatting that B-004 fixes; every rule turned off has a written reason
-- [ ] `HouseholdHub.csproj` has `<Version>0.1.0</Version>`, warnings are errors, and the app builds
-- [ ] If S01-Q3 is approved, CI fails when a file is not formatted or a linter reports a problem
+- [x] One documented command each formats and checks C#, Python, shell and PowerShell
+- [x] The linters report nothing except formatting that B-004 fixes; every rule turned off has a written reason
+- [x] `HouseholdHub.csproj` has `<Version>0.1.0</Version>`, warnings are errors, and the app builds
+- [x] If S01-Q3 is approved, CI fails when a file is not formatted or a linter reports a problem
 
 ### B-004 Code formatting
 
-- [ ] Every format check passes
-- [ ] The commit contains formatting only, and the generated pages behave the same: the full test suite passes after it
-- [ ] SQL migrations are unchanged
+- [x] Every format check passes
+- [x] The commit contains formatting only, and the generated pages behave the same: the full test suite passes after it
+- [x] SQL migrations are unchanged
 
 ### B-005 README layout
 
-- [ ] The README has every section of the template, in order
-- [ ] All setup, upgrade, push, LAN, proxy and recovery instructions are still in the README or in a document it links to
+- [x] The README has every section of the template, in order
+- [x] All setup, upgrade, push, LAN, proxy and recovery instructions are still in the README or in a document it links to
 
 ### B-006 Changelog
 
-- [ ] `CHANGELOG.md` follows the template and says that changes before versioning started were not recorded by version
-- [ ] It has no version heading, because this sprint makes no release
+- [x] `CHANGELOG.md` follows the template and says that changes before versioning started were not recorded by version
+- [x] It has no version heading, because this sprint makes no release
 
 ## Risks and dependencies
 
@@ -151,28 +151,30 @@ One row per working session. Keep entries short and factual.
 | --- | --- | --- | --- | --- |
 | 2026-12-25 | Sprint planned | Waiting for approval | Plan approval | Not assessed |
 | 2026-12-25 | Plan approved | B-001 Dev standards setup | none | High |
+| 2026-12-25 | All six items built, reviewed and handed off | CI, then the user's approval to merge | Approval of the merge | High |
 
 ## Review
 
-- **Date:** YYYY-MM-DD
-- **Outcome:** Accepted / Accepted with items left to verify / Not accepted
+- **Date:** 2026-12-25
+- **Outcome:** Accepted
 
 | Check | Result | Notes |
 | --- | --- | --- |
-| Acceptance criteria, every item | | |
-| Test suite | | |
-| Formatter | | |
-| Linter | | |
-| Full diff read (style, debug code, secrets) | | |
-| Security audit | | |
-| Branch and commit rules | | |
-| README and docs up to date | | |
-| KANBAN.md matches reality | | |
-| Checks that could not run here | | listed as known issues |
+| Acceptance criteria, every item | Pass | The CI job itself first runs on the pull request |
+| Test suite | Pass | Authorization checks, 53 schedule tests, 11 Python tests, integration test, 272 route checks, 24 reminder checks, Portainer stack, backup and restore. The container images were stand-ins built from the same base images; CI builds the real ones |
+| Formatter | Pass | `python scripts/code_style.py check` |
+| Linter | Pass | The same command, and the .NET security build with no warnings |
+| Full diff read (style, debug code, secrets) | Pass | The formatting diff was compared by tool instead of by eye: the compiled code of all 2,055 app methods and all 1,696 text strings are identical to `main`; the operator PowerShell scripts have the same tokens; the Python scripts differ only in the edits listed in B-003. No secrets found by Gitleaks |
+| Security audit | Pass | No vulnerable packages |
+| Branch and commit rules | Pass | Every commit message passes the hook |
+| README and docs up to date | Pass | Every link in the Markdown files resolves |
+| KANBAN.md matches reality | Pass | Every backlog item is on the board exactly once |
+| Checks that could not run here | Left to CI | Semgrep, the page scan, image scans and the real image builds (K-001) |
 
 ### Problems found and fixed
 
-- none
+- the C# naming rule from the standards also wanted an underscore on constants, so rules for constants were added
+- formatting moved a published example key, which the secret scan then reported again; its new location is in `.gitleaksignore`
 
 ### Left for the user to verify
 
@@ -186,11 +188,12 @@ One row per working session. Keep entries short and factual.
 
 ### What worked
 
-- 
+- Trying the formatters on a scratch copy before planning gave realistic sizes and risks
+- Comparing the compiled app before and after proved that formatting changed nothing
 
 ### What did not work
 
-- 
+- The first format run left braces that needed a second pass, and the PowerShell formatter left spaces at line ends
 
 ### Improvement actions
 
@@ -198,8 +201,10 @@ Carried into the next sprint's plan.
 
 | Action | Owner | Due | Status |
 | --- | --- | --- | --- |
-| none | | | |
+| Suggest the constant naming rules and a PowerShell section for dev-standards | User | When convenient | Open |
 
 ### Added to LESSONS.md
 
-- none
+- how to prove that a formatting change is harmless
+- the C# formatter needs two passes
+- build warnings are errors, except security advisories

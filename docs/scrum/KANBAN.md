@@ -62,16 +62,10 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 
 | ID | Backlog item | Verification needed |
 | --- | --- | --- |
-| B-001 | Dev standards setup | Sprint 01: waiting for the sprint review |
 | SEC-01 | Hardened base deployment | **In progress** — repository controls and CI checks are implemented; off-host recovery exercise is deferred until after MVP |
 | SEC-02 | Target-host network checks | **In progress** — proxy, firewall, and egress checks reported verified; `scripts/security_check.py` now runs the network-isolation matrix and the public checks; running it on the real host is left |
 | SEC-03 | Off-host backup and restore exercise | **Ready for the operator** — off-site copy with checks and retention, restore drill, and key handling are scripted and tested in CI; setting them up and restoring a real off-site backup is left, after MVP at operator direction |
 | P1-10 | Notification platform support | **In progress** — push, per-member preferences, quiet hours, retries, and cleanup are implemented; the iPhone and Android device tests remain. See the [sprint record](../archive/sprints/reminders-and-notifications.md) |
-| B-002 | Project documents | Sprint 01: waiting for the sprint review |
-| B-003 | Formatter and linter setup | Sprint 01: waiting for the sprint review; the CI job runs on the pull request |
-| B-004 | Code formatting | Sprint 01: waiting for the sprint review |
-| B-005 | README layout | Sprint 01: waiting for the sprint review |
-| B-006 | Changelog | Sprint 01: waiting for the sprint review |
 
 ## Done
 
@@ -79,6 +73,12 @@ Passed verification. Newest first.
 
 | ID | Backlog item | Sprint / evidence |
 | --- | --- | --- |
+| B-006 | Changelog | Sprint 01 |
+| B-005 | README layout | Sprint 01 |
+| B-004 | Code formatting | Sprint 01 |
+| B-003 | Formatter and linter setup | Sprint 01 |
+| B-002 | Project documents | Sprint 01 |
+| B-001 | Dev standards setup | Sprint 01 |
 | SEC-04 | Administrator setup and sessions | **Done for MVP scope** — one-time admin setup, ASP.NET Identity password hashing, login/logout/password change, operator recovery procedure, secure server-side sessions, origin/CSRF checks, per-IP login throttling, and tests implemented; MFA is a possible future feature |
 | SEC-05 | Central authorization | **Done for current modules** — every route is tried as a visitor, another member, and an administrator in CI, and a new route fails CI until it is listed in `tests/RouteAccess.Integration.py` |
 | SEC-06 | Request safety and activity log | **Done for MVP scope** — security headers, plain error pages, form and query checks, app-wide and per-action rate limits, and an administrator activity log are implemented and tested; see the [sprint record](../archive/sprints/request-safety-and-activity-log.md) |

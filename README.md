@@ -66,7 +66,7 @@ Tasks, events, and routines can each have a reminder. Tasks and events are remin
 
 | Setting | Purpose |
 | --- | --- |
-| `HouseholdTimeZone` | The household's time zone. The default is `America/Indianapolis`. |
+| `HouseholdTimeZone` | App setting for the household's time zone. The default is `America/Indianapolis`. In the Portainer stack, set `TIME_ZONE`. |
 | `LAN_BIND_IP` | The address to use with `compose.lan.yaml`. See [Access from your home network](docs/self-hosting.md#access-from-your-home-network). |
 | `PROXY_NETWORK`, `PROXY_NETWORK_EXTERNAL` | The reverse proxy's Docker network. See [Reverse proxy deployment](docs/self-hosting.md#reverse-proxy-deployment). |
 | `TRUSTED_PROXY_IPS`, `TRUSTED_PROXY_CIDRS` | The reverse proxy's address or narrow network, required in production. |
