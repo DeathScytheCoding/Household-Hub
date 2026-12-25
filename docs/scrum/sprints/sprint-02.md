@@ -2,15 +2,15 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Ready to merge |
+| Status | In progress |
 | Branch | `sprint/02-image-publishing`, cut from `main` at `873b346` |
 | Planned | 2026-12-25 |
-| Approved | 2026-12-25, asked for directly by the user (D-014, D-016), changed the same day (D-017) |
-| Review passed | 2026-12-25 |
+| Approved | 2026-12-25, asked for directly by the user (D-014, D-016), changed the same day (D-017, then D-019) |
+| Review passed | not yet |
 | Version | no release |
 | Points | planned 2, changed to 3 (capacity 20); completed: 3 |
-| Sprint goal | Development builds become `nightly` images, and `latest` changes only when the user approves a release |
-| Traceability | D-017, D-018 |
+| Sprint goal | Development builds become `nightly` images, and `latest` changes only when the user approves the merge into `main` |
+| Traceability | D-019, D-020 |
 | Carried in | Retro action: suggest the constant naming rules and a PowerShell section for dev-standards (User, still open) |
 | Not in this sprint | The next patch; Dependabot pull requests 19 and 20 |
 
@@ -21,6 +21,9 @@ The user asked on 2026-12-25 that images change only when features are ready to 
 
 _Changed on 2026-12-25, before the merge: the user chose a `develop` branch with `nightly` images instead of publishing on request.
 B-017 replaces B-016. The sprint's pull request now goes into `develop`, which was created from `main` at `873b346`._
+
+_Changed again on 2026-12-25, before any merge: there is no `develop` branch. The sprint branch itself publishes `nightly`, and the pull
+request goes into `main` again (D-019)._
 
 ## Plan decisions for the user
 
@@ -48,19 +51,18 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 ### B-017 Nightly and stable image trains
 
-- [ ] A push to `develop` publishes both images as `nightly`, after every check passes, and never changes `latest`
+- [ ] A push to a sprint branch publishes both images as `nightly`, after every check passes, and never changes `latest`
 - [ ] `latest` changes only after a push to `main`
-- [x] Pull requests, sprint branches and the weekly run publish nothing
+- [ ] Pull requests, the weekly run and pushes that change only documents publish nothing
 - [x] A nightly stack runs beside the normal one with its own data, and the Portainer guide explains how
-- [x] The project notes describe the branches and releases
+- [ ] The project notes describe what each branch publishes
 
 ## Risks and dependencies
 
 | Risk or dependency | Effect | Plan |
 | --- | --- | --- |
-| Publishing runs only on `develop` and `main` | It cannot be tried before the merge | The merge of this sprint into `develop` is the test for `nightly`, and the next release for `latest` |
+| Merging this sprint publishes `latest` | The server gets the version from sprint 01 at its next update. The app behaves the same | Say so when asking for approval |
 | A nightly can change the database in ways that `latest` cannot undo | Switching a stack from `nightly` back to `latest` can break it | Run nightlies in a second stack with its own data |
-| `main` keeps its old rules and workflow until the next release | An agent that starts from `main` reads the old notes | Start from `develop`; nothing else is merged into `main` before the release |
 | No tag for a single commit | An older version cannot be chosen by its commit any more | Go back by building the older commit on the server |
 | New dependencies | none | |
 
