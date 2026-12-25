@@ -65,7 +65,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
-| B-001 | Dev standards setup | chore | 3 | `chore/dev-standards-setup` | filled in when the item reaches Verify |
+| B-001 | Dev standards setup | chore | 3 | `chore/dev-standards-setup` | FIXED sections compared with the template (10 of 10 identical); hook tried on 7 messages (3 accepted, 4 rejected, as intended) |
 | B-002 | Project documents | docs | 5 | `docs/project-documents` | filled in when the item reaches Verify |
 | B-003 | Formatter and linter setup | build | 5 | `build/formatter-and-linter-setup` | filled in when the item reaches Verify |
 | B-004 | Code formatting | style | 3 | `style/code-formatting` | filled in when the item reaches Verify |
