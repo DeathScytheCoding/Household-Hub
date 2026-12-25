@@ -1,0 +1,157 @@
+# Runs the published images without a copy of the repository. Paste it into Portainer as a stack.
+# See docs/portainer.md for the steps and the settings.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  # Creates the passwords and push key on the first start, then exits.
+  prepare-secrets:
+    image: ghcr.io/deathscythecoding/household-hub-postgres:${HUB_VERSION:-latest}
+    pull_policy: always
+    entrypoint: ["/usr/local/lib/household-hub/prepare-secrets.sh"]
+    restart: "no"
+    environment:
+      PUSH_CONTACT: ${PUSH_CONTACT:-}
+    volumes:
+      - database_secrets:/secrets/database
+      - app_secrets:/secrets/app
+    # Covers the image's own data folder, which would otherwise leave an unused volume behind.
+    tmpfs:
+      - /var/lib/postgresql
+    network_mode: none
+    logging: *logging
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 64m
+    cpus: 0.5
+
+  db:
+    image: ghcr.io/deathscythecoding/household-hub-postgres:${HUB_VERSION:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    depends_on:
+      prepare-secrets:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_DB: householdhub
+      POSTGRES_USER: householdhub
+      POSTGRES_PASSWORD_FILE: /secrets/database/db_password
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - database_secrets:/secrets/database:ro
+    networks:
+      - backend
+    logging: *logging
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      # Asks over the network, because the server that runs during the first start does not listen there.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U householdhub -d householdhub"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  # Applies new database changes on every deployment, then exits. The app starts only if this worked.
+  update-database:
+    image: ghcr.io/deathscythecoding/household-hub-postgres:${HUB_VERSION:-latest}
+    pull_policy: always
+    entrypoint: ["/usr/local/lib/household-hub/update-database.sh"]
+    user: postgres
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - database_secrets:/secrets/database:ro
+    # Covers the image's own data folder, which would otherwise leave an unused volume behind.
+    tmpfs:
+      - /var/lib/postgresql
+    networks:
+      - backend
+    logging: *logging
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 128m
+    cpus: 1.0
+
+  app:
+    image: ghcr.io/deathscythecoding/household-hub:${HUB_VERSION:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    depends_on:
+      update-database:
+        condition: service_completed_successfully
+    environment:
+      ConnectionStrings__Default: Host=db;Port=5432;Database=householdhub;Username=householdhub_app;Search Path=householdhub
+      DB_PASSWORD_FILE: /secrets/app/db_app_password
+      PushKeyFile: ${PUSH_CONTACT:+/secrets/app/push_key}
+      PageFilesPath: /data/page-files
+      HouseholdTimeZone: ${TIME_ZONE:-America/Indianapolis}
+      AllowInsecureHttp: ${ALLOW_INSECURE_HTTP:-false}
+      # Without these, every visitor behind a reverse proxy counts as one for the sign-in limits.
+      RequireTrustedProxy: "false"
+      TrustedProxyIps: ${TRUSTED_PROXY_IPS:-}
+      TrustedProxyCidrs: ${TRUSTED_PROXY_CIDRS:-}
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${PORT:-8081}:8080"
+    volumes:
+      - page_files:/data/page-files
+      - app_secrets:/secrets/app:ro
+    networks:
+      - frontend
+      - backend
+    logging: *logging
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "dotnet", "HouseholdHub.dll", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  postgres_data:
+  page_files:
+  database_secrets:
+  app_secrets:
+
+networks:
+  frontend:
+  backend:
+    internal: true

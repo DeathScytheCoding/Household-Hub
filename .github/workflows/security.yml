@@ -210,3 +210,65 @@ jobs:
       - name: Stop Compose stack
         if: always()
         run: docker compose -f compose.yaml -f compose.dev.yaml down -v
+
+      - name: Check the Portainer stack
+        run: python tests/PortainerStack.Integration.py
+
+  publish:
+    # Only main is published, and only after every check above has passed for the same commit.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [static-analysis, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # A second merge waits, so that two runs never move the latest tags at the same time.
+    concurrency:
+      group: publish-images
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SOURCE_REVISION: ${{ github.sha }}
+      APP_IMAGE: ghcr.io/deathscythecoding/household-hub
+      DATABASE_IMAGE: ghcr.io/deathscythecoding/household-hub-postgres
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the application image
+        run: docker build --build-arg SOURCE_REVISION --tag "$APP_IMAGE:$SOURCE_REVISION" .
+
+      - name: Build the PostgreSQL image
+        run: docker build --build-arg SOURCE_REVISION --tag "$DATABASE_IMAGE:$SOURCE_REVISION" --file Dockerfile.postgres .
+
+      - name: Sign in to the GitHub container registry
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
+
+      - name: Publish this version
+        run: |
+          docker push "$DATABASE_IMAGE:$SOURCE_REVISION"
+          docker push "$APP_IMAGE:$SOURCE_REVISION"
+
+      - name: Make it the latest version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # An older run that finishes late must not replace a newer version.
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$newest" != "$SOURCE_REVISION" ]; then
+            echo "main has moved on to $newest, so the latest tags stay as they are."
+            exit 0
+          fi
+          for image in "$DATABASE_IMAGE" "$APP_IMAGE"; do
+            docker tag "$image:$SOURCE_REVISION" "$image:latest"
+            docker push "$image:latest"
+          done
+
+      - name: Sign out of the registry
+        if: always()
+        run: docker logout ghcr.io

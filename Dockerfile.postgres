@@ -15,6 +15,11 @@ RUN apt-get update \
         zstd=1.5.7+dfsg-1+deb13u1 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=gosu-build /gosu /usr/local/bin/gosu
+# deploy/portainer.yaml has no copy of the repository, so its set-up steps run from this image.
+# The mode also applies to the folders that COPY creates, so it has to let the postgres user in.
+COPY --chmod=0755 scripts/postgres-init/10-create-runtime-role.sql /usr/local/share/household-hub/runtime-role.sql
+COPY --chmod=0755 scripts/migrations/ /usr/local/share/household-hub/migrations/
+COPY --chmod=0755 scripts/container/ /usr/local/lib/household-hub/
 ARG SOURCE_REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/DeathScytheCoding/Personal-Tracker" \
       org.opencontainers.image.revision="${SOURCE_REVISION}"

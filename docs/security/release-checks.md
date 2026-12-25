@@ -9,6 +9,7 @@ This covers the list in section 13 of [SECURITY-SPEC.md](../../SECURITY-SPEC.md)
 | Required check | Where it runs in the workflow |
 |---|---|
 | Automated application tests | `tests/HouseholdHub.Integration.ps1`, authorization and schedule checks, and `test_*.py` |
+| Portainer stack | `tests/PortainerStack.Integration.py` |
 | Static analysis | .NET security rules (`-p:SecurityAnalysis=true`) and Semgrep. Any finding fails the build. |
 | Dependency vulnerabilities | Trivy scan of the repository |
 | Container image vulnerabilities | Trivy scans of the app and database images |
@@ -41,7 +42,7 @@ Write down who approved it, why, and when to look again. An exception without a 
 
 ## Limits
 
-- **Images are built on the server.** They come from the reviewed commit and pinned base images, but they are not the same files that CI scanned. The build record shows what CI built. To scan the server's own images, run `trivy image household-hub-app`.
+- **Published images are built again after the checks.** The images in the GitHub container registry, and images built on a server, come from the reviewed commit and pinned base images, but they are not the same files that CI scanned. The build record shows what CI built. To scan the server's own images, run `trivy image household-hub-app`.
 - **Build records are not signed.** GitHub signs them only for public repositories and Enterprise plans.
 - **`main` is not protected by GitHub.** Private repositories need a paid plan for that, so checking that the workflow passed is a manual step.
 - **Trivy skips vulnerabilities that have no fix yet.** The build would otherwise fail with nothing to do about it.
