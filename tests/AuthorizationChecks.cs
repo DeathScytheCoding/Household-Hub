@@ -26,7 +26,10 @@ var noProxyOptions = new ForwardedHeadersOptions();
 TrustedProxySettings.Parse(null, null).Configure(noProxyOptions);
 Require(noProxyOptions.KnownProxies.Count == 0 && noProxyOptions.KnownIPNetworks.Count == 0, "unconfigured forwarding trusts no proxy");
 foreach (var wide in new[] { "0.0.0.0/0", "10.0.0.0/8", "::/0", "192.0.2.0/24,0.0.0.0/1" })
+{
     Require(Rejects(() => TrustedProxySettings.Parse(null, wide)), $"the proxy range {wide} is too wide to trust");
+}
+
 Require(TrustedProxySettings.Parse(null, "172.16.0.0/12,fd00:1:2::/64").Networks.Count == 2, "ordinary Docker ranges are accepted");
 var setupLog = new RecordingLogger();
 var setupCode = new SetupCode(setupLog);
@@ -54,7 +57,10 @@ static bool Rejects(Action action)
 
 static void Require(bool condition, string check)
 {
-    if (!condition) throw new InvalidOperationException($"Authorization check failed: {check}.");
+    if (!condition)
+    {
+        throw new InvalidOperationException($"Authorization check failed: {check}.");
+    }
 }
 
 internal sealed class RecordingLogger : ILogger<SetupCode>

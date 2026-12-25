@@ -1,9 +1,9 @@
 import contextlib
 import io
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -29,7 +29,8 @@ class OffsiteBackupTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.local, self.away = Path(temporary.name) / "local", Path(temporary.name) / "away"
-        self.local.mkdir(); self.away.mkdir()
+        self.local.mkdir()
+        self.away.mkdir()
 
     def run_backup(self, same_disk=True):
         with patch.object(offsite_backup.db_backup, "backup", fake_backup), contextlib.redirect_stdout(io.StringIO()):
@@ -65,9 +66,15 @@ class OffsiteBackupTests(unittest.TestCase):
         self.assertEqual(offsite_backup.keep(stamps, 0, 0, 0), {"20261228T030000Z"})
 
     def test_pruning_leaves_other_files_and_unfinished_backups(self):
-        write_backup(self.away, "20250101T000000Z"); write_backup(self.away, "20260101T000000Z")
+        write_backup(self.away, "20250101T000000Z")
+        write_backup(self.away, "20260101T000000Z")
         unfinished = self.away / "household-hub-20240101T000000Z.dump.age"
-        others = [self.away / "photo.jpg", self.away / "household-hub-20250101T000000Z.dump.age.old", self.away / "my-household-hub-20250101T000000Z.sha256", unfinished]
+        others = [
+            self.away / "photo.jpg",
+            self.away / "household-hub-20250101T000000Z.dump.age.old",
+            self.away / "my-household-hub-20250101T000000Z.sha256",
+            unfinished,
+        ]
         for path in others:
             path.write_bytes(b"keep")
         self.assertEqual(offsite_backup.prune(self.away, 1, 1, 1), ["20250101T000000Z"])

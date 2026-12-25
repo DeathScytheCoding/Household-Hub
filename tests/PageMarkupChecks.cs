@@ -12,7 +12,10 @@ public static class PageMarkupChecks
 
         Same("<script>alert(1)</script>", "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>", "HTML is encoded");
         foreach (var address in new[] { "javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,x", "/admin/accounts", "//example.test" })
+        {
             Require(!PageMarkup.ToHtml($"[x]({address})").Contains("<a", StringComparison.Ordinal), $"unsafe link address {address} is not rendered");
+        }
+
         Require(!PageMarkup.ToHtml("[x](https://example.test/'onmouseover='alert(1))").Contains("'onmouseover", StringComparison.Ordinal), "link addresses cannot break out of the attribute");
 
         var image = Guid.Parse("11111111-2222-3333-4444-555555555555");
@@ -22,7 +25,11 @@ public static class PageMarkupChecks
         Require(!PageMarkup.ToHtml("![x](https://example.test/a.png)", Url).Contains("<img", StringComparison.Ordinal), "outside images are not loaded");
 
         var timer = System.Diagnostics.Stopwatch.StartNew();
-        foreach (var unit in new[] { "*", "**a", "[", "[a](", "`", "> ", "- ", "https://", "](", "*a ", "1. ", "![", "![a](file:" }) PageMarkup.ToHtml(string.Concat(Enumerable.Repeat(unit, 50_000 / unit.Length)));
+        foreach (var unit in new[] { "*", "**a", "[", "[a](", "`", "> ", "- ", "https://", "](", "*a ", "1. ", "![", "![a](file:" })
+        {
+            PageMarkup.ToHtml(string.Concat(Enumerable.Repeat(unit, 50_000 / unit.Length)));
+        }
+
         Require(timer.Elapsed < TimeSpan.FromSeconds(10), $"repeated marks render quickly (took {timer.Elapsed})");
         Console.WriteLine($"PASS: page formatting, HTML encoding, link safety, and worst-case rendering ({timer.ElapsedMilliseconds} ms).");
     }
@@ -35,6 +42,9 @@ public static class PageMarkupChecks
 
     private static void Require(bool condition, string check)
     {
-        if (!condition) throw new InvalidOperationException($"Page markup check failed: {check}.");
+        if (!condition)
+        {
+            throw new InvalidOperationException($"Page markup check failed: {check}.");
+        }
     }
 }

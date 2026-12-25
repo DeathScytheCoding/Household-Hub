@@ -21,11 +21,15 @@ DateTimeOffset At(int day, int hour, int minute = 0) => new(2026, 6, day, hour, 
 async Task<object?> Sql(string sql, params object[] values)
 {
     await using var q = db.CreateCommand(sql);
-    foreach (var value in values) q.Parameters.Add(new() { Value = value });
+    foreach (var value in values)
+    {
+        q.Parameters.Add(new() { Value = value });
+    }
+
     return await q.ExecuteScalarAsync();
 }
 async Task<long> Count(string sql, params object[] values) => Convert.ToInt64(await Sql(sql, values));
-void Equal<T>(T expected, T actual) { if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new Exception($"{name}: expected {expected}, got {actual}"); }
+void Equal<T>(T expected, T actual) { if (!EqualityComparer<T>.Default.Equals(expected, actual)) { throw new Exception($"{name}: expected {expected}, got {actual}"); } }
 async Task<AuthSession> Member(string email)
 {
     var id = (Guid)(await Sql("INSERT INTO householdhub.users(id,email,email_normalized,password_hash,role,reminders_from) VALUES(gen_random_uuid(),$1,upper($1),'x','standard','2026-01-01') RETURNING id", email))!;
@@ -35,7 +39,11 @@ async Task<Guid> List(AuthSession s, bool shared) => (Guid)(await Sql("INSERT IN
 async Task<Guid> Task_(AuthSession s, Guid list, DateTimeOffset due, bool timed = true, int offset = 0, Guid? assignee = null, TimeOnly? time = null)
 {
     // A due time of midnight means the task has only a date.
-    if (!timed) due = new DateTimeOffset(due.Date, due.Offset);
+    if (!timed)
+    {
+        due = new DateTimeOffset(due.Date, due.Offset);
+    }
+
     var id = (await auth.CreateTaskAsync(s, list, "Secret title", "", due.ToUniversalTime(), 2, assignee, true, offset, time, ct))!.Value;
     await auth.SeedOneTimeOccurrenceAsync(s, list, id, due.ToUniversalTime(), zone, ct);
     await Sql("UPDATE householdhub.tasks SET reminders_from='2026-01-01' WHERE id=$1", id);
@@ -140,7 +148,11 @@ await Check("each missed date of a repeating task is recorded, but shown and pus
 {
     var a = await Member("a@example.test"); var list = await List(a, false); await Device(a, "a", At(1, 0));
     var task = (await auth.CreateTaskAsync(a, list, "Daily", "", null, 2, null, true, 0, null, ct))!.Value;
-    for (var day = 1; day <= 4; day++) await Sql("INSERT INTO householdhub.task_occurrences(id,task_id,sequence_no,scheduled_local_date,scheduled_local_time,time_zone_id,due_at) VALUES(gen_random_uuid(),$1,$2,$3,'09:00',$4,$5)", task, (long)day, new DateOnly(2026, 6, day), zone.Id, At(day, 9).UtcDateTime);
+    for (var day = 1; day <= 4; day++)
+    {
+        await Sql("INSERT INTO householdhub.task_occurrences(id,task_id,sequence_no,scheduled_local_date,scheduled_local_time,time_zone_id,due_at) VALUES(gen_random_uuid(),$1,$2,$3,'09:00',$4,$5)", task, (long)day, new DateOnly(2026, 6, day), zone.Id, At(day, 9).UtcDateTime);
+    }
+
     await Sql("UPDATE householdhub.tasks SET reminders_from='2026-01-01' WHERE id=$1", task);
     // The app was off until June 4. All four are recorded, but only the last day's are recent enough to push.
     await Pass(At(4, 9, 30)); Equal(4L, await Recorded(a)); Equal(1, await Unread(a, At(4, 9, 30))); Equal(1, service.Sent.Count); Equal("Task reminder", service.Sent[0].Title);
@@ -177,7 +189,10 @@ await Check("a send interrupted by a restart frees itself", async () =>
 await Check("repeated failures wait longer, and an unreachable service gives up after a day", async () =>
 {
     var a = await Member("a@example.test"); var list = await List(a, false); await Task_(a, list, At(2, 9)); await Device(a, "a", At(1, 0)); service.Mode = "503";
-    for (var now = At(2, 9); now < At(2, 13); now = now.AddMinutes(1)) await Pass(now);
+    for (var now = At(2, 9); now < At(2, 13); now = now.AddMinutes(1))
+    {
+        await Pass(now);
+    }
     // 0, 1, 3, 7, 15, 31, 63, 123, and 183 minutes after the reminder.
     Equal(9, service.Tried.Count);
     await Pass(At(3, 8)); var tried = service.Tried.Count; await Pass(At(3, 10)); Equal(tried, service.Tried.Count); Equal(1, await Unread(a, At(3, 10)));
@@ -232,7 +247,13 @@ await Check("repeating events remind on each date except removed ones", async ()
     var a = await Member("a@example.test"); var daily = new RecurrenceRule("daily", 1, new(2026, 6, 1), new(9, 0), zone.Id, new(2026, 6, 5));
     var id = await SaveEvent(a, Event(false, new(2026, 6, 1), new(9, 0), rule: daily, offset: 1440)); await calendar.SkipAsync(a, id, new(2026, 6, 4), ct);
     var dates = new List<string>();
-    for (var day = 1; day <= 6; day++) { await Pass(At(day, 9)); dates.AddRange((await store.UnreadAsync(a.UserId, At(day, 9).ToUniversalTime(), ct)).Select(r => r.ItemDate.Day.ToString())); foreach (var r in await store.UnreadAsync(a.UserId, At(day, 9).ToUniversalTime(), ct)) await store.MarkReadAsync(a.UserId, r.Id, ct); }
+    for (var day = 1; day <= 6; day++)
+    {
+        await Pass(At(day, 9)); dates.AddRange((await store.UnreadAsync(a.UserId, At(day, 9).ToUniversalTime(), ct)).Select(r => r.ItemDate.Day.ToString())); foreach (var r in await store.UnreadAsync(a.UserId, At(day, 9).ToUniversalTime(), ct))
+        {
+            await store.MarkReadAsync(a.UserId, r.Id, ct);
+        }
+    }
     Equal("2,3,5", string.Join(",", dates));
 });
 
@@ -306,7 +327,7 @@ internal sealed record SentPush(string Title, string Body, string Url, string Ra
 /// <summary>Answers like a push service, and opens each message with the device's own keys as a browser would.</summary>
 internal sealed class PushService : HttpMessageHandler
 {
-    private readonly Lock gate = new();
+    private readonly Lock _gate = new();
     public string Mode { get; set; } = "";
     public List<SentPush> Sent { get; } = [];
     /// <summary>The topic of every attempt. Retries of one reminder must share it.</summary>
@@ -316,14 +337,30 @@ internal sealed class PushService : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        lock (gate) Tried.Add(request.Headers.GetValues("Topic").Single());
-        if (Mode == "hang") await Task.Delay(TimeSpan.FromSeconds(30), ct);
-        if (Mode.Length > 0) return new((HttpStatusCode)int.Parse(Mode));
+        lock (_gate)
+        {
+            Tried.Add(request.Headers.GetValues("Topic").Single());
+        }
+
+        if (Mode == "hang")
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), ct);
+        }
+
+        if (Mode.Length > 0)
+        {
+            return new((HttpStatusCode)int.Parse(Mode));
+        }
+
         var (key, secret) = Devices[request.RequestUri!.AbsoluteUri];
         var raw = Open(await request.Content!.ReadAsByteArrayAsync(ct), key, secret);
         using var message = JsonDocument.Parse(raw);
         string Text(string name) => message.RootElement.GetProperty(name).GetString()!;
-        lock (gate) Sent.Add(new(Text("title"), Text("body"), Text("url"), raw));
+        lock (_gate)
+        {
+            Sent.Add(new(Text("title"), Text("body"), Text("url"), raw));
+        }
+
         return new(HttpStatusCode.Created);
     }
 

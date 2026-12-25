@@ -7,7 +7,7 @@ Run commands from the repository folder. Python 3.11 or newer, Docker, and `age`
 ## 1. Deploy the reviewed version
 
 - [ ] Check out `main`, and confirm that **Security checks** passed for that commit on GitHub.
-- [ ] Set `TRUSTED_PROXY_IPS` to the reverse proxy container's fixed address and `PROXY_NETWORK` to its network, as described in the [README](../../README.md#reverse-proxy-deployment). Do not use the development or LAN overlay.
+- [ ] Set `TRUSTED_PROXY_IPS` to the reverse proxy container's fixed address and `PROXY_NETWORK` to its network, as described in the [Reverse proxy deployment](../self-hosting.md#reverse-proxy-deployment). Do not use the development or LAN overlay.
 - [ ] On Linux, run `chmod 700 secrets`.
 - [ ] Build, update the database, and start:
 
@@ -65,7 +65,7 @@ The app container needs firewall rules on the server, because it shares a networ
 ## 6. Approve
 
 - [ ] Read the newest security review, currently [24 December 2026](review-2026-12-24.md). Confirm that nothing critical or high is open, and that you accept the listed risks and the lack of an independent penetration test.
-- [ ] Record the results below, and update SEC-02, SEC-03, and SEC-08 in the [backlog](../../BACKLOG.md).
+- [ ] Record the results below, and update SEC-02, SEC-03, and SEC-08 in the [board](../scrum/KANBAN.md).
 
 | Date | Version (commit) | Deployment check | Public check | Restore drill | Approved by |
 |---|---|---|---|---|---|

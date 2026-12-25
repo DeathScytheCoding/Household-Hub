@@ -6,6 +6,9 @@ secrets/
 backups/
 HouseholdHub/App_Data/
 .env
+.env.*
+!.env.example
+.venv/
 .nuget/
 .tmp/
 __pycache__/

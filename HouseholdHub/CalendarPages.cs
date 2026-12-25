@@ -19,7 +19,11 @@ public static class CalendarPages
         app.MapGet("/calendar", async (HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>
         {
             var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
-            if (session is null) return KnowledgePages.SignIn(ctx);
+            if (session is null)
+            {
+                return KnowledgePages.SignIn(ctx);
+            }
+
             var today = Today(zone);
             var day = Day(ctx.Request.Query["day"]);
             var month = DateOnly.TryParseExact(ctx.Request.Query["month"], "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) && parsed >= Earliest && parsed <= Latest ? parsed : FirstOfMonth(day ?? today);
@@ -37,7 +41,11 @@ public static class CalendarPages
         app.MapGet("/calendar/upcoming", async (HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>
         {
             var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
-            if (session is null) return KnowledgePages.SignIn(ctx);
+            if (session is null)
+            {
+                return KnowledgePages.SignIn(ctx);
+            }
+
             var today = Today(zone); var from = Day(ctx.Request.Query["from"]) ?? today; var to = from.AddDays(UpcomingDays - 1);
             return html(ctx, "Calendar", ListView(Occurrences(await store.EventsAsync(session, from, to, ct), from, to, zone), from, to, today), nav: "calendar", session: session);
         });
@@ -45,18 +53,34 @@ public static class CalendarPages
         app.MapGet("/calendar/new", async (HttpContext ctx, AuthStore auth, CancellationToken ct) =>
         {
             var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
-            if (session is null) return KnowledgePages.SignIn(ctx);
+            if (session is null)
+            {
+                return KnowledgePages.SignIn(ctx);
+            }
+
             return html(ctx, "New event", Editor(ctx, session, null, new("", "", "", false, false, Iso(Day(ctx.Request.Query["date"]) ?? Today(zone)), "", "", ""), true, zone, repeatFields), nav: "calendar", session: session);
         });
 
         app.MapPost("/calendar", async (HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>
         {
             var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
-            if (session is null) return KnowledgePages.SignIn(ctx);
+            if (session is null)
+            {
+                return KnowledgePages.SignIn(ctx);
+            }
+
             var form = await ctx.Request.ReadFormAsync(ct);
-            if (!validCsrf(form, session)) return Results.BadRequest("Invalid request.");
+            if (!validCsrf(form, session))
+            {
+                return Results.BadRequest("Invalid request.");
+            }
+
             var draft = ReadDraft(form); var (details, problem) = Parse(draft, zone);
-            if (details is null) return html(ctx, "New event", Editor(ctx, session, null, draft, true, zone, repeatFields, problem), 400, "calendar", session);
+            if (details is null)
+            {
+                return html(ctx, "New event", Editor(ctx, session, null, draft, true, zone, repeatFields, problem), 400, "calendar", session);
+            }
+
             var id = await store.CreateAsync(session, details, ct);
             return id is null ? Results.NotFound() : Results.Redirect($"/calendar/{id}");
         }).WithMetadata(new RequestSizeLimitAttribute(MaxEventRequest));
@@ -64,8 +88,16 @@ public static class CalendarPages
         app.MapGet("/calendar/{id:guid}", async (Guid id, HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>
         {
             var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
-            if (session is null) return KnowledgePages.SignIn(ctx);
-            if (await store.EventAsync(session, id, ct) is not { } item) return Results.NotFound();
+            if (session is null)
+            {
+                return KnowledgePages.SignIn(ctx);
+            }
+
+            if (await store.EventAsync(session, id, ct) is not { } item)
+            {
+                return Results.NotFound();
+            }
+
             var today = Today(zone);
             var occurrence = Day(ctx.Request.Query["date"]) is { } date ? CalendarSchedule.On(item, date, zone) : null;
             var upcoming = occurrence is null ? CalendarSchedule.From(item, today, zone).FirstOrDefault() : null;
@@ -78,8 +110,16 @@ public static class CalendarPages
         app.MapGet("/calendar/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>
         {
             var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
-            if (session is null) return KnowledgePages.SignIn(ctx);
-            if (await store.EventAsync(session, id, ct) is not { } item) return Results.NotFound();
+            if (session is null)
+            {
+                return KnowledgePages.SignIn(ctx);
+            }
+
+            if (await store.EventAsync(session, id, ct) is not { } item)
+            {
+                return Results.NotFound();
+            }
+
             var draft = new Draft(item.Title, item.Location, item.Notes, item.IsShared, item.AllDay, Iso(item.StartDate), Clock(item.StartTime), item.EndDate == item.StartDate ? "" : Iso(item.EndDate), Clock(item.EndTime),
                 item.Frequency, item.Interval.ToString(CultureInfo.InvariantCulture), item.UntilDate is { } until ? Iso(until) : "", item.Version,
                 item.ReminderOffset?.ToString(CultureInfo.InvariantCulture) ?? "none", Clock(item.ReminderTime));
@@ -89,18 +129,37 @@ public static class CalendarPages
         app.MapPost("/calendar/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>
         {
             var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
-            if (session is null) return KnowledgePages.SignIn(ctx);
+            if (session is null)
+            {
+                return KnowledgePages.SignIn(ctx);
+            }
+
             var form = await ctx.Request.ReadFormAsync(ct);
-            if (!validCsrf(form, session) || !int.TryParse(form["version"], NumberStyles.None, CultureInfo.InvariantCulture, out var version)) return Results.BadRequest("Invalid request.");
-            if (await store.EventAsync(session, id, ct) is not { } item) return Results.NotFound();
+            if (!validCsrf(form, session) || !int.TryParse(form["version"], NumberStyles.None, CultureInfo.InvariantCulture, out var version))
+            {
+                return Results.BadRequest("Invalid request.");
+            }
+
+            if (await store.EventAsync(session, id, ct) is not { } item)
+            {
+                return Results.NotFound();
+            }
             // An event keeps the time zone it was entered in, even if the household's setting changes later.
             var eventZone = TimeZoneInfo.FindSystemTimeZoneById(item.TimeZoneId);
             var draft = ReadDraft(form) with { Version = version }; var (details, problem) = Parse(draft, eventZone); var status = 400;
             if (details is not null)
             {
                 var result = await store.UpdateAsync(session, id, version, details, ct);
-                if (result == EventSaveResult.Saved) return Results.Redirect($"/calendar/{id}");
-                if (result == EventSaveResult.NotFound || await store.EventAsync(session, id, ct) is not { } latest) return Results.NotFound();
+                if (result == EventSaveResult.Saved)
+                {
+                    return Results.Redirect($"/calendar/{id}");
+                }
+
+                if (result == EventSaveResult.NotFound || await store.EventAsync(session, id, ct) is not { } latest)
+                {
+                    return Results.NotFound();
+                }
+
                 problem = "This event changed while you were editing, so your version below is not saved yet. Open the event in another tab to compare. Saving again replaces the newer version.";
                 draft = draft with { Version = latest.Version }; status = 409;
             }
@@ -112,7 +171,11 @@ public static class CalendarPages
         app.MapPost("/calendar/{id:guid}/skip", (Guid id, HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>
             ChangeAsync(ctx, auth, validCsrf, $"/calendar/{id}", async (session, form) =>
             {
-                if (Day(form["date"]) is not { } date) return null;
+                if (Day(form["date"]) is not { } date)
+                {
+                    return null;
+                }
+
                 return await store.EventAsync(session, id, ct) is { } item && CalendarSchedule.IsScheduled(item, date) && await store.SkipAsync(session, id, date, ct);
             }, ct));
         app.MapPost("/calendar/{id:guid}/unskip", (Guid id, HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>
@@ -127,9 +190,17 @@ public static class CalendarPages
     private static async Task<IResult> ChangeAsync(HttpContext ctx, AuthStore auth, Func<IFormCollection, AuthSession, bool> validCsrf, string returnTo, Func<AuthSession, IFormCollection, Task<bool?>> change, CancellationToken ct)
     {
         var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
-        if (session is null) return KnowledgePages.SignIn(ctx);
+        if (session is null)
+        {
+            return KnowledgePages.SignIn(ctx);
+        }
+
         var form = await ctx.Request.ReadFormAsync(ct);
-        if (!validCsrf(form, session)) return Results.BadRequest("Invalid request.");
+        if (!validCsrf(form, session))
+        {
+            return Results.BadRequest("Invalid request.");
+        }
+
         return await change(session, form) switch { true => Results.Redirect(returnTo), false => Results.NotFound(), _ => Results.BadRequest("Invalid request.") };
     }
 
@@ -141,10 +212,22 @@ public static class CalendarPages
         var current = all.Where(o => o.FirstDay <= today).ToList();
         // A daily event would otherwise fill the list, so each event appears once.
         var next = all.Where(o => o.FirstDay > today && current.All(c => c.Event.Id != o.Event.Id)).DistinctBy(o => o.Event.Id).Take(5).ToList();
-        if (current.Count + next.Count == 0) return "";
+        if (current.Count + next.Count == 0)
+        {
+            return "";
+        }
+
         var body = "<section class='agenda'><div class='agenda-head'><h2>Calendar</h2><a href='/calendar'>Open calendar</a></div>";
-        if (current.Count > 0) body += $"<h3>Today</h3><ul class='event-list'>{string.Concat(current.Select(o => EventRow(o, DayTime(o, today))))}</ul>";
-        if (next.Count > 0) body += $"<h3>Coming up</h3><ul class='event-list'>{string.Concat(next.Select(o => EventRow(o, $"{Text(o.FirstDay, "ddd, MMM d")} · {DayTime(o, o.FirstDay)}")))}</ul>";
+        if (current.Count > 0)
+        {
+            body += $"<h3>Today</h3><ul class='event-list'>{string.Concat(current.Select(o => EventRow(o, DayTime(o, today))))}</ul>";
+        }
+
+        if (next.Count > 0)
+        {
+            body += $"<h3>Coming up</h3><ul class='event-list'>{string.Concat(next.Select(o => EventRow(o, $"{Text(o.FirstDay, "ddd, MMM d")} · {DayTime(o, o.FirstDay)}")))}</ul>";
+        }
+
         return body + "</section>";
     }
 
@@ -173,7 +256,11 @@ public static class CalendarPages
         for (var day = gridStart; day <= gridEnd; day = day.AddDays(1))
         {
             var events = OnDay(occurrences, day);
-            if (day.DayOfWeek == DayOfWeek.Sunday) body += "<tr>";
+            if (day.DayOfWeek == DayOfWeek.Sunday)
+            {
+                body += "<tr>";
+            }
+
             var classes = (day.Month == month.Month ? "" : " other") + (day == today ? " today" : "") + (day == selected ? " selected" : "");
             body += $"<td class='day{classes}'><a class='day-number' href='/calendar?month={Text(month, "yyyy-MM")}&amp;day={Iso(day)}#day' aria-label='{Text(day, "dddd, MMMM d")}{(day == today ? ", today" : "")}, {Count(events.Count)}'{(day == selected ? " aria-current='date'" : "")}>{day.Day}</a>";
             if (events.Count > 0)
@@ -181,7 +268,11 @@ public static class CalendarPages
                 // Phones show the marks and open the day below. Wider screens show the titles.
                 body += $"<span class='day-marks' aria-hidden='true'>{string.Concat(events.Take(3).Select(o => $"<i class='{Kind(o.Event)}'></i>"))}</span><ul class='day-events'>";
                 body += string.Concat(events.Take(events.Count > 3 ? 2 : 3).Select(o => $"<li><a class='chip {Kind(o.Event)}' href='{Url(o)}'>{(o.Start is { } start && o.FirstDay == day ? $"<span>{ShortTime(start)}</span> " : "")}{E(o.Event.Title)}</a></li>"));
-                if (events.Count > 3) body += $"<li class='more' aria-hidden='true'>{events.Count - 2} more</li>";
+                if (events.Count > 3)
+                {
+                    body += $"<li class='more' aria-hidden='true'>{events.Count - 2} more</li>";
+                }
+
                 body += "</ul>";
             }
             body += "</td>" + (day.DayOfWeek == DayOfWeek.Saturday ? "</tr>" : "");
@@ -196,10 +287,16 @@ public static class CalendarPages
     {
         string RangeLink(DateOnly target, string text) => target < Earliest || target > Latest ? "" : $"<a class='secondary-button' href='/calendar/upcoming?from={Iso(target)}'>{text}</a>";
         var body = Header(false, from) + $"<div class='calendar-nav'><h2>{Text(from, from.Year == to.Year ? "MMM d" : "MMM d, yyyy")} to {Text(to, "MMM d, yyyy")}</h2><div>{RangeLink(from.AddDays(-UpcomingDays), "Earlier")}<a class='secondary-button' href='/calendar/upcoming'>Today</a>{RangeLink(from.AddDays(UpcomingDays), "Later")}</div></div>";
-        if (occurrences.Count == 0) return body + "<section class='next'><h2>No events in these 30 days</h2><p>Add appointments, trips, birthdays, or anything else your household should remember.</p></section>";
+        if (occurrences.Count == 0)
+        {
+            return body + "<section class='next'><h2>No events in these 30 days</h2><p>Add appointments, trips, birthdays, or anything else your household should remember.</p></section>";
+        }
         // An event already under way is listed on the first day shown.
         foreach (var day in occurrences.GroupBy(o => o.FirstDay < from ? from : o.FirstDay))
+        {
             body += $"<section class='agenda'><h2>{Text(day.Key, "dddd, MMMM d")}{(day.Key == today ? " <span class='today-label'>Today</span>" : "")}</h2><ul class='event-list'>{string.Concat(day.OrderBy(o => o.Start is not null && o.FirstDay == day.Key).Select(o => EventRow(o, DayTime(o, day.Key) + (o.LastDay > day.Key && o.LastDay.DayNumber - o.FirstDay.DayNumber > 1 ? $" · Until {Text(o.LastDay, "ddd, MMM d")}" : ""))))}</ul></section>";
+        }
+
         return body;
     }
 
@@ -211,16 +308,42 @@ public static class CalendarPages
         var shown = occurrence ?? CalendarSchedule.First(item, zone);
         var body = $"<div class='page-meta'><p>{(item.IsShared ? "Shared with household" : "Personal event")} · Updated {Text(DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(item.UpdatedAt, zone).DateTime), "MMM d, yyyy")}{(item.UpdatedBy is null ? "" : $" by {E(item.UpdatedBy)}")}</p><a class='button-link' href='/calendar/{item.Id}/edit'>Edit event</a></div>";
         body += $"<section class='next event-detail'><h2>{E(When(shown))}</h2>";
-        if (item.Repeats) body += $"<p>{E(Recurrence.Describe(item.Rule))} from {Text(item.StartDate, "MMM d, yyyy")}{(item.UntilDate is { } until ? $" until {Text(until, "MMM d, yyyy")}" : "")}</p>";
-        if (item.TimeZoneId != zone.Id && !item.AllDay) body += $"<p>Entered in {E(item.TimeZoneId)} time and shown in {E(zone.Id)} time.</p>";
-        if (item.ReminderOffset is { } offset) body += $"<p>Reminder: {E(ReminderTiming.Describe(offset, !item.AllDay, item.ReminderTime))}</p>";
-        if (item.Location.Length > 0) body += $"<h3>Location</h3><p>{E(item.Location)}</p>";
-        if (item.Notes.Length > 0) body += $"<h3>Notes</h3><p class='event-notes'>{E(item.Notes)}</p>";
+        if (item.Repeats)
+        {
+            body += $"<p>{E(Recurrence.Describe(item.Rule))} from {Text(item.StartDate, "MMM d, yyyy")}{(item.UntilDate is { } until ? $" until {Text(until, "MMM d, yyyy")}" : "")}</p>";
+        }
+
+        if (item.TimeZoneId != zone.Id && !item.AllDay)
+        {
+            body += $"<p>Entered in {E(item.TimeZoneId)} time and shown in {E(zone.Id)} time.</p>";
+        }
+
+        if (item.ReminderOffset is { } offset)
+        {
+            body += $"<p>Reminder: {E(ReminderTiming.Describe(offset, !item.AllDay, item.ReminderTime))}</p>";
+        }
+
+        if (item.Location.Length > 0)
+        {
+            body += $"<h3>Location</h3><p>{E(item.Location)}</p>";
+        }
+
+        if (item.Notes.Length > 0)
+        {
+            body += $"<h3>Notes</h3><p class='event-notes'>{E(item.Notes)}</p>";
+        }
+
         body += $"<p><a href='/calendar?day={Iso(shown.FirstDay)}#day'>See this day on the calendar</a></p></section>";
         if (item.Repeats && occurrence is not null)
+        {
             body += $"<details class='list-settings'><summary>Remove only {Text(occurrence.Date, "MMM d")}</summary><form method='post' action='/calendar/{item.Id}/skip'>{Csrf(session)}<input type='hidden' name='date' value='{Iso(occurrence.Date)}'><p>The event stays on all its other dates. You can put this date back later.</p><button class='danger'>Remove {Text(occurrence.Date, "ddd, MMM d, yyyy")}</button></form></details>";
+        }
+
         if (item.SkippedDates.Count > 0)
+        {
             body += "<section class='page-links'><h2>Removed dates</h2><ul>" + string.Concat(item.SkippedDates.Select(d => $"<li>{Text(d, "ddd, MMM d, yyyy")}<form method='post' action='/calendar/{item.Id}/unskip'>{Csrf(session)}<input type='hidden' name='date' value='{Iso(d)}'><button class='secondary' aria-label='Put back {Text(d, "MMM d, yyyy")}'>Put back</button></form></li>")) + "</ul></section>";
+        }
+
         return body;
     }
 
@@ -228,10 +351,19 @@ public static class CalendarPages
     {
         var body = "<section class='page-links' id='tasks'><h2>Linked tasks</h2>";
         if (linked.Count > 0)
+        {
             body += "<ul>" + string.Concat(linked.Select(t => $"<li><a href='/lists/{t.ListId}/tasks/{t.Id}'>{E(t.Title)}</a> <span>{E(t.ListName)}</span>{(item.IsShared && !t.IsShared ? " <span class='private-note'>Personal task. Other members cannot see this link.</span>" : "")}<form method='post' action='/calendar/{item.Id}/tasks/remove'>{Csrf(session)}<input type='hidden' name='task' value='{t.Id}'><button class='secondary' aria-label='Remove link to {E(t.Title)}'>Remove</button></form></li>")) + "</ul>";
+        }
+
         if (choices.Count > 0)
+        {
             body += $"<form class='link-picker' method='post' action='/calendar/{item.Id}/tasks'>{Csrf(session)}<label>Link a task<select name='task' required><option value=''>Choose a task</option>{string.Concat(choices.GroupBy(t => t.ListId).Select(g => $"<optgroup label='{E(g.First().ListName)}{(g.First().IsShared ? "" : " (personal)")}'>{string.Concat(g.Select(t => $"<option value='{t.Id}'>{E(t.Title)}</option>"))}</optgroup>"))}</select></label><button class='secondary'>Link task</button></form>";
-        else if (linked.Count == 0) body += "<p>No unfinished tasks to link. <a href='/lists'>Open your lists</a></p>";
+        }
+        else if (linked.Count == 0)
+        {
+            body += "<p>No unfinished tasks to link. <a href='/lists'>Open your lists</a></p>";
+        }
+
         return body + "</section>";
     }
 
@@ -240,7 +372,11 @@ public static class CalendarPages
         var action = id is null ? "/calendar" : $"/calendar/{id}/edit"; var cancel = id is null ? "/calendar" : $"/calendar/{id}";
         var rule = draft.Frequency == "none" ? null : new RecurrenceRule(draft.Frequency, int.TryParse(draft.Interval, NumberStyles.None, CultureInfo.InvariantCulture, out var interval) ? interval : 1, default, null, zone.Id, Day(draft.Until));
         var body = problem is null ? "" : $"<p class='form-problem' role='alert'>{E(problem)}</p>";
-        if (id is not null && draft.Frequency != "none") body += "<p class='field-hint'>Changes apply to every date of this event, including past ones. A new start date or repeat schedule also brings back any dates you removed.</p>";
+        if (id is not null && draft.Frequency != "none")
+        {
+            body += "<p class='field-hint'>Changes apply to every date of this event, including past ones. A new start date or repeat schedule also brings back any dates you removed.</p>";
+        }
+
         body += $"<form class='event-editor' method='post' action='{action}'>{Csrf(session)}<input type='hidden' name='version' value='{draft.Version}'><label>Title<input name='title' value='{E(draft.Title)}' maxlength='200' required></label>";
         body += $"<label class='check-label'><input type='checkbox' name='allDay' value='yes'{(draft.AllDay ? " checked" : "")}><span>All day</span></label>";
         body += $"<div class='field-pair'><label>Starts<input type='date' name='startDate' value='{E(draft.StartDate)}' min='2000-01-01' max='2199-12-31' required></label><label data-time>Start time<input type='time' name='startTime' value='{E(draft.StartTime)}'></label></div>";
@@ -272,33 +408,65 @@ public static class CalendarPages
 
     private static (CalendarEventDetails? Details, string? Problem) Parse(Draft draft, TimeZoneInfo zone)
     {
-        if (draft.Title.Length is 0 or > 200) return (null, "Enter a title of up to 200 characters.");
-        if (draft.Location.Length > 200) return (null, "Use a location of up to 200 characters.");
-        if (draft.Notes.Length > 4000) return (null, "Shorten the notes to 4,000 characters or fewer.");
-        if (!RequestGuards.IsSingleLine(draft.Title + draft.Location)) return (null, "Remove unsupported characters from the title and location.");
-        if (Day(draft.StartDate) is not { } start) return (null, "Choose a start date from 2000 to 2199.");
+        if (draft.Title.Length is 0 or > 200)
+        {
+            return (null, "Enter a title of up to 200 characters.");
+        }
+
+        if (draft.Location.Length > 200)
+        {
+            return (null, "Use a location of up to 200 characters.");
+        }
+
+        if (draft.Notes.Length > 4000)
+        {
+            return (null, "Shorten the notes to 4,000 characters or fewer.");
+        }
+
+        if (!RequestGuards.IsSingleLine(draft.Title + draft.Location))
+        {
+            return (null, "Remove unsupported characters from the title and location.");
+        }
+
+        if (Day(draft.StartDate) is not { } start)
+        {
+            return (null, "Choose a start date from 2000 to 2199.");
+        }
+
         var end = start;
-        if (draft.EndDate.Length > 0) { if (Day(draft.EndDate) is not { } chosen) return (null, "Choose an end date from 2000 to 2199."); end = chosen; }
+        if (draft.EndDate.Length > 0) { if (Day(draft.EndDate) is not { } chosen) { return (null, "Choose an end date from 2000 to 2199."); } end = chosen; }
         TimeOnly? startTime = null, endTime = null;
         if (!draft.AllDay)
         {
-            if (Time(draft.StartTime) is not { } from) return (null, "Enter a start time, or choose All day.");
+            if (Time(draft.StartTime) is not { } from)
+            {
+                return (null, "Enter a start time, or choose All day.");
+            }
+
             startTime = from;
-            if (draft.EndTime.Length > 0) { if (Time(draft.EndTime) is not { } to) return (null, "Enter a valid end time."); endTime = to; }
+            if (draft.EndTime.Length > 0) { if (Time(draft.EndTime) is not { } to) { return (null, "Enter a valid end time."); } endTime = to; }
         }
         RecurrenceRule? rule = null;
         if (draft.Frequency != "none")
         {
             // Only the "every N" schedules use the interval field.
             var interval = 1;
-            if (draft.Frequency.StartsWith("custom-", StringComparison.Ordinal) && !int.TryParse(draft.Interval, NumberStyles.None, CultureInfo.InvariantCulture, out interval)) return (null, "Enter a valid repeat interval.");
+            if (draft.Frequency.StartsWith("custom-", StringComparison.Ordinal) && !int.TryParse(draft.Interval, NumberStyles.None, CultureInfo.InvariantCulture, out interval))
+            {
+                return (null, "Enter a valid repeat interval.");
+            }
+
             DateOnly? until = null;
-            if (draft.Until.Length > 0) { if (Day(draft.Until) is not { } last) return (null, "Choose a repeat end date from 2000 to 2199."); until = last; }
+            if (draft.Until.Length > 0) { if (Day(draft.Until) is not { } last) { return (null, "Choose a repeat end date from 2000 to 2199."); } until = last; }
             rule = new(draft.Frequency, interval, start, startTime, zone.Id, until);
         }
         int? reminder = null;
-        if (draft.Reminder != "none") { if (!ReminderTiming.TryOffset(draft.Reminder, out var offset)) return (null, "Choose when to be reminded."); reminder = offset; }
-        if (!ReminderTiming.TryTime(draft.ReminderTime, out var reminderTime)) return (null, "Enter a valid reminder time.");
+        if (draft.Reminder != "none") { if (!ReminderTiming.TryOffset(draft.Reminder, out var offset)) { return (null, "Choose when to be reminded."); } reminder = offset; }
+        if (!ReminderTiming.TryTime(draft.ReminderTime, out var reminderTime))
+        {
+            return (null, "Enter a valid reminder time.");
+        }
+
         var problem = CalendarSchedule.Validate(start, startTime, end, endTime, rule, zone);
         return problem.Length > 0 ? (null, problem) : (new(draft.Title, draft.Location, draft.Notes, draft.Shared, start, startTime, end, endTime, zone.Id, rule, reminder, reminderTime), null);
     }
@@ -307,17 +475,33 @@ public static class CalendarPages
     private static string When(EventOccurrence o)
     {
         const string date = "ddd, MMM d, yyyy";
-        if (o.Start is not { } start) return (o.LastDay == o.FirstDay ? Text(o.FirstDay, date) : $"{Text(o.FirstDay, o.FirstDay.Year == o.LastDay.Year ? "ddd, MMM d" : date)} to {Text(o.LastDay, date)}") + " · All day";
+        if (o.Start is not { } start)
+        {
+            return (o.LastDay == o.FirstDay ? Text(o.FirstDay, date) : $"{Text(o.FirstDay, o.FirstDay.Year == o.LastDay.Year ? "ddd, MMM d" : date)} to {Text(o.LastDay, date)}") + " · All day";
+        }
+
         var from = $"{Text(o.FirstDay, date)} · {FullTime(start)}";
-        if (o.End is not { } end) return from;
+        if (o.End is not { } end)
+        {
+            return from;
+        }
+
         return DateOnly.FromDateTime(end) == o.FirstDay || o.LastDay == o.FirstDay ? $"{from} to {FullTime(end)}" : $"{from} to {Text(DateOnly.FromDateTime(end), date)} · {FullTime(end)}";
     }
 
     /// <summary>The time of an occurrence as seen from one of its days.</summary>
     private static string DayTime(EventOccurrence o, DateOnly day)
     {
-        if (o.Start is not { } start) return "All day";
-        if (o.FirstDay == o.LastDay) return o.End is { } sameDay ? $"{FullTime(start)} to {FullTime(sameDay)}" : FullTime(start);
+        if (o.Start is not { } start)
+        {
+            return "All day";
+        }
+
+        if (o.FirstDay == o.LastDay)
+        {
+            return o.End is { } sameDay ? $"{FullTime(start)} to {FullTime(sameDay)}" : FullTime(start);
+        }
+
         return day == o.FirstDay ? $"From {FullTime(start)}" : day == o.LastDay ? $"Until {FullTime(o.End!.Value)}" : "All day";
     }
 

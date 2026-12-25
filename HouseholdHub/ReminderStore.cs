@@ -51,7 +51,11 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
 
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(connectionString)) throw new InvalidOperationException("Database is not configured.");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException("Database is not configured.");
+        }
+
         var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         return connection;
@@ -61,7 +65,11 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
     private static NpgsqlCommand Command(NpgsqlConnection c, string sql, params (string Name, object? Value)[] parameters)
     {
         var command = new NpgsqlCommand(sql, c);
-        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+
         return command;
     }
 
@@ -76,7 +84,10 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
         {
             // Settings changed at 9:00:30 still allow a 9:00 reminder, because members enter whole minutes.
             from = from.AddTicks(-(from.Ticks % TimeSpan.TicksPerMinute));
-            if (plan.RemindAt > after && plan.RemindAt <= to && plan.RemindAt >= from) plans.Add(plan);
+            if (plan.RemindAt > after && plan.RemindAt <= to && plan.RemindAt >= from)
+            {
+                plans.Add(plan);
+            }
         }
 
         await using (var q = Command(c, $"""
@@ -86,12 +97,14 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
             WHERE t.notifications_enabled AND o.state='pending' AND o.due_at BETWEEN @from AND @until AND (@all OR u.id=@member)
             """, ("from", after.AddDays(-2)), ("until", to.AddDays(9)), ("all", member is null), ("member", member ?? Guid.Empty)))
         await using (var r = await q.ExecuteReaderAsync(ct))
+        {
             while (await r.ReadAsync(ct))
             {
                 var date = r.GetFieldValue<DateOnly>(5); var time = Optional<TimeOnly>(r, 6);
                 var at = ReminderTiming.At(date, time, Optional<TimeOnly>(r, 10), r.GetInt32(9), TimeZoneInfo.FindSystemTimeZoneById(r.GetString(7)));
                 Add(new(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), null, null, r.GetGuid(3), r.GetString(4), date, time is null ? null : r.GetFieldValue<DateTimeOffset>(8), at, at + PushWindow), Later(r.GetFieldValue<DateTimeOffset>(11), r.GetFieldValue<DateTimeOffset>(12)));
             }
+        }
 
         await using (var q = Command(c, """
             SELECT u.id,e.id,e.title,e.start_date,e.start_time,e.end_date,e.end_time,e.time_zone_id,e.frequency,e.interval_count,e.until_date,e.reminder_offset_minutes,e.reminder_local_time,e.reminders_from,u.reminders_from,
@@ -100,6 +113,7 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
             WHERE e.reminder_offset_minutes IS NOT NULL AND e.start_date<=@until AND (CASE WHEN e.frequency='none' THEN e.end_date>=@from ELSE e.until_date IS NULL OR e.until_date+(e.end_date-e.start_date)>=@from END) AND (@all OR u.id=@member)
             """, ("from", LocalDate(after).AddDays(-2)), ("until", LocalDate(to).AddDays(9)), ("all", member is null), ("member", member ?? Guid.Empty)))
         await using (var r = await q.ExecuteReaderAsync(ct))
+        {
             while (await r.ReadAsync(ct))
             {
                 var item = new CalendarEvent(r.GetGuid(1), null, r.GetString(2), "", "", false, r.GetFieldValue<DateOnly>(3), Optional<TimeOnly>(r, 4), r.GetFieldValue<DateOnly>(5), Optional<TimeOnly>(r, 6),
@@ -113,9 +127,13 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
                     // An event stops needing a reminder when it ends. Without an end time, allow an hour.
                     var ends = start is not { } begins ? Recurrence.InstantAt(lastDate.AddDays(1), TimeOnly.MinValue, eventZone)
                         : item.EndTime is { } end ? Later(Recurrence.InstantAt(lastDate, end, eventZone), begins.AddMinutes(1)) : begins.AddHours(1);
-                    if (ends > now) Add(new(r.GetGuid(0), null, null, item.Id, null, null, item.Title, occurrence.Date, start, remindAt, ends), Later(r.GetFieldValue<DateTimeOffset>(13), r.GetFieldValue<DateTimeOffset>(14)));
+                    if (ends > now)
+                    {
+                        Add(new(r.GetGuid(0), null, null, item.Id, null, null, item.Title, occurrence.Date, start, remindAt, ends), Later(r.GetFieldValue<DateTimeOffset>(13), r.GetFieldValue<DateTimeOffset>(14)));
+                    }
                 }
             }
+        }
 
         await using (var q = Command(c, $"""
             SELECT u.id,n.id,n.name,n.reminder_time,n.reminder_days,n.reset_frequency,n.reset_interval,n.reset_anchor,n.reset_time,n.reminders_from,u.reminders_from
@@ -123,20 +141,35 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
             WHERE n.reminder_time IS NOT NULL AND {RoutineUnfinished} AND (@all OR u.id=@member)
             """, ("now", to), ("all", member is null), ("member", member ?? Guid.Empty)))
         await using (var r = await q.ExecuteReaderAsync(ct))
+        {
             while (await r.ReadAsync(ct))
+            {
                 for (var date = LocalDate(Later(after, now - PushWindow)).AddDays(-1); date <= LocalDate(to); date = date.AddDays(1))
                 {
-                    if ((r.GetInt16(4) & (1 << (int)date.DayOfWeek)) == 0) continue;
+                    if ((r.GetInt16(4) & (1 << (int)date.DayOfWeek)) == 0)
+                    {
+                        continue;
+                    }
+
                     var remindAt = Recurrence.InstantAt(date, r.GetFieldValue<TimeOnly>(3), zone);
                     var stale = remindAt + PushWindow;
                     // The next reset starts the checklist over, so yesterday's reminder must not come back with it.
                     if (!r.IsDBNull(5))
                     {
                         var reset = Recurrence.NextAfter(new(r.GetString(5), r.GetInt32(6), r.GetFieldValue<DateOnly>(7), r.GetFieldValue<TimeOnly>(8), zone.Id, null), remindAt, zone).DueAt;
-                        if (reset < stale) stale = reset;
+                        if (reset < stale)
+                        {
+                            stale = reset;
+                        }
                     }
-                    if (stale > now) Add(new(r.GetGuid(0), null, null, null, r.GetGuid(1), null, r.GetString(2), date, null, remindAt, stale), Later(r.GetFieldValue<DateTimeOffset>(9), r.GetFieldValue<DateTimeOffset>(10)));
+                    if (stale > now)
+                    {
+                        Add(new(r.GetGuid(0), null, null, null, r.GetGuid(1), null, r.GetString(2), date, null, remindAt, stale), Later(r.GetFieldValue<DateTimeOffset>(9), r.GetFieldValue<DateTimeOffset>(10)));
+                    }
                 }
+            }
+        }
+
         return plans;
     }
 
@@ -147,7 +180,10 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
     {
         await using var c = await OpenAsync(ct);
         var plans = await PlanAsync(c, now - CatchUp, now, now, null, ct);
-        if (plans.Count == 0) return 0;
+        if (plans.Count == 0)
+        {
+            return 0;
+        }
         // The item can be deleted between the read and this insert, so only existing items are added.
         await using var q = Command(c, """
             INSERT INTO householdhub.reminders(recipient_id,task_id,occurrence_id,event_id,routine_id,item_date,item_at,remind_at,stale_at)
@@ -170,7 +206,11 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
     {
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<Reminder>();
-        while (await r.ReadAsync(ct)) rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetGuid(2), Optional<Guid>(r, 3), r.GetString(4), r.GetFieldValue<DateOnly>(5), Optional<DateTimeOffset>(r, 6), r.GetFieldValue<DateTimeOffset>(7), r.GetBoolean(8)));
+        while (await r.ReadAsync(ct))
+        {
+            rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetGuid(2), Optional<Guid>(r, 3), r.GetString(4), r.GetFieldValue<DateOnly>(5), Optional<DateTimeOffset>(r, 6), r.GetFieldValue<DateTimeOffset>(7), r.GetBoolean(8)));
+        }
+
         return rows;
     }
 
@@ -203,7 +243,11 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
     {
         await using var c = await OpenAsync(ct);
         await using var find = Command(c, $"SELECT {Columns} FROM {Joins} WHERE r.id=@id AND r.recipient_id=@member AND {Visible}", ("id", id), ("member", member));
-        if ((await ReadAsync(find, ct)).SingleOrDefault() is not { } reminder) return null;
+        if ((await ReadAsync(find, ct)).SingleOrDefault() is not { } reminder)
+        {
+            return null;
+        }
+
         await using var q = Command(c, "UPDATE householdhub.reminders SET read_at=now() WHERE recipient_id=@member AND COALESCE(task_id,event_id,routine_id)=@item AND remind_at<=@at AND read_at IS NULL", ("member", member), ("item", reminder.ItemId), ("at", reminder.RemindAt));
         await q.ExecuteNonQueryAsync(ct);
         return reminder;
@@ -238,7 +282,11 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
         await using var q = Command(c, "SELECT id,name,endpoint,status,retry_at,last_sent_at,last_error FROM householdhub.notification_devices WHERE user_id=@member ORDER BY enabled_at DESC,id", ("member", member));
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<NotificationDevice>();
-        while (await r.ReadAsync(ct)) rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Optional<DateTimeOffset>(r, 4), Optional<DateTimeOffset>(r, 5), r.IsDBNull(6) ? null : r.GetString(6)));
+        while (await r.ReadAsync(ct))
+        {
+            rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Optional<DateTimeOffset>(r, 4), Optional<DateTimeOffset>(r, 5), r.IsDBNull(6) ? null : r.GetString(6)));
+        }
+
         return rows;
     }
 
@@ -271,17 +319,37 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
     /// </summary>
     public async Task<int> SendDueAsync(WebPushSender sender, DateTimeOffset now, CancellationToken ct)
     {
-        if (sender.PublicKey is null) return 0;
+        if (sender.PublicKey is null)
+        {
+            return 0;
+        }
+
         await using var c = await OpenAsync(ct);
         var devices = new List<Guid>();
         await using (var q = Command(c, $"SELECT d.id,u.quiet_hours_start,u.quiet_hours_end FROM householdhub.notification_devices d JOIN householdhub.users u ON u.id=d.user_id AND u.removed_at IS NULL WHERE {Ready} ORDER BY d.last_attempt_at NULLS FIRST,d.id", ("now", now)))
         await using (var r = await q.ExecuteReaderAsync(ct))
-            while (await r.ReadAsync(ct)) if (!ReminderTiming.IsQuiet(now, Optional<TimeOnly>(r, 1), Optional<TimeOnly>(r, 2), zone)) devices.Add(r.GetGuid(0));
+        {
+            while (await r.ReadAsync(ct))
+            {
+                if (!ReminderTiming.IsQuiet(now, Optional<TimeOnly>(r, 1), Optional<TimeOnly>(r, 2), zone))
+                {
+                    devices.Add(r.GetGuid(0));
+                }
+            }
+        }
+
         var sent = 0;
         foreach (var device in devices)
         {
-            if ((await WaitingAsync(c, device, now, ct)).Count == 0) continue;
-            if (await ClaimAsync(c, device, now, ct) is not { } target) continue;
+            if ((await WaitingAsync(c, device, now, ct)).Count == 0)
+            {
+                continue;
+            }
+
+            if (await ClaimAsync(c, device, now, ct) is not { } target)
+            {
+                continue;
+            }
             // Another pass may have finished between the first look and the claim.
             var waiting = await WaitingAsync(c, device, now, ct);
             if (waiting.Count == 0) { await ReleaseAsync(c, device, ct); continue; }
@@ -292,7 +360,10 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
                 : new { title = first.Kind switch { "task" => "Task reminder", "event" => "Calendar reminder", _ => "Routine reminder" }, body = "Open Household Hub to see it.", tag = first.Id.ToString("N"), url = $"/notifications/{first.Id}/open" };
             var result = await sender.SendAsync(target, message, first.Id, waiting.Max(w => w.StaleAt) - now, ct);
             await FinishAsync(c, device, result, waiting.Select(w => w.Id).ToArray(), now, ct);
-            if (result.Outcome == PushOutcome.Accepted) sent++;
+            if (result.Outcome == PushOutcome.Accepted)
+            {
+                sent++;
+            }
         }
         return sent;
     }
@@ -302,10 +373,23 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
     {
         await using var c = await OpenAsync(ct);
         await using (var q = Command(c, "SELECT 1 FROM householdhub.notification_devices WHERE id=@device AND user_id=@member", ("device", device), ("member", member)))
-            if (await q.ExecuteScalarAsync(ct) is null) return null;
+        {
+            if (await q.ExecuteScalarAsync(ct) is null)
+            {
+                return null;
+            }
+        }
         // Asking for a test also ends the wait after an earlier failure.
-        await using (var q = Command(c, "UPDATE householdhub.notification_devices SET retry_at=NULL WHERE id=@device", ("device", device))) await q.ExecuteNonQueryAsync(ct);
-        if (await ClaimAsync(c, device, now, ct) is not { } target) return null;
+        await using (var q = Command(c, "UPDATE householdhub.notification_devices SET retry_at=NULL WHERE id=@device", ("device", device)))
+        {
+            await q.ExecuteNonQueryAsync(ct);
+        }
+
+        if (await ClaimAsync(c, device, now, ct) is not { } target)
+        {
+            return null;
+        }
+
         var id = Guid.NewGuid();
         var result = await sender.SendAsync(target, new { title = "Household Hub", body = "Notifications work on this device.", tag = id.ToString("N"), url = "/notifications" }, id, TimeSpan.FromMinutes(5), ct);
         await FinishAsync(c, device, result, [], now, ct);
@@ -323,7 +407,11 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
             """, ("device", device), ("now", now));
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<(Guid, string, DateTimeOffset)>();
-        while (await r.ReadAsync(ct)) rows.Add((r.GetGuid(0), r.GetString(1), r.GetFieldValue<DateTimeOffset>(2)));
+        while (await r.ReadAsync(ct))
+        {
+            rows.Add((r.GetGuid(0), r.GetString(1), r.GetFieldValue<DateTimeOffset>(2)));
+        }
+
         return rows;
     }
 
@@ -377,7 +465,11 @@ public sealed class ReminderService(AuthStore auth, ReminderStore store, WebPush
         {
             try
             {
-                if (!await auth.SchemaReadyAsync(stoppingToken)) continue;
+                if (!await auth.SchemaReadyAsync(stoppingToken))
+                {
+                    continue;
+                }
+
                 await store.RecordDueAsync(DateTimeOffset.UtcNow, stoppingToken);
                 await store.SendDueAsync(sender, DateTimeOffset.UtcNow, stoppingToken);
                 await store.DeleteOldAsync(DateTimeOffset.UtcNow, stoppingToken);

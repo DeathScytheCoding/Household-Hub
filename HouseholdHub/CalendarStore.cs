@@ -17,7 +17,11 @@ public sealed class CalendarStore(string? connectionString)
 
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(connectionString)) throw new InvalidOperationException("Database is not configured.");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException("Database is not configured.");
+        }
+
         var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         return connection;
@@ -27,7 +31,11 @@ public sealed class CalendarStore(string? connectionString)
     private static NpgsqlCommand Command(NpgsqlConnection c, string sql, NpgsqlTransaction? tx, params (string Name, object? Value)[] parameters)
     {
         var command = new NpgsqlCommand(sql, c, tx);
-        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+
         return command;
     }
 
@@ -49,9 +57,12 @@ public sealed class CalendarStore(string? connectionString)
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<CalendarEvent>();
         while (await r.ReadAsync(ct))
+        {
             rows.Add(new(r.GetGuid(0), r.IsDBNull(1) ? null : r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetBoolean(5), r.GetFieldValue<DateOnly>(6), r.IsDBNull(7) ? null : r.GetFieldValue<TimeOnly>(7),
                 r.GetFieldValue<DateOnly>(8), r.IsDBNull(9) ? null : r.GetFieldValue<TimeOnly>(9), r.GetString(10), r.GetString(11), r.GetInt32(12), r.IsDBNull(13) ? null : r.GetFieldValue<DateOnly>(13),
                 r.GetInt32(14), r.GetFieldValue<DateTimeOffset>(15), r.IsDBNull(16) ? null : r.GetString(16), r.GetFieldValue<DateOnly[]>(17), r.IsDBNull(18) ? null : r.GetInt32(18), r.IsDBNull(19) ? null : r.GetFieldValue<TimeOnly>(19)));
+        }
+
         return rows;
     }
 
@@ -117,7 +128,11 @@ public sealed class CalendarStore(string? connectionString)
         await using var q = Command(c, $"SELECT t.id,t.list_id,t.title,l.name,l.is_shared FROM householdhub.tasks t JOIN householdhub.task_lists l ON l.id=t.list_id WHERE {where} AND {VisibleTaskList} ORDER BY lower(l.name),lower(t.title),t.id", null, ("id", id), ("user", s.UserId));
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<EventTask>();
-        while (await r.ReadAsync(ct)) rows.Add(new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetBoolean(4)));
+        while (await r.ReadAsync(ct))
+        {
+            rows.Add(new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetBoolean(4)));
+        }
+
         return rows;
     }
 

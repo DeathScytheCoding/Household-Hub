@@ -3,11 +3,11 @@
 Needs Docker, the .NET SDK, and the household-hub-postgres:ci image.
 """
 
-from pathlib import Path
 import os
 import subprocess
 import time
 import uuid
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = sorted((ROOT / "scripts/migrations").glob("*.sql"))
@@ -25,14 +25,43 @@ SELECT gen_random_uuid(),'00000000-0000-0000-0000-000000000003',5+n,(at AT TIME 
 
 
 def psql(sql: str) -> None:
-    subprocess.run(["docker", "exec", "-i", name, "psql", "-qU", "householdhub", "-d", "householdhub", "-v", "ON_ERROR_STOP=1"], input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(
+        ["docker", "exec", "-i", name, "psql", "-qU", "householdhub", "-d", "householdhub", "-v", "ON_ERROR_STOP=1"],
+        input=sql,
+        text=True,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
 
 
-subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::5432", "-e", "POSTGRES_USER=householdhub", "-e", "POSTGRES_DB=householdhub", "-e", "POSTGRES_PASSWORD=checks", IMAGE], check=True, stdout=subprocess.DEVNULL)
+subprocess.run(
+    [
+        "docker",
+        "run",
+        "-d",
+        "--rm",
+        "--name",
+        name,
+        "-p",
+        "127.0.0.1::5432",
+        "-e",
+        "POSTGRES_USER=householdhub",
+        "-e",
+        "POSTGRES_DB=householdhub",
+        "-e",
+        "POSTGRES_PASSWORD=checks",
+        IMAGE,
+    ],
+    check=True,
+    stdout=subprocess.DEVNULL,
+)
 try:
     # The image restarts the server once while it initializes, so wait for the one that listens on the network.
     for _ in range(60):
-        if subprocess.run(["docker", "exec", name, "pg_isready", "-qh", "127.0.0.1", "-U", "householdhub"]).returncode == 0:
+        if (
+            subprocess.run(["docker", "exec", name, "pg_isready", "-qh", "127.0.0.1", "-U", "householdhub"]).returncode
+            == 0
+        ):
             break
         time.sleep(1)
     else:
@@ -46,11 +75,28 @@ try:
     psql(LEGACY)
     for migration in [m for m in MIGRATIONS if m >= reminders] + MIGRATIONS:
         psql(migration.read_text(encoding="utf-8"))
-    port = subprocess.run(["docker", "port", name, "5432/tcp"], check=True, capture_output=True, text=True).stdout.split(":")[-1].strip()
+    port = (
+        subprocess.run(["docker", "port", name, "5432/tcp"], check=True, capture_output=True, text=True)
+        .stdout.split(":")[-1]
+        .strip()
+    )
     connection = f"Host=127.0.0.1;Port={port};Database=householdhub;Password=checks;Search Path=householdhub;Username="
     subprocess.run(
-        ["dotnet", "run", "--project", str(ROOT / "tests/reminder-checks/ReminderChecks.csproj"), "--configuration", "Release", "--", "--upgraded"],
-        env={**os.environ, "REMINDER_CHECKS_OWNER_DB": connection + "householdhub", "REMINDER_CHECKS_APP_DB": connection + "householdhub_app"},
+        [
+            "dotnet",
+            "run",
+            "--project",
+            str(ROOT / "tests/reminder-checks/ReminderChecks.csproj"),
+            "--configuration",
+            "Release",
+            "--",
+            "--upgraded",
+        ],
+        env={
+            **os.environ,
+            "REMINDER_CHECKS_OWNER_DB": connection + "householdhub",
+            "REMINDER_CHECKS_APP_DB": connection + "householdhub_app",
+        },
         check=True,
     )
 finally:

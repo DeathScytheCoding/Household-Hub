@@ -1,0 +1,53 @@
+# Household Hub — Decisions Log
+
+> Decisions about scope, architecture, security, data, dependencies and acceptance criteria, and every approval the user gives.
+> This log is subordinate to [SPEC.md](SPEC.md): if a decision changes the spec, update the spec in the same change.
+>
+> **Rule:** a change that weakens an acceptance criterion always needs an entry here.
+
+## How to use this log
+
+- One row per decision, newest at the bottom, with the next free `D-` number. Numbers are never reused.
+- Record decisions as they are made. Do not log trivial or purely cosmetic choices.
+- **Author:** `User`, or `Agent` for a choice the agent made itself (an assumption it recorded instead of asking).
+- **Status:** `Accepted` (in effect), `Proposed` (waiting for the user), `Superseded by D-NNN`, `Open` (still being decided).
+- Never edit an old decision's meaning. Supersede it with a new one and update the old row's status.
+- Large decisions also get a decision record below the table, with the options considered.
+
+## Decisions
+
+| ID | Date | Decision | Rationale | Author | Status | Affects |
+| --- | --- | --- | --- | --- | --- | --- |
+| D-001 | 2026-12-25 | Sprint 01 plan approved; S01-Q1 to S01-Q4 as recommended | Puts the standards in place before the next patch | User | Accepted | Sprint 01 |
+| D-002 | 2026-12-25 | The version starts at 0.1.0; the user decides when it becomes 1.0.0 | Hand testing and the next patch are still ahead | User | Accepted | Version, `CHANGELOG.md` |
+| D-003 | 2026-12-25 | Exception to dev-standards: Claude merges sprint pull requests, but only after the user approves that merge | The user's choice for this project | User | Accepted | `AGENTS.md` Project notes |
+| D-004 | 2026-12-25 | Exception to dev-standards: Claude credits and the "Requested by" line are allowed in commits and pull requests | The user is fine with them in this project | User | Accepted | `AGENTS.md` Project notes, `.githooks/commit-msg` |
+| D-005 | 2026-12-25 | Old planning files are converted as listed in the sprint 01 plan, and the old sprint records are archived without numbers | They were never numbered | User | Accepted | `docs/` |
+| D-006 | 2026-12-25 | S01-Q1: existing C# code keeps its missing doc comments and long lines for now; new and changed code follows the rules | Keeps the migration reviewable | User | Accepted | B-003, B-004 |
+| D-007 | 2026-12-25 | S01-Q2: no Node, npm or ESLint; the JavaScript rules are followed by hand | The only JavaScript is `sw.js` and small scripts inside pages | User | Accepted | B-003 |
+| D-008 | 2026-12-25 | S01-Q3: format and lint checks run in CI | A badly formatted pull request should fail | User | Accepted | B-003, `security.yml` |
+| D-009 | 2026-12-25 | S01-Q4: existing `unittest` tests and console checks stay; new C# unit tests use xUnit | They work and CI runs them | User | Accepted | Tests |
+| D-010 | 2026-12-25 | The cleanup of existing C# code (missing doc comments, long lines) is planned as its own future sprint, after the next patch | The user asked for it. It follows from D-006 and is not approval to start | User | Accepted | B-007, B-008 |
+| D-011 | 2026-12-25 | How shared content assigned to a removed member should be reassigned or shown in each affected module. | Carried over from "Open product decisions" in the old backlog | User | Open | Each content module |
+| D-012 | 2026-12-25 | Malware scanning for uploaded files. Storage, limits, backups, and deletion are settled in the [images and files record](archive/sprints/knowledge-base-images-and-files.md). | Carried over from "Open product decisions" in the old backlog | User | Open | P1-07 |
+| D-013 | 2026-12-25 | Account enrollment uses administrator-issued, single-use codes shared out of band; revisit delivery only if the household needs automated invitations. MFA remains a possible future feature and is deferred from MVP. | Carried over from "Open product decisions" in the old backlog | User | Open | P1-01, SEC-04 |
+
+## Decision records
+
+<!--
+### D-NNN: The decision in a few words (YYYY-MM-DD)
+
+**Context.** What forced the decision.
+
+**Options considered.**
+
+| Option | For | Against |
+| --- | --- | --- |
+| 1. ... | ... | ... |
+
+**Decision.** Which option, and why.
+
+**Acceptance criteria changes.** Any criterion added, removed or weakened, by ID. Write "None" if none.
+
+**Consequences.** Backlog items, spec sections or code that change because of it.
+-->

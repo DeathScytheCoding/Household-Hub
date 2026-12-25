@@ -22,8 +22,13 @@ public sealed class TrustedProxySettings
         // Every address in a range can choose the client address the app records and limits, so a range must stay narrow.
         // The widest one Docker assigns by default is 172.16.0.0/12.
         foreach (var network in parsedNetworks)
+        {
             if (network.PrefixLength < (network.BaseAddress.AddressFamily == AddressFamily.InterNetwork ? 12 : 48))
+            {
                 throw new InvalidOperationException($"TRUSTED_PROXY_CIDRS contains {network}, which is too wide to trust. List only the reverse proxy's own network.");
+            }
+        }
+
         return new TrustedProxySettings(parsedAddresses, parsedNetworks);
     }
 
@@ -34,8 +39,15 @@ public sealed class TrustedProxySettings
         options.RequireHeaderSymmetry = true;
         options.KnownProxies.Clear();
         options.KnownIPNetworks.Clear();
-        foreach (var address in Addresses) options.KnownProxies.Add(address);
-        foreach (var network in Networks) options.KnownIPNetworks.Add(network);
+        foreach (var address in Addresses)
+        {
+            options.KnownProxies.Add(address);
+        }
+
+        foreach (var network in Networks)
+        {
+            options.KnownIPNetworks.Add(network);
+        }
     }
 
     private static IEnumerable<string> Split(string? value) => string.IsNullOrWhiteSpace(value)

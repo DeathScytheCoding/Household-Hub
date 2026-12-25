@@ -7,6 +7,7 @@ using System.Text;
 /// </summary>
 public static class PageMarkup
 {
+    /// <param name="source"></param>
     /// <param name="imageUrl">Returns the address of an image on this page, or null when the page has no such image.</param>
     public static string ToHtml(string source, Func<Guid, string?>? imageUrl = null)
     {
@@ -20,7 +21,11 @@ public static class PageMarkup
             if (line.StartsWith("```", StringComparison.Ordinal))
             {
                 var code = new List<string>();
-                for (i++; i < lines.Length && !lines[i].Trim().StartsWith("```", StringComparison.Ordinal); i++) code.Add(lines[i]);
+                for (i++; i < lines.Length && !lines[i].Trim().StartsWith("```", StringComparison.Ordinal); i++)
+                {
+                    code.Add(lines[i]);
+                }
+
                 i++;
                 html.Append("<pre><code>").Append(E(string.Join('\n', code))).Append("</code></pre>");
                 continue;
@@ -37,7 +42,11 @@ public static class PageMarkup
             if (line[0] == '>')
             {
                 var quoted = new List<string>();
-                for (; i < lines.Length && lines[i].TrimStart().StartsWith('>'); i++) quoted.Add(lines[i].Trim()[1..].Trim());
+                for (; i < lines.Length && lines[i].TrimStart().StartsWith('>'); i++)
+                {
+                    quoted.Add(lines[i].Trim()[1..].Trim());
+                }
+
                 html.Append("<blockquote><p>").Append(string.Join("<br>", quoted.Select(q => Inline(q, imageUrl)))).Append("</p></blockquote>");
                 continue;
             }
@@ -48,7 +57,11 @@ public static class PageMarkup
                 {
                     // One blank line between items keeps them in the same list.
                     var next = lines[i].Trim().Length == 0 && i + 1 < lines.Length ? i + 1 : i;
-                    if (!TryListItem(lines[next].Trim(), out var sameKind, out _, out var text) || sameKind != ordered) break;
+                    if (!TryListItem(lines[next].Trim(), out var sameKind, out _, out var text) || sameKind != ordered)
+                    {
+                        break;
+                    }
+
                     html.Append("<li>").Append(Inline(text, imageUrl)).Append("</li>");
                     i = next + 1;
                 }
@@ -56,7 +69,11 @@ public static class PageMarkup
                 continue;
             }
             var paragraph = new List<string>();
-            for (; i < lines.Length && !StartsBlock(lines[i].Trim()); i++) paragraph.Add(lines[i].Trim());
+            for (; i < lines.Length && !StartsBlock(lines[i].Trim()); i++)
+            {
+                paragraph.Add(lines[i].Trim());
+            }
+
             html.Append("<p>").Append(string.Join("<br>", paragraph.Select(p => Inline(p, imageUrl)))).Append("</p>");
         }
         return html.ToString();
@@ -68,7 +85,11 @@ public static class PageMarkup
     private static int HeadingLevel(string line)
     {
         var level = 0;
-        while (level < line.Length && line[level] == '#') level++;
+        while (level < line.Length && line[level] == '#')
+        {
+            level++;
+        }
+
         return level is >= 1 and <= 3 && level < line.Length && line[level] == ' ' ? level : 0;
     }
 
@@ -77,8 +98,16 @@ public static class PageMarkup
         ordered = false; number = 0; text = "";
         if (line.Length > 2 && line[0] is '-' or '*' && line[1] == ' ') { text = line[2..].Trim(); return true; }
         var digits = 0;
-        while (digits < line.Length && digits < 4 && char.IsAsciiDigit(line[digits])) digits++;
-        if (digits == 0 || line.Length < digits + 3 || line[digits] is not ('.' or ')') || line[digits + 1] != ' ') return false;
+        while (digits < line.Length && digits < 4 && char.IsAsciiDigit(line[digits]))
+        {
+            digits++;
+        }
+
+        if (digits == 0 || line.Length < digits + 3 || line[digits] is not ('.' or ')') || line[digits + 1] != ' ')
+        {
+            return false;
+        }
+
         ordered = true; number = int.Parse(line[..digits], System.Globalization.CultureInfo.InvariantCulture); text = line[(digits + 2)..].Trim();
         return true;
     }
@@ -92,22 +121,52 @@ public static class PageMarkup
         void Emit(string piece, int next) { html.Append(E(text[plain..i])).Append(piece); i = plain = next; }
         while (i < text.Length)
         {
-            if (text[i] == '`' && Close("`", i + 1, out var end)) Emit($"<code>{E(text[(i + 1)..end])}</code>", end + 1);
-            else if (At("**", i) && Close("**", i + 2, out end)) Emit($"<strong>{Inline(text[(i + 2)..end], imageUrl, links)}</strong>", end + 2);
-            else if (text[i] == '*' && !At("**", i) && i + 1 < text.Length && text[i + 1] != ' ' && Close("*", i + 1, out end)) Emit($"<em>{Inline(text[(i + 1)..end], imageUrl, links)}</em>", end + 1);
+            if (text[i] == '`' && Close("`", i + 1, out var end))
+            {
+                Emit($"<code>{E(text[(i + 1)..end])}</code>", end + 1);
+            }
+            else if (At("**", i) && Close("**", i + 2, out end))
+            {
+                Emit($"<strong>{Inline(text[(i + 2)..end], imageUrl, links)}</strong>", end + 2);
+            }
+            else if (text[i] == '*' && !At("**", i) && i + 1 < text.Length && text[i + 1] != ' ' && Close("*", i + 1, out end))
+            {
+                Emit($"<em>{Inline(text[(i + 1)..end], imageUrl, links)}</em>", end + 1);
+            }
             else if (At("![", i) && Close("](", i + 2, out var altEnd) && CloseUrl(altEnd + 2, out end) && At("file:", altEnd + 2) && Guid.TryParseExact(text[(altEnd + 7)..end], "D", out var file))
+            {
                 Emit(imageUrl?.Invoke(file) is { } url ? $"<img src='{E(url)}' alt='{E(text[(i + 2)..altEnd])}' loading='lazy'>" : $"<em>Image not available: {E(text[(i + 2)..altEnd])}</em>", end + 1);
+            }
             else if (links && text[i] == '[' && Close("](", i + 1, out var middle) && CloseUrl(middle + 2, out end) && SafeUrl(text[(middle + 2)..end], out var href))
+            {
                 Emit($"<a href='{E(href)}' target='_blank' rel='noopener noreferrer'>{Inline(text[(i + 1)..middle], imageUrl, links: false)}</a>", end + 1);
+            }
             else if (links && text[i] == 'h' && (At("https://", i) || At("http://", i)) && (i == 0 || !char.IsLetterOrDigit(text[i - 1])))
             {
                 end = i;
-                while (end < text.Length && !char.IsWhiteSpace(text[end]) && text[end] is not ('<' or '>' or '"' or '*' or '`')) end++;
-                while (end > i && text[end - 1] is '.' or ',' or ';' or ':' or '!' or '?' or ')' or '\'') end--;
-                if (SafeUrl(text[i..end], out href)) Emit($"<a href='{E(href)}' target='_blank' rel='noopener noreferrer'>{E(text[i..end])}</a>", end);
-                else i++;
+                while (end < text.Length && !char.IsWhiteSpace(text[end]) && text[end] is not ('<' or '>' or '"' or '*' or '`'))
+                {
+                    end++;
+                }
+
+                while (end > i && text[end - 1] is '.' or ',' or ';' or ':' or '!' or '?' or ')' or '\'')
+                {
+                    end--;
+                }
+
+                if (SafeUrl(text[i..end], out href))
+                {
+                    Emit($"<a href='{E(href)}' target='_blank' rel='noopener noreferrer'>{E(text[i..end])}</a>", end);
+                }
+                else
+                {
+                    i++;
+                }
             }
-            else i++;
+            else
+            {
+                i++;
+            }
         }
         return html.Append(E(text[plain..])).ToString();
 
@@ -119,8 +178,14 @@ public static class PageMarkup
             var depth = 0;
             for (index = from; index < text.Length && !char.IsWhiteSpace(text[index]); index++)
             {
-                if (text[index] == '(') depth++;
-                else if (text[index] == ')' && depth-- == 0) return index > from;
+                if (text[index] == '(')
+                {
+                    depth++;
+                }
+                else if (text[index] == ')' && depth-- == 0)
+                {
+                    return index > from;
+                }
             }
             return false;
         }

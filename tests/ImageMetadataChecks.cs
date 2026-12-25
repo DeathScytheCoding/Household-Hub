@@ -50,14 +50,23 @@ public static class ImageMetadataChecks
     private static void Check(string type, string name, byte[] input, byte[] expected)
     {
         using var output = new MemoryStream();
-        if (!ImageMetadata.TryRemove(type, new MemoryStream(input), output)) throw new InvalidOperationException($"Image details check failed: {name} was refused.");
+        if (!ImageMetadata.TryRemove(type, new MemoryStream(input), output))
+        {
+            throw new InvalidOperationException($"Image details check failed: {name} was refused.");
+        }
+
         if (!output.ToArray().AsSpan().SequenceEqual(expected))
+        {
             throw new InvalidOperationException($"Image details check failed: {name} expected {Convert.ToHexString(expected)} but got {Convert.ToHexString(output.ToArray())}.");
+        }
     }
 
     private static void Damaged(string type, byte[] input)
     {
-        if (ImageMetadata.TryRemove(type, new MemoryStream(input), new MemoryStream())) throw new InvalidOperationException($"Image details check failed: a damaged {type} was accepted.");
+        if (ImageMetadata.TryRemove(type, new MemoryStream(input), new MemoryStream()))
+        {
+            throw new InvalidOperationException($"Image details check failed: a damaged {type} was accepted.");
+        }
     }
 
     private static byte[] Tiff(byte orientation, bool little = false) => little
@@ -70,7 +79,13 @@ public static class ImageMetadataChecks
     {
         byte[] named = [.. Encoding.ASCII.GetBytes(type), .. data];
         var crc = uint.MaxValue;
-        foreach (var value in named) { crc ^= value; for (var bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ (0xEDB88320 & (0 - (crc & 1))); }
+        foreach (var value in named)
+        {
+            crc ^= value; for (var bit = 0; bit < 8; bit++)
+            {
+                crc = (crc >> 1) ^ (0xEDB88320 & (0 - (crc & 1)));
+            }
+        }
         var check = new byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(check, ~crc);
         return [0, 0, 0, (byte)data.Length, .. named, .. check];

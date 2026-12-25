@@ -38,7 +38,7 @@ Deliver the first usable application identity boundary: securely initialize the 
 - Added PostgreSQL user and session tables with an operator-run, idempotent migration for the restricted app role.
 - Added one-time administrator setup, salted Identity password hashing, generic login errors, per-IP login throttling, secure opaque PostgreSQL-backed sessions, idle/absolute expiry, logout, password change with all-session revocation, and an operator-only first-administrator recovery script.
 - Added same-origin checks and CSRF tokens for setup/login and authenticated state changes, plus initial centralized role and owner/shared authorization helpers.
-- Added Compose integration coverage and [SECURITY-FOUNDATION-B-CHECKLIST.md](SECURITY-FOUNDATION-B-CHECKLIST.md).
+- Added Compose integration coverage and [SECURITY-FOUNDATION-B-CHECKLIST.md](../../security/SECURITY-FOUNDATION-B-CHECKLIST.md).
 - MFA is deferred as a possible future feature. The host-specific isolation and off-host backup checks are deferred until after MVP and remain required before public exposure. Broader resource authorization must be applied as modules are added. The sprint environment did not have Docker Desktop available for a local integration run; the repository CI workflow runs the Compose integration suite.
 
 ## Acceptance criteria

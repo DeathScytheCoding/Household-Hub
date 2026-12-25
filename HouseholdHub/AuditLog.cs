@@ -20,17 +20,35 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
 
     private static readonly Dictionary<string, string> Labels = new()
     {
-        [SetupCompleted] = "First administrator created", [SetupCodeFailed] = "Wrong setup code tried", ["setup.reopened"] = "Administrator recovery run on the server",
-        [SignedIn] = "Signed in", [SignInFailed] = "Sign-in failed", [SignedOut] = "Signed out", [SessionsRevoked] = "Signed out all devices",
-        [PasswordChanged] = "Password changed", [PasswordChangeFailed] = "Password change failed: wrong current password",
-        [InviteCreated] = "Invitation created", [InviteRevoked] = "Invitation revoked", [InviteClaimed] = "Joined with an invitation", [InviteFailed] = "Invalid or expired invitation code tried",
-        [AccountRemoved] = "Account removed", [AccountRemoveFailed] = "Account removal failed: wrong password", [AccountRestored] = "Account restored", [AccountPurged] = "Removed account deleted after its recovery window",
-        [RecoveryChanged] = "Recovery window changed", [RetentionChanged] = "Activity log retention changed", [AdminDenied] = "Standard member tried an administrator page"
+        [SetupCompleted] = "First administrator created",
+        [SetupCodeFailed] = "Wrong setup code tried",
+        ["setup.reopened"] = "Administrator recovery run on the server",
+        [SignedIn] = "Signed in",
+        [SignInFailed] = "Sign-in failed",
+        [SignedOut] = "Signed out",
+        [SessionsRevoked] = "Signed out all devices",
+        [PasswordChanged] = "Password changed",
+        [PasswordChangeFailed] = "Password change failed: wrong current password",
+        [InviteCreated] = "Invitation created",
+        [InviteRevoked] = "Invitation revoked",
+        [InviteClaimed] = "Joined with an invitation",
+        [InviteFailed] = "Invalid or expired invitation code tried",
+        [AccountRemoved] = "Account removed",
+        [AccountRemoveFailed] = "Account removal failed: wrong password",
+        [AccountRestored] = "Account restored",
+        [AccountPurged] = "Removed account deleted after its recovery window",
+        [RecoveryChanged] = "Recovery window changed",
+        [RetentionChanged] = "Activity log retention changed",
+        [AdminDenied] = "Standard member tried an administrator page"
     };
 
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(connectionString)) throw new InvalidOperationException("Database is not configured.");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException("Database is not configured.");
+        }
+
         var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         return connection;
@@ -60,7 +78,11 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
     /// <summary>Hides administrator routes from everyone else and records attempts by signed-in members.</summary>
     public async Task<IResult> DenyAdminAsync(HttpContext context, AuthSession? session)
     {
-        if (session is not null) await WriteAsync(context, AdminDenied, session.UserId);
+        if (session is not null)
+        {
+            await WriteAsync(context, AdminDenied, session.UserId);
+        }
+
         return Results.NotFound();
     }
 
@@ -71,7 +93,11 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
         q.Parameters.AddWithValue("before", before ?? long.MaxValue); q.Parameters.AddWithValue("limit", PageSize + 1);
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<AuditEntry>();
-        while (await r.ReadAsync(ct)) rows.Add(new(r.GetInt64(0), r.GetFieldValue<DateTimeOffset>(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetString(5), r.IsDBNull(6) ? null : r.GetString(6)));
+        while (await r.ReadAsync(ct))
+        {
+            rows.Add(new(r.GetInt64(0), r.GetFieldValue<DateTimeOffset>(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetString(5), r.IsDBNull(6) ? null : r.GetString(6)));
+        }
+
         return rows;
     }
 
@@ -107,7 +133,11 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
             var time = TimeZoneInfo.ConvertTime(row.OccurredAt, zone).ToString("MMM d, yyyy, h:mm:ss tt", CultureInfo.InvariantCulture);
             return $"<li><strong>{E(Labels.GetValueOrDefault(row.Event, row.Event))}</strong><span>{who}{(row.Subject is null ? "" : $" · Account: {E(row.Subject)}")}{(row.Detail.Length == 0 ? "" : $" · {E(row.Detail)}")}</span><span>{time}{(row.Address is null ? "" : $" · {E(row.Address)}")}</span></li>";
         })) + "</ol>";
-        if (rows.Count > PageSize) body += $"<p><a class='button-link secondary' href='/admin/activity?before={rows[PageSize - 1].Id}'>Older activity</a></p>";
+        if (rows.Count > PageSize)
+        {
+            body += $"<p><a class='button-link secondary' href='/admin/activity?before={rows[PageSize - 1].Id}'>Older activity</a></p>";
+        }
+
         return body + $"<form method='post' action='/admin/activity/retention'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Days to keep activity<input type='number' min='{MinRetentionDays}' max='{MaxRetentionDays}' name='days' value='{retentionDays}' required></label><button>Save</button></form>";
     }
 }

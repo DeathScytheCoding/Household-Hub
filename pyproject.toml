@@ -1,0 +1,22 @@
+# Ruff settings. The scripts are not a package: the project's version is in HouseholdHub/HouseholdHub.csproj.
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "S", "D"]
+# D203, D213: they contradict the Google docstring style. S603, S607: these scripts exist to run Docker, git and age, found on
+# PATH, always as a list of arguments and never through a shell.
+ignore = ["D203", "D213", "S603", "S607"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests ask only their own local servers, build SQL from their own values, and hold long SQL and page samples.
+"tests/*" = ["S101", "D", "S310", "S608", "E501"]
+# The table names in its SQL come from a fixed list in the file.
+"scripts/restore_drill.py" = ["S608"]
+
+[tool.ruff.format]
+quote-style = "double"

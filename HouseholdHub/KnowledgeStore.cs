@@ -15,7 +15,11 @@ public sealed class KnowledgeStore(string? connectionString)
 
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(connectionString)) throw new InvalidOperationException("Database is not configured.");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException("Database is not configured.");
+        }
+
         var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         return connection;
@@ -25,7 +29,11 @@ public sealed class KnowledgeStore(string? connectionString)
     private static NpgsqlCommand Command(NpgsqlConnection c, string sql, NpgsqlTransaction? tx, params (string Name, object Value)[] parameters)
     {
         var command = new NpgsqlCommand(sql, c, tx);
-        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value);
+        }
+
         return command;
     }
 
@@ -43,7 +51,11 @@ public sealed class KnowledgeStore(string? connectionString)
             """, null, ("user", s.UserId), ("category", category), ("terms", terms));
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<KnowledgePageSummary>();
-        while (await r.ReadAsync(ct)) rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetBoolean(4), r.GetFieldValue<DateTimeOffset>(5)));
+        while (await r.ReadAsync(ct))
+        {
+            rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetBoolean(4), r.GetFieldValue<DateTimeOffset>(5)));
+        }
+
         return rows;
     }
 
@@ -53,7 +65,11 @@ public sealed class KnowledgeStore(string? connectionString)
         await using var q = Command(c, $"SELECT min(p.category) FROM householdhub.knowledge_pages p WHERE p.category<>'' AND {VisiblePage} GROUP BY lower(p.category) ORDER BY lower(p.category)", null, ("user", s.UserId));
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<string>();
-        while (await r.ReadAsync(ct)) rows.Add(r.GetString(0));
+        while (await r.ReadAsync(ct))
+        {
+            rows.Add(r.GetString(0));
+        }
+
         return rows;
     }
 
@@ -79,7 +95,11 @@ public sealed class KnowledgeStore(string? connectionString)
         await using var c = await OpenAsync(ct);
         await using var q = Command(c, $"UPDATE householdhub.knowledge_pages p SET title=@title,category=@category,body=@body,is_shared=CASE WHEN p.owner_id=@user THEN @shared ELSE p.is_shared END,version=p.version+1,updated_by=@user,updated_at=now() WHERE p.id=@id AND p.version=@version AND {VisiblePage}", null,
             ("id", id), ("user", s.UserId), ("version", version), ("title", title), ("category", category), ("body", body), ("shared", shared));
-        if (await q.ExecuteNonQueryAsync(ct) == 1) return PageSaveResult.Saved;
+        if (await q.ExecuteNonQueryAsync(ct) == 1)
+        {
+            return PageSaveResult.Saved;
+        }
+
         return await PageAsync(s, id, ct) is null ? PageSaveResult.NotFound : PageSaveResult.Conflict;
     }
 
@@ -106,7 +126,11 @@ public sealed class KnowledgeStore(string? connectionString)
         await using var q = Command(c, $"SELECT p.id,p.title,p.is_shared FROM householdhub.knowledge_pages p {source} AND {VisiblePage} ORDER BY lower(p.title),p.id", null, ("id", id), ("user", s.UserId));
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<LinkedPage>();
-        while (await r.ReadAsync(ct)) rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetBoolean(2)));
+        while (await r.ReadAsync(ct))
+        {
+            rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetBoolean(2)));
+        }
+
         return rows;
     }
 
@@ -116,7 +140,11 @@ public sealed class KnowledgeStore(string? connectionString)
         await using var q = Command(c, $"SELECT t.id,t.list_id,t.title,l.name FROM householdhub.task_page_links k JOIN householdhub.tasks t ON t.id=k.task_id JOIN householdhub.task_lists l ON l.id=t.list_id WHERE k.page_id=@id AND {VisibleTaskList} ORDER BY lower(t.title),t.id", null, ("id", page), ("user", s.UserId));
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<LinkedTask>();
-        while (await r.ReadAsync(ct)) rows.Add(new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3)));
+        while (await r.ReadAsync(ct))
+        {
+            rows.Add(new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3)));
+        }
+
         return rows;
     }
 
@@ -132,24 +160,46 @@ public sealed class KnowledgeStore(string? connectionString)
         await using var c = await OpenAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
         await using var sourceQuery = Command(c, sourceSql, tx, ("source", source), ("list", list), ("user", s.UserId));
-        if (await sourceQuery.ExecuteScalarAsync(ct) is not bool sourceShared) return PageLinkResult.NotFound;
+        if (await sourceQuery.ExecuteScalarAsync(ct) is not bool sourceShared)
+        {
+            return PageLinkResult.NotFound;
+        }
         // Lock the target so its visibility cannot change between this check and the insert.
         await using var targetQuery = Command(c, $"SELECT p.is_shared FROM householdhub.knowledge_pages p WHERE p.id=@target AND {VisiblePage} FOR UPDATE OF p", tx, ("target", target), ("user", s.UserId));
-        if (await targetQuery.ExecuteScalarAsync(ct) is not bool targetShared) return PageLinkResult.NotFound;
+        if (await targetQuery.ExecuteScalarAsync(ct) is not bool targetShared)
+        {
+            return PageLinkResult.NotFound;
+        }
+
         if (sourceShared && !targetShared)
         {
-            if (!shareTarget) return PageLinkResult.PrivateTarget;
+            if (!shareTarget)
+            {
+                return PageLinkResult.PrivateTarget;
+            }
+
             await using var share = Command(c, "UPDATE householdhub.knowledge_pages SET is_shared=true,version=version+1,updated_by=@user,updated_at=now() WHERE id=@target AND owner_id=@user", tx, ("target", target), ("user", s.UserId));
-            if (await share.ExecuteNonQueryAsync(ct) != 1) return PageLinkResult.NotFound;
+            if (await share.ExecuteNonQueryAsync(ct) != 1)
+            {
+                return PageLinkResult.NotFound;
+            }
         }
-        await using (var insert = Command(c, insertSql, tx, ("source", source), ("target", target))) await insert.ExecuteNonQueryAsync(ct);
+        await using (var insert = Command(c, insertSql, tx, ("source", source), ("target", target)))
+        {
+            await insert.ExecuteNonQueryAsync(ct);
+        }
+
         await tx.CommitAsync(ct);
         return PageLinkResult.Linked;
     }
 
     public async Task<bool> UnlinkPageAsync(AuthSession s, Guid source, Guid target, CancellationToken ct)
     {
-        if (await PageAsync(s, source, ct) is null) return false;
+        if (await PageAsync(s, source, ct) is null)
+        {
+            return false;
+        }
+
         await using var c = await OpenAsync(ct);
         await using var q = Command(c, $"DELETE FROM householdhub.knowledge_page_links k USING householdhub.knowledge_pages p WHERE k.source_page_id=@source AND k.target_page_id=@target AND p.id=k.target_page_id AND {VisiblePage}", null, ("source", source), ("target", target), ("user", s.UserId));
         return await q.ExecuteNonQueryAsync(ct) == 1;

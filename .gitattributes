@@ -1,4 +1,21 @@
-scripts/postgres-init/*.sh text eol=lf
-scripts/postgres-init/*.sql text eol=lf
-.githooks/* text eol=lf
-scripts/container/*.sh text eol=lf
+# Line endings and binary files for every dev-standards project.
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.zip binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.mp3 binary
+*.mp4 binary
+*.wav binary

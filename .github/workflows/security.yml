@@ -20,6 +20,25 @@ permissions:
   pull-requests: read
 
 jobs:
+  code-style:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet --requirement requirements-dev.txt
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          pwsh -Command "Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force"
+
+      - name: Check formatting and lint rules
+        run: python3 scripts/code_style.py check
+
   static-analysis:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -217,7 +236,7 @@ jobs:
   publish:
     # Only main is published, and only after every check above has passed for the same commit.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [static-analysis, checks]
+    needs: [code-style, static-analysis, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # A second merge waits, so that two runs never move the latest tags at the same time.

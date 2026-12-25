@@ -7,10 +7,10 @@ import argparse
 import datetime as dt
 import hashlib
 import os
-from pathlib import Path
 import re
 import shutil
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import db_backup
@@ -20,6 +20,7 @@ NAME = re.compile(r"household-hub-(\d{8}T\d{6}Z)\.(dump\.age|files\.tar\.age|sha
 
 
 def sha256(path: Path) -> str:
+    """Return the SHA-256 checksum of a file."""
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
@@ -62,6 +63,7 @@ def keep(stamps: list[str], daily: int, weekly: int, monthly: int) -> set[str]:
 
 
 def prune(folder: Path, daily: int, weekly: int, monthly: int) -> list[str]:
+    """Delete the backups that no longer need to be kept, and return the times they were made."""
     found = backups(folder)
     # A backup that did not finish must not push out a good one.
     complete = [stamp for stamp, files in found.items() if len(files) == 3]
@@ -87,14 +89,34 @@ def copy(source: Path, destination: Path) -> None:
 
 
 def run(recipient: str, folder: Path, daily: int, weekly: int, monthly: int, same_disk: bool, local: Path) -> None:
+    """Make a backup, copy it to another place, check the copy, and remove old backups.
+
+    Args:
+        recipient: The age public key that can open the backup.
+        folder: Where the copy goes. It must already exist.
+        daily: How many daily backups to keep.
+        weekly: How many weekly backups to keep.
+        monthly: How many monthly backups to keep.
+        same_disk: Allow a folder on this computer's own disk.
+        local: Where this computer's own copy goes.
+
+    Raises:
+        SystemExit: If the folder is not usable or the copy is not good.
+    """
     # Creating the folder here would hide a drive that is not connected.
     if not folder.is_dir():
-        raise SystemExit(f"The backup folder is not available: {folder}. Connect the drive or network folder, and create the folder once by hand.")
+        raise SystemExit(
+            f"The backup folder is not available: {folder}. Connect the drive or network folder, "
+            "and create the folder once by hand."
+        )
     local.mkdir(parents=True, exist_ok=True)
     if not same_disk and folder.stat().st_dev == local.stat().st_dev:
-        raise SystemExit(f"{folder} is on the same disk as this computer's own copy, so one failure could lose both. Choose another drive or a network folder. "
-                         "If the folder is synchronized to another place, add --synced-folder.")
-    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        raise SystemExit(
+            f"{folder} is on the same disk as this computer's own copy, so one failure could lose both. "
+            "Choose another drive or a network folder. "
+            "If the folder is synchronized to another place, add --synced-folder."
+        )
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
     archive = local / f"household-hub-{stamp}.dump.age"
     db_backup.backup(recipient, archive)
     archives = [archive, db_backup.files_archive(archive)]
@@ -112,6 +134,15 @@ def run(recipient: str, folder: Path, daily: int, weekly: int, monthly: int, sam
 
 
 def verify(folder: Path, max_age_days: int) -> None:
+    """Check every backup in a folder.
+
+    Args:
+        folder: The folder to check.
+        max_age_days: How old the newest good backup may be.
+
+    Raises:
+        SystemExit: If a backup is damaged or there is no recent one.
+    """
     if not folder.is_dir():
         raise SystemExit(f"The backup folder is not available: {folder}")
     found = backups(folder)
@@ -120,13 +151,16 @@ def verify(folder: Path, max_age_days: int) -> None:
         print(f"BAD   {stamp}: {failure}")
     good = sorted(set(found) - set(failures))
     print(f"{len(good)} good backup(s) in {folder}" + (f", newest {good[-1]}" if good else ""))
-    if not good or dt.datetime.now(dt.timezone.utc) - dt.datetime.strptime(good[-1] + "+0000", "%Y%m%dT%H%M%SZ%z") > dt.timedelta(days=max_age_days):
+    if not good or dt.datetime.now(dt.UTC) - dt.datetime.strptime(
+        good[-1] + "+0000", "%Y%m%dT%H%M%SZ%z"
+    ) > dt.timedelta(days=max_age_days):
         raise SystemExit(f"There is no good backup from the last {max_age_days} days.")
     if failures:
         raise SystemExit("Some backups are not usable.")
 
 
 def count(value: str) -> int:
+    """Read a number of backups to keep from the command line."""
     number = int(value)
     if number < 0:
         raise argparse.ArgumentTypeError("use 0 or more")
@@ -134,22 +168,39 @@ def count(value: str) -> int:
 
 
 def main() -> int:
+    """Run the command named on the command line, and return the exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     make = commands.add_parser("run", help="back up, copy, check the copy, and remove old backups")
     make.add_argument("--recipient", required=True, help="age public recipient (age1...)")
-    make.add_argument("--to", type=Path, required=True, help="folder on another drive, a network folder, or a synchronized folder")
+    make.add_argument(
+        "--to", type=Path, required=True, help="folder on another drive, a network folder, or a synchronized folder"
+    )
     make.add_argument("--keep-daily", type=count, default=14)
     make.add_argument("--keep-weekly", type=count, default=8)
     make.add_argument("--keep-monthly", type=count, default=12)
-    make.add_argument("--synced-folder", action="store_true", help="the folder is on this disk, but another program copies it elsewhere")
+    make.add_argument(
+        "--synced-folder",
+        action="store_true",
+        help="the folder is on this disk, but another program copies it elsewhere",
+    )
     look = commands.add_parser("verify", help="check every backup in a folder against its checksums")
     look.add_argument("folder", type=Path)
-    look.add_argument("--max-age-days", type=int, default=3, help="fail when the newest good backup is older than this (default: 3)")
+    look.add_argument(
+        "--max-age-days", type=int, default=3, help="fail when the newest good backup is older than this (default: 3)"
+    )
     args = parser.parse_args()
     try:
         if args.command == "run":
-            run(args.recipient, args.to, args.keep_daily, args.keep_weekly, args.keep_monthly, args.synced_folder, db_backup.DEFAULT_BACKUP_DIR)
+            run(
+                args.recipient,
+                args.to,
+                args.keep_daily,
+                args.keep_weekly,
+                args.keep_monthly,
+                args.synced_folder,
+                db_backup.DEFAULT_BACKUP_DIR,
+            )
         else:
             verify(args.folder, args.max_age_days)
     except OSError as exc:

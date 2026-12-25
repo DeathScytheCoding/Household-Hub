@@ -9,10 +9,26 @@ public static class PageFileType
 
     public static string? Detect(ReadOnlySpan<byte> header)
     {
-        if (header.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF])) return "image/jpeg";
-        if (header.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) return "image/png";
-        if (header.StartsWith("GIF87a"u8) || header.StartsWith("GIF89a"u8)) return "image/gif";
-        if (header.Length >= 12 && header.StartsWith("RIFF"u8) && header[8..].StartsWith("WEBP"u8)) return "image/webp";
+        if (header.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]))
+        {
+            return "image/jpeg";
+        }
+
+        if (header.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+        {
+            return "image/png";
+        }
+
+        if (header.StartsWith("GIF87a"u8) || header.StartsWith("GIF89a"u8))
+        {
+            return "image/gif";
+        }
+
+        if (header.Length >= 12 && header.StartsWith("RIFF"u8) && header[8..].StartsWith("WEBP"u8))
+        {
+            return "image/webp";
+        }
+
         return header.StartsWith("%PDF-"u8) ? "application/pdf" : null;
     }
 
@@ -36,8 +52,16 @@ public static class PageFileType
         var extension = extensions.FirstOrDefault(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
         var stem = extension is null ? name : name[..^extension.Length];
         extension = extension is null ? extensions[0] : name[^extension.Length..];
-        if (stem.Length > MaxName - extension.Length) stem = stem[..(MaxName - extension.Length)];
-        if (stem.Length > 0 && char.IsHighSurrogate(stem[^1])) stem = stem[..^1];
+        if (stem.Length > MaxName - extension.Length)
+        {
+            stem = stem[..(MaxName - extension.Length)];
+        }
+
+        if (stem.Length > 0 && char.IsHighSurrogate(stem[^1]))
+        {
+            stem = stem[..^1];
+        }
+
         return (stem.Length == 0 ? "file" : stem) + extension;
     }
 }
