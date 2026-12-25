@@ -288,6 +288,7 @@ routes.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore sto
     var tasks = await store.ListTasksAsync(session, id, zone, ct);
     var members = list.IsShared ? await store.ActiveMembersAsync(ct) : [];
     var taskForm = TaskForm(id, session, members, HouseholdTimeZone(app.Configuration));
+    var settingsSaved = SettingsForms.WasSaved(ctx, "list-settings");
     var showTaskComposer = ctx.Request.Query.ContainsKey("newTask");
     var body = $"<header class='list-heading'><div><p>{(list.IsShared ? "Shared with household" : "Personal list")}</p>{(string.IsNullOrEmpty(list.Description) ? "" : $"<p>{E(list.Description)}</p>")}</div><div class='list-actions'><a class='button-link mobile-add-task' href='/lists/{id}/tasks/new'>Add task</a><a class='button-link desktop-add-task' href='/lists/{id}?newTask=1'>Add task</a></div></header><div class='list-layout'><section class='list-content' aria-label='Tasks'>";
     if (tasks.Count > 0) { body += "<ul class='task-list'>"; foreach (var task in tasks) { body += TaskCard(task, session, zone, showCompleted: true, editable: true, shared: list.IsShared, members: members); } body += "</ul>"; }
@@ -296,7 +297,7 @@ routes.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore sto
         body += "<p>No tasks yet.</p>";
     }
 
-    body += $"</section><aside id='task-composer' class='task-composer' {(showTaskComposer ? "" : "hidden")}><h2>New task</h2>{taskForm}</aside></div><details id='list-settings' class='list-settings'><summary>Settings</summary><form method='post' action='/lists/{id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' value='{E(list.Name)}' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'>{E(list.Description)}</textarea></label><button>Save</button></form></details>";
+    body += $"</section><aside id='task-composer' class='task-composer' {(showTaskComposer ? "" : "hidden")}><h2>New task</h2>{taskForm}</aside></div><details id='list-settings' class='list-settings'{(settingsSaved ? " open" : "")}><summary>Settings</summary><form data-settings method='post' action='/lists/{id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' value='{E(list.Name)}' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'>{E(list.Description)}</textarea></label>{SettingsForms.SaveRow("Save", settingsSaved)}</form></details>";
     // The content security policy blocks inline confirm() handlers, so deletion uses a required checkbox, as on pages.
     body += $"<details class='list-settings'><summary>Delete this list</summary><form method='post' action='/lists/{id}/delete'><input type='hidden' name='csrf' value='{session.Csrf}'><p>{(list.IsShared ? "This removes the list and all its tasks for everyone in the household." : "This removes your personal list and all its tasks.")} It cannot be undone.</p><label class='check-label'><input type='checkbox' name='confirm' value='yes' required><span>Yes, delete this list</span></label><button class='danger'>Delete list and its tasks</button></form></details>";
     return Html(ctx, list.Name, body, nav: "lists", session: session, parents: []);
@@ -620,7 +621,7 @@ routes.MapPost("/lists/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthSto
         return Results.NotFound();
     }
 
-    return Results.Redirect($"/lists/{id}");
+    return Results.Redirect(SettingsForms.SavedAddress($"/lists/{id}", "list-settings"));
 });
 routes.MapPost("/login", async (HttpContext ctx, AuthStore store, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
 {
@@ -682,7 +683,7 @@ routes.MapGet("/admin/accounts", async (HttpContext ctx, AuthStore store, AuditL
     html += "</ul><h2>Accounts</h2><ul>";
     foreach (var u in rows) { html += "<li>" + System.Net.WebUtility.HtmlEncode(u.Email) + " — " + u.Role + (u.Removed is null ? " <form style='display:inline' method='post' action='/admin/remove'><input type='hidden' name='csrf' value='" + s.Csrf + "'><input type='hidden' name='id' value='" + u.Id + "'><input name='password' type='password' placeholder='Confirm password' required><label class='check-label'><input type='checkbox' name='confirm' value='yes' required> <span>Remove account</span></label><button>Remove</button></form>" : " removed " + u.Removed.Value.UtcDateTime.ToString("u") + "; recovery until " + u.Purge!.Value.UtcDateTime.ToString("u") + " <form style='display:inline' method='post' action='/admin/restore'><input type='hidden' name='csrf' value='" + s.Csrf + "'><input type='hidden' name='id' value='" + u.Id + "'><button>Restore</button></form>") + "</li>"; }
     var recoveryDays = await store.RecoveryDaysAsync(ct);
-    return Html(ctx, "Household accounts", html + "</ul><p>Recovery window: " + recoveryDays + (recoveryDays == 1 ? " day." : " days.") + "</p><form method='post' action='/admin/recovery-window'><input type='hidden' name='csrf' value='" + s.Csrf + "'><label>Recovery days<input type='number' min='1' max='3650' name='days' value='" + recoveryDays + "' required></label><button>Save recovery window</button></form>", nav: "admin", session: s);
+    return Html(ctx, "Household accounts", html + "</ul><p>Recovery window: " + recoveryDays + (recoveryDays == 1 ? " day." : " days.") + "</p><form data-settings id='recovery' method='post' action='/admin/recovery-window'><input type='hidden' name='csrf' value='" + s.Csrf + "'><label>Recovery days<input type='number' min='1' max='3650' name='days' value='" + recoveryDays + "' required></label>" + SettingsForms.SaveRow("Save recovery window", SettingsForms.WasSaved(ctx, "recovery")) + "</form>", nav: "admin", session: s);
 });
 routes.MapGet("/admin/activity", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) =>
 {
@@ -693,7 +694,7 @@ routes.MapGet("/admin/activity", async (HttpContext ctx, AuthStore store, AuditL
     }
 
     long? before = long.TryParse(ctx.Request.Query["before"], NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : null;
-    return Html(ctx, "Household activity", AuditLog.Page(await audit.RecentAsync(before, ct), await audit.RetentionDaysAsync(ct), session!, HouseholdTimeZone(app.Configuration)), nav: "admin", session: session, parents: []);
+    return Html(ctx, "Household activity", AuditLog.Page(await audit.RecentAsync(before, ct), await audit.RetentionDaysAsync(ct), session!, HouseholdTimeZone(app.Configuration), SettingsForms.WasSaved(ctx, "retention")), nav: "admin", session: session, parents: []);
 });
 routes.MapPost("/admin/activity/retention", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) =>
 {
@@ -721,9 +722,9 @@ routes.MapPost("/admin/activity/retention", async (HttpContext ctx, AuthStore st
         await audit.WriteAsync(ctx, AuditLog.RetentionChanged, session!.UserId, detail: $"{previous} to {days} days");
     }
 
-    return Results.Redirect("/admin/activity");
+    return Results.Redirect(SettingsForms.SavedAddress("/admin/activity", "retention"));
 });
-routes.MapPost("/admin/recovery-window", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (!HouseholdAuthorization.CanManageHousehold(s)) { return await audit.DenyAdminAsync(ctx, s); } var f = await ctx.Request.ReadFormAsync(ct); if (!ValidCsrf(f, s!) || !int.TryParse(f["days"], out var days) || days is < 1 or > 3650) { return Results.BadRequest("Enter a recovery window from 1 to 3650 days."); } var previous = await store.RecoveryDaysAsync(ct); await store.SetRecoveryDaysAsync(days, ct); if (days != previous) { await audit.WriteAsync(ctx, AuditLog.RecoveryChanged, s!.UserId, detail: $"{previous} to {days} days"); } return Results.Redirect("/admin/accounts"); });
+routes.MapPost("/admin/recovery-window", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (!HouseholdAuthorization.CanManageHousehold(s)) { return await audit.DenyAdminAsync(ctx, s); } var f = await ctx.Request.ReadFormAsync(ct); if (!ValidCsrf(f, s!) || !int.TryParse(f["days"], out var days) || days is < 1 or > 3650) { return Results.BadRequest("Enter a recovery window from 1 to 3650 days."); } var previous = await store.RecoveryDaysAsync(ct); await store.SetRecoveryDaysAsync(days, ct); if (days != previous) { await audit.WriteAsync(ctx, AuditLog.RecoveryChanged, s!.UserId, detail: $"{previous} to {days} days"); } return Results.Redirect(SettingsForms.SavedAddress("/admin/accounts", "recovery")); });
 routes.MapPost("/admin/invites/revoke", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (!HouseholdAuthorization.CanManageHousehold(s)) { return await audit.DenyAdminAsync(ctx, s); } var f = await ctx.Request.ReadFormAsync(ct); var hash = f["hash"].ToString(); if (!ValidCsrf(f, s!) || hash.Length != 64 || !hash.All(Uri.IsHexDigit)) { return Results.BadRequest(); } if (await store.RevokeInviteAsync(hash, ct)) { await audit.WriteAsync(ctx, AuditLog.InviteRevoked, s!.UserId); } return Results.Redirect("/admin/accounts"); });
 routes.MapPost("/admin/invite", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (!HouseholdAuthorization.CanManageHousehold(s)) { return await audit.DenyAdminAsync(ctx, s); } var f = await ctx.Request.ReadFormAsync(ct); if (!ValidCsrf(f, s!)) { return Results.BadRequest(); } var email = f["email"].ToString().Trim(); if (!ValidEmail(email)) { return Results.BadRequest("Invalid email."); } var token = await store.InviteAsync(s!.UserId, email, ct); if (token is not null) { await audit.WriteAsync(ctx, AuditLog.InviteCreated, s.UserId); } return token is null ? Html(ctx, "Invitation unavailable", "<p>This address already has an account or invitation.</p><a href='/admin/accounts'>Back</a>", 409) : Html(ctx, "Invitation created", "<p>Share this one-time code out of band. It expires in seven days:</p><code>" + token + "</code><p>Enrollment page: <a href='/invite/claim'>/invite/claim</a></p><a href='/admin/accounts'>Back</a>"); }).RequireRateLimiting(RequestGuards.SignInPolicy);
 routes.MapGet("/invite/claim", (HttpContext ctx) => Html(ctx, "Join household", "<form method='post'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Invitation code<input name='code' maxlength='64' required autocomplete='off'></label><label>Password<input name='password' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Join</button></form>"));
@@ -801,7 +802,7 @@ static IResult Html(HttpContext context, string title, string body, int status =
     var mainClass = session is null ? "public" : "app-main";
     // A new version waits until the member asks for it, so a half-filled form is never reloaded.
     var updateBanner = session is null ? "" : "<div id='app-update' class='app-update' role='status' hidden><span>Update available</span><button type='button'>Reload</button></div>";
-    var updateScript = session is null ? "" : $"<script nonce='{nonce}'>{UpdateScript}</script>";
+    var updateScript = session is null ? "" : $"<script nonce='{nonce}'>{UpdateScript}</script><script nonce='{nonce}'>{SettingsForms.Script}</script>";
     var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='/app.css'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateBanner}<div class='{mainClass}'><header class='topbar'>{breadcrumbs}{logout}</header><main id='main' tabindex='-1'>{back}<h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]'))e.target.closest('fieldset').querySelector('[data-reminder-fields]').hidden=!e.target.checked;}});</script>{updateScript}</body></html>";
     return Results.Content(page, "text/html; charset=utf-8", statusCode: status);
 }

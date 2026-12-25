@@ -123,7 +123,7 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
         await q.ExecuteNonQueryAsync(ct);
     }
 
-    public static string Page(IReadOnlyList<AuditEntry> rows, int retentionDays, AuthSession session, TimeZoneInfo zone)
+    public static string Page(IReadOnlyList<AuditEntry> rows, int retentionDays, AuthSession session, TimeZoneInfo zone, bool saved)
     {
         static string E(string value) => WebUtility.HtmlEncode(value);
         var body = "<p>Sign-ins and administrator actions, newest first.</p>";
@@ -138,7 +138,7 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
             body += $"<p><a class='button-link secondary' href='/admin/activity?before={rows[PageSize - 1].Id}'>Older activity</a></p>";
         }
 
-        return body + $"<form method='post' action='/admin/activity/retention'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Days to keep activity<input type='number' min='{MinRetentionDays}' max='{MaxRetentionDays}' name='days' value='{retentionDays}' required></label><button>Save</button></form>";
+        return body + $"<form data-settings id='retention' method='post' action='/admin/activity/retention'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Days to keep activity<input type='number' min='{MinRetentionDays}' max='{MaxRetentionDays}' name='days' value='{retentionDays}' required></label>{SettingsForms.SaveRow("Save", saved)}</form>";
     }
 }
 

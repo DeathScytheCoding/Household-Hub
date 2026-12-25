@@ -1580,7 +1580,14 @@ try
         {
             throw 'Notification settings could not be saved.'
         }
+        # Saving leads back to a page that confirms it, and only then.
+        $savedSettings = & $guardPost '/notifications/settings' @{ tasks = 'yes'; calendar = 'yes'; quietStart = '22:00'; quietEnd = '07:00' }
+        $confirmation = (& $guardGet ([string]$savedSettings.Headers['Location'] -replace '#.*')).Content
         $notifications = & $guardGet '/notifications'
+        if ($confirmation -notmatch "Save settings</button><span role='status'>Saved<" -or $notifications.Content -notmatch "Save settings</button><span role='status'><")
+        {
+            throw 'Saving the notification settings was not confirmed.'
+        }
         if ($notifications.Content -notmatch "name='tasks' value='yes' checked" -or $notifications.Content -match "name='routines' value='yes' checked" -or $notifications.Content -notmatch "name='quietStart' value='22:00'")
         {
             throw 'Notification settings were not kept.'

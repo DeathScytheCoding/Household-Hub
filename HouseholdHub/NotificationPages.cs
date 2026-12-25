@@ -23,7 +23,7 @@ public static class NotificationPages
                 "failed" => "<p class='form-problem' role='alert'>The test could not be sent. The device list below shows why.</p>",
                 _ => ""
             };
-            var body = notice + Recent(session, await store.RecentAsync(session.UserId, RecentCount, ct), zone) + Devices(session, await store.DevicesAsync(session.UserId, ct), sender.PublicKey, zone) + Settings(session, await store.SettingsAsync(session.UserId, ct), zone);
+            var body = notice + Recent(session, await store.RecentAsync(session.UserId, RecentCount, ct), zone) + Devices(session, await store.DevicesAsync(session.UserId, ct), sender.PublicKey, zone) + Settings(session, await store.SettingsAsync(session.UserId, ct), zone, SettingsForms.WasSaved(ctx, "settings"));
             return html(ctx, "Notifications", body + $"<script nonce='{ctx.Items["CspNonce"]}'>{DeviceScript}</script>", nav: "notifications", session: session);
         });
 
@@ -57,7 +57,7 @@ public static class NotificationPages
                 }
 
                 await store.SaveSettingsAsync(session.UserId, new(form["tasks"] == "yes", form["calendar"] == "yes", form["routines"] == "yes", start, end), ct);
-                return Results.Redirect("/notifications");
+                return Results.Redirect(SettingsForms.SavedAddress("/notifications", "settings"));
             }, ct));
 
         app.MapPost("/notifications/devices", (HttpContext ctx, AuthStore auth, ReminderStore store, WebPushSender sender, CancellationToken ct) =>
@@ -171,11 +171,11 @@ public static class NotificationPages
         };
     }
 
-    private static string Settings(AuthSession session, ReminderSettings s, TimeZoneInfo zone)
+    private static string Settings(AuthSession session, ReminderSettings s, TimeZoneInfo zone, bool saved)
     {
         static string Check(string name, string label, bool on) => $"<label class='check-label'><input type='checkbox' name='{name}' value='yes'{(on ? " checked" : "")}><span>{label}</span></label>";
-        return $"<section class='agenda' id='settings'><h2>What to remind you about</h2><form method='post' action='/notifications/settings'>{Csrf(session)}{Check("tasks", "Tasks", s.Tasks)}{Check("calendar", "Calendar events, including shared ones", s.Calendar)}{Check("routines", "Routines", s.Routines)}"
-            + $"<h3>Quiet hours</h3><p>Your devices stay silent between these times. Anything still waiting arrives as one notification afterward. Uses {E(zone.Id)} time. Clear both to turn quiet hours off.</p><div class='field-pair'><label>From<input type='time' name='quietStart' value='{Clock(s.QuietStart)}'></label><label>To<input type='time' name='quietEnd' value='{Clock(s.QuietEnd)}'></label></div><button>Save settings</button></form></section>";
+        return $"<section class='agenda' id='settings'><h2>What to remind you about</h2><form data-settings method='post' action='/notifications/settings'>{Csrf(session)}{Check("tasks", "Tasks", s.Tasks)}{Check("calendar", "Calendar events, including shared ones", s.Calendar)}{Check("routines", "Routines", s.Routines)}"
+            + $"<h3>Quiet hours</h3><p>Your devices stay silent between these times. Anything still waiting arrives as one notification afterward. Uses {E(zone.Id)} time. Clear both to turn quiet hours off.</p><div class='field-pair'><label>From<input type='time' name='quietStart' value='{Clock(s.QuietStart)}'></label><label>To<input type='time' name='quietEnd' value='{Clock(s.QuietEnd)}'></label></div>{SettingsForms.SaveRow("Save settings", saved)}</form></section>";
     }
 
     /// <summary>The reminder choices for tasks and events. The time applies only to items without a time of their own.</summary>
