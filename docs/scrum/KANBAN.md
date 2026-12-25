@@ -37,7 +37,7 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-016 | Image publishing on request | Sprint 02 |
 
 ## In progress
 
@@ -108,6 +108,7 @@ Kept for later, deliberately not planned (for example **[LATER]** spec items). M
 | B-013 | Memory journal | Future idea, not committed to a release |
 | B-014 | Document storage | Future idea, not committed to a release |
 | B-015 | Additional integrations | Future idea, not committed to a release |
+| B-017 | Nightly and stable image trains | Waits for 1.0.0 (D-015) |
 
 ## Dropped
 

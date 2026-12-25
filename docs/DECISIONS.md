@@ -31,6 +31,9 @@
 | D-011 | 2026-12-25 | How shared content assigned to a removed member should be reassigned or shown in each affected module. | Carried over from "Open product decisions" in the old backlog | User | Open | Each content module |
 | D-012 | 2026-12-25 | Malware scanning for uploaded files. Storage, limits, backups, and deletion are settled in the [images and files record](archive/sprints/knowledge-base-images-and-files.md). | Carried over from "Open product decisions" in the old backlog | User | Open | P1-07 |
 | D-013 | 2026-12-25 | Account enrollment uses administrator-issued, single-use codes shared out of band; revisit delivery only if the household needs automated invitations. MFA remains a possible future feature and is deferred from MVP. | Carried over from "Open product decisions" in the old backlog | User | Open | P1-01, SEC-04 |
+| D-014 | 2026-12-25 | Images are published only when features are done and ready to test, never by a merge. Until 1.0.0, every image is tagged `latest` and has no other tag | The server should change only when there is something to test | User | Accepted | B-016, `security.yml` |
+| D-015 | 2026-12-25 | From 1.0.0 on, builds for testing use a nightly train, and `latest` is the stable train | The user's plan for after the first release | User | Accepted | B-017 |
+| D-016 | 2026-12-25 | Sprint 02 holds only B-016 and starts without a separate plan approval | The user asked for this change directly. The merge still needs the user's approval | Agent | Accepted | Sprint 02 |
 
 ## Decision records
 

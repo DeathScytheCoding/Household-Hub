@@ -41,6 +41,8 @@ An item may move from Proposed to Ready only when:
 | B-006 | Changelog | docs | P1 | 1 | none (project process) |
 | B-007 | C# doc comments | docs | P2 | 8 | none (code style) |
 | B-008 | C# line length | style | P2 | 5 | none (code style) |
+| B-016 | Image publishing on request | ci | P1 | 2 | none (D-014) |
+| B-017 | Nightly and stable image trains | ci | P3 | 3 | none (D-015) |
 | SEC-01 | Hardened base deployment | feat | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
 | SEC-02 | Target-host network checks | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
 | SEC-03 | Off-host backup and restore exercise | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
@@ -546,3 +548,39 @@ An item may move from Proposed to Ready only when:
 - **Description:** Add only for a clear household use case and after external-service security review
 - **Acceptance criteria:** to be written before it can become Ready
 - **Notes:** converted on 2026-12-25 from "Future ideas" in the old backlog, where it had no ID
+
+### B-016 Image publishing on request
+
+- **Type:** ci
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** none (D-014)
+- **From idea:** asked for by the user on 2026-12-25
+- **Depends on:** none
+
+**Description:** Merging to `main` no longer publishes images. The workflow publishes them only when it is started by hand
+with the publish option, once features are done and ready to test. Every image is tagged `latest`.
+
+**Acceptance criteria:**
+
+- [ ] A push to `main`, a pull request and the weekly run never publish images
+- [ ] Starting the workflow on `main` with the publish option publishes both images, after every check passes
+- [ ] The only tag that is published is `latest`
+- [ ] The Portainer guide and the project notes describe this
+
+### B-017 Nightly and stable image trains
+
+- **Type:** ci
+- **Priority:** P3
+- **Estimate:** 3
+- **Requirements:** none (D-015)
+- **From idea:** asked for by the user on 2026-12-25
+- **Depends on:** the release of 1.0.0
+
+**Description:** From 1.0.0 on, builds for testing are tagged `nightly`, and `latest` is the stable version.
+
+**Acceptance criteria:**
+
+- [ ] Test builds are published as `nightly` and never change `latest`
+- [ ] `latest` changes only for a stable release
+- [ ] The Portainer guide explains how to choose a train

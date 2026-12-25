@@ -569,8 +569,8 @@ These notes win over the sections above where they differ.
 
 - **Merging (D-003).** Claude merges a sprint pull request, with a merge commit, but only after the user approves that merge.
   An approval covers one pull request. Never merge without it.
-- **Credits (D-004).** Claude credits and the "Requested by" line are allowed in commits and pull requests. In a commit they come last,
-  after a blank line. The commit hook accepts them there; the rest of the hook is the standard one.
+- **Credits (D-004).** Claude credits are allowed in commits and pull requests, and the "Requested by" line in pull request descriptions.
+  In a commit the credit lines come last, after a blank line. The commit hook accepts them there; the rest of the hook is the standard one.
 - **Existing C# code (D-006).** Members without doc comments and lines over 120 characters stay until B-007 and B-008. New and changed code follows the rules.
 - **JavaScript (D-007).** There is no Node, ESLint, Vitest or `package.json`. Follow the JavaScript rules by hand.
 - **Tests (D-009).** Python tests use `unittest`, and the container tests are scripts. New C# unit tests use xUnit, in `tests/recurrence-checks`.
