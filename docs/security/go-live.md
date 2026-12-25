@@ -7,7 +7,7 @@ Run commands from the repository folder. Python 3.11 or newer, Docker, and `age`
 ## 1. Deploy the reviewed version
 
 - [ ] Check out `main`, and confirm that **Security checks** passed for that commit on GitHub.
-- [ ] Set `TRUSTED_PROXY_IPS` to the reverse proxy container's fixed address and `PROXY_NETWORK` to its network, as described in the [README](../../README.md#reverse-proxy-deployment). Do not use the development or LAN overlay.
+- [ ] Set `TRUSTED_PROXY_IPS` to the reverse proxy container's fixed address and `PROXY_NETWORK` to its network, as described in the [Reverse proxy deployment](../self-hosting.md#reverse-proxy-deployment). Do not use the development or LAN overlay.
 - [ ] On Linux, run `chmod 700 secrets`.
 - [ ] Build, update the database, and start:
 
