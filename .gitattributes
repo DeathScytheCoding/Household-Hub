@@ -1,3 +1,4 @@
 scripts/postgres-init/*.sh text eol=lf
 scripts/postgres-init/*.sql text eol=lf
 .githooks/* text eol=lf
+scripts/container/*.sh text eol=lf

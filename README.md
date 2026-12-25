@@ -89,6 +89,10 @@ Stop the containers with `docker compose -f compose.yaml -f compose.dev.yaml dow
 
 If the database repeatedly fails during its first start with data-directory ownership errors, the existing volume may have been initialized partially. For this new, empty installation, stop the stack and remove its volumes with `docker compose -f compose.yaml -f compose.dev.yaml down -v`, then start it again. This permanently deletes any data already stored in this stack.
 
+## Run on a server with Portainer
+
+Every merge to `main` that passes all checks publishes private images to the GitHub container registry. [Running Household Hub in Portainer](docs/portainer.md) explains how to run them from a stack, without a copy of this repository or the PowerShell scripts.
+
 ## Reverse proxy deployment
 
 The base Compose file publishes no host ports. Connect the app to the existing reverse proxy's Docker network by setting `PROXY_NETWORK` to its name and `PROXY_NETWORK_EXTERNAL=true`, then deploy with `docker compose up -d --build`. The database remains exclusively on the internal backend network. Terminate HTTPS at the proxy and configure the proxy to forward to `app:8080`.
