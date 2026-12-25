@@ -22,7 +22,7 @@ BASE = f"http://127.0.0.1:{PORT}"
 VERSION = f"check-{uuid.uuid4().hex[:8]}"
 IMAGES = {
     os.environ.get("APP_CHECK_IMAGE", "household-hub:ci"): f"ghcr.io/deathscythecoding/household-hub:{VERSION}",
-    os.environ.get("DATABASE_CHECK_IMAGE", "household-hub-postgres:ci"): f"ghcr.io/deathscythecoding/household-hub-postgres:{VERSION}",
+    os.environ.get("DATABASE_CHECK_IMAGE", "household-hub-postgres:ci"): f"ghcr.io/deathscythecoding/household-hub-database:{VERSION}",
 }
 ENVIRONMENT = {**os.environ, "HUB_VERSION": VERSION, "PORT": PORT, "PUSH_CONTACT": "mailto:first@example.test"}
 COMPOSE = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "deploy/portainer.yaml")]
