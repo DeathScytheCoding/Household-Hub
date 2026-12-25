@@ -585,7 +585,8 @@ These notes win over the sections above where they differ.
 - Migration number `006` is unused on purpose. A new migration must also be added to
   `scripts/Initialize-AuthSchema.ps1` and to the volume list in `compose.yaml`; check `Dockerfile.postgres` and
   `scripts/container/update-database.sh` too.
-- A merge to `main` publishes new images, which the user's server installs at its next update.
+- A merge to `main` publishes nothing. When features are ready to test, and the user agrees, start `security.yml` on `main` with `publish`
+  turned on (D-014). The only tag is `latest` until 1.0.0; the trains after that are B-017.
 - A passing CI run does not complete work on the user's server. Record where that was checked, and by whom.
 - Do not call the app production-ready or fit for the public internet until SEC-08 is done.
 - Tests that run on the host must use the time zone name `America/Indiana/Indianapolis`.

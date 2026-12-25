@@ -14,6 +14,10 @@ on:
         description: Also send attack requests to the disposable copy (adds up to 45 minutes)
         type: boolean
         default: false
+      publish:
+        description: Publish the images as latest when every check passes (main only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -234,12 +238,12 @@ jobs:
         run: python tests/PortainerStack.Integration.py
 
   publish:
-    # Only main is published, and only after every check above has passed for the same commit.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Images are published only on request, when features are ready to test (D-014). A merge never publishes.
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
     needs: [code-style, static-analysis, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # A second merge waits, so that two runs never move the latest tags at the same time.
+    # A second request waits, so that two runs never change the images at the same time.
     concurrency:
       group: publish-images
       cancel-in-progress: false
@@ -259,10 +263,10 @@ jobs:
       # Build records are left out: with them, an image is a list whose parts do not name this repository,
       # so the registry creates a package that this workflow may not write to and denies the push.
       - name: Build the application image
-        run: docker build --provenance=false --sbom=false --build-arg SOURCE_REVISION --tag "$APP_IMAGE:$SOURCE_REVISION" .
+        run: docker build --provenance=false --sbom=false --build-arg SOURCE_REVISION --tag "$APP_IMAGE:latest" .
 
       - name: Build the PostgreSQL image
-        run: docker build --provenance=false --sbom=false --build-arg SOURCE_REVISION --tag "$DATABASE_IMAGE:$SOURCE_REVISION" --file Dockerfile.postgres .
+        run: docker build --provenance=false --sbom=false --build-arg SOURCE_REVISION --tag "$DATABASE_IMAGE:latest" --file Dockerfile.postgres .
 
       - name: Sign in to the GitHub container registry
         env:
@@ -270,25 +274,10 @@ jobs:
           REGISTRY_USER: ${{ github.actor }}
         run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
 
-      - name: Publish this version
+      - name: Publish both images
         run: |
-          docker push "$DATABASE_IMAGE:$SOURCE_REVISION"
-          docker push "$APP_IMAGE:$SOURCE_REVISION"
-
-      - name: Make it the latest version
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # An older run that finishes late must not replace a newer version.
-          newest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [ "$newest" != "$SOURCE_REVISION" ]; then
-            echo "main has moved on to $newest, so the latest tags stay as they are."
-            exit 0
-          fi
-          for image in "$DATABASE_IMAGE" "$APP_IMAGE"; do
-            docker tag "$image:$SOURCE_REVISION" "$image:latest"
-            docker push "$image:latest"
-          done
+          docker push "$DATABASE_IMAGE:latest"
+          docker push "$APP_IMAGE:latest"
 
       - name: Sign out of the registry
         if: always()

@@ -20,15 +20,21 @@ It needs a Docker standalone environment (not Swarm) on a 64-bit Intel or AMD se
 | `PUSH_CONTACT` | A contact address for the push services, such as `mailto:you@example.com`. Push notifications stay off without it. |
 | `TIME_ZONE` | The household's time zone. The default is `America/Indianapolis`. |
 | `TRUSTED_PROXY_IPS`, `TRUSTED_PROXY_CIDRS` | The reverse proxy's address or narrow network, as the app sees it. Without one, all visitors who come through the proxy share the same sign-in limits. |
-| `HUB_VERSION` | A full commit ID, to run that version instead of `latest`. |
+| `HUB_VERSION` | The image tag. Leave it out: `latest`, the default, is the only tag that is published. |
 
 Phones allow push notifications only over HTTPS. Forward an HTTPS address from a reverse proxy to `BIND_IP` and `PORT`, and keep the original `Host` header. Allow requests of at least 11 MB for page files.
 
 ## Update
 
-Open the stack's **Editor** tab and choose **Update the stack**. It downloads the newest images, applies new database changes, and then starts the app. Two containers, `prepare-secrets` and `update-database`, are meant to exit after each deployment. If `update-database` fails, the app does not start, and that container's log says why.
+New images are published only when features are ready to test, not after every merge. To install them, open the stack's **Editor** tab and choose **Update the stack**. It downloads the newest images, applies new database changes, and then starts the app. Two containers, `prepare-secrets` and `update-database`, are meant to exit after each deployment. If `update-database` fails, the app does not start, and that container's log says why.
 
 When `deploy/portainer.yaml` itself changes, paste in the new file first.
+
+## Publish new images
+
+On GitHub, open **Actions → Security checks → Run workflow**, keep the branch `main`, tick **Publish the images as latest**, and start it. Both images are published as `latest` after every check passes. Nothing is published if a check fails.
+
+Before 1.0.0, `latest` is the only tag. After that, builds for testing are planned to have their own nightly tag, and `latest` will be the stable version.
 
 ## Data
 
