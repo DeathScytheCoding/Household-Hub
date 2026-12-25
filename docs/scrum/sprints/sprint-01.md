@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Ready to merge |
+| Status | Merged |
 | Branch | `sprint/01-standards-migration`, cut from `main` at `a098a47` |
 | Planned | 2026-12-25 |
 | Approved | 2026-12-25 (D-001) |

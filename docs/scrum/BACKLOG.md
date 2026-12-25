@@ -41,6 +41,8 @@ An item may move from Proposed to Ready only when:
 | B-006 | Changelog | docs | P1 | 1 | none (project process) |
 | B-007 | C# doc comments | docs | P2 | 8 | none (code style) |
 | B-008 | C# line length | style | P2 | 5 | none (code style) |
+| B-016 | Image publishing on request | ci | P1 | 2 | none (D-014) |
+| B-017 | Nightly and stable image trains | ci | P1 | 3 | none (D-019) |
 | SEC-01 | Hardened base deployment | feat | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
 | SEC-02 | Target-host network checks | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
 | SEC-03 | Off-host backup and restore exercise | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
@@ -546,3 +548,45 @@ An item may move from Proposed to Ready only when:
 - **Description:** Add only for a clear household use case and after external-service security review
 - **Acceptance criteria:** to be written before it can become Ready
 - **Notes:** converted on 2026-12-25 from "Future ideas" in the old backlog, where it had no ID
+
+### B-016 Image publishing on request
+
+- **Type:** ci
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** none (D-014)
+- **From idea:** asked for by the user on 2026-12-25
+- **Depends on:** none
+
+**Description:** Merging to `main` no longer publishes images. The workflow publishes them only when it is started by hand
+with the publish option, once features are done and ready to test. Every image is tagged `latest`.
+
+**Acceptance criteria:**
+
+- [ ] A push to `main`, a pull request and the weekly run never publish images
+- [ ] Starting the workflow on `main` with the publish option publishes both images, after every check passes
+- [ ] The only tag that is published is `latest`
+- [ ] The Portainer guide and the project notes describe this
+
+### B-017 Nightly and stable image trains
+
+- **Type:** ci
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** none (D-019)
+- **From idea:** asked for by the user on 2026-12-25
+- **Depends on:** none
+
+**Description:** Every merge into the current sprint branch publishes `nightly` images. Merging the sprint into `main`
+publishes `latest`, the stable version.
+
+_Note, 2026-12-25: this item was planned for after 1.0.0. The user chose to start now, with a `develop` branch (D-017), so the priority,
+the dependency and the criteria changed. Later that day the user dropped `develop`: the sprint branch itself builds the nightlies (D-019)._
+
+**Acceptance criteria:**
+
+- [ ] A push to a sprint branch publishes both images as `nightly`, after every check passes, and never changes `latest`
+- [ ] `latest` changes only after a push to `main`
+- [ ] Pull requests, the weekly run and pushes that change only documents publish nothing
+- [ ] A nightly stack runs beside the normal one with its own data, and the Portainer guide explains how
+- [ ] The project notes describe what each branch publishes

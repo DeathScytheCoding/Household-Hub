@@ -20,15 +20,31 @@ It needs a Docker standalone environment (not Swarm) on a 64-bit Intel or AMD se
 | `PUSH_CONTACT` | A contact address for the push services, such as `mailto:you@example.com`. Push notifications stay off without it. |
 | `TIME_ZONE` | The household's time zone. The default is `America/Indianapolis`. |
 | `TRUSTED_PROXY_IPS`, `TRUSTED_PROXY_CIDRS` | The reverse proxy's address or narrow network, as the app sees it. Without one, all visitors who come through the proxy share the same sign-in limits. |
-| `HUB_VERSION` | A full commit ID, to run that version instead of `latest`. |
+| `HUB_VERSION` | `latest`, the default, is the stable version. `nightly` is the newest development build; see [Nightly builds](#nightly-builds) before you use it. |
 
 Phones allow push notifications only over HTTPS. Forward an HTTPS address from a reverse proxy to `BIND_IP` and `PORT`, and keep the original `Host` header. Allow requests of at least 11 MB for page files.
 
 ## Update
 
-Open the stack's **Editor** tab and choose **Update the stack**. It downloads the newest images, applies new database changes, and then starts the app. Two containers, `prepare-secrets` and `update-database`, are meant to exit after each deployment. If `update-database` fails, the app does not start, and that container's log says why.
+New `latest` images are published when a sprint is merged into `main`. To install them, open the stack's **Editor** tab and choose **Update the stack**. It downloads the newest images, applies new database changes, and then starts the app. Two containers, `prepare-secrets` and `update-database`, are meant to exit after each deployment. If `update-database` fails, the app does not start, and that container's log says why.
 
 When `deploy/portainer.yaml` itself changes, paste in the new file first.
+
+## Nightly builds
+
+Every merge into the current sprint branch that passes all checks publishes `nightly` images. Run them in a second stack with its own data. A nightly can change the database in ways that `latest` cannot undo, so never point it at your real data, and never switch a stack from `nightly` back to `latest`.
+
+1. Add another stack from the same file and name it `household-hub-nightly`. The name keeps its volumes and passwords apart from the normal stack's.
+2. Use the same variables as the normal stack, with these two changed:
+
+   ```
+   HUB_VERSION=nightly
+   PORT=8082
+   ```
+
+3. Open the new address and create an administrator account, as in a new installation. The nightly stack starts empty.
+
+Browsers share sign-ins between ports of the same address, so signing in to one stack signs you out of the other. To stay signed in to both, give each its own host name, or use a private window for one of them.
 
 ## Data
 

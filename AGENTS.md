@@ -569,8 +569,11 @@ These notes win over the sections above where they differ.
 
 - **Merging (D-003).** Claude merges a sprint pull request, with a merge commit, but only after the user approves that merge.
   An approval covers one pull request. Never merge without it.
-- **Credits (D-004).** Claude credits and the "Requested by" line are allowed in commits and pull requests. In a commit they come last,
-  after a blank line. The commit hook accepts them there; the rest of the hook is the standard one.
+- **Images (D-019, D-020).** Pushing a squash merge to the sprint branch publishes `nightly` images once every check passes. Merging the sprint
+  into `main` publishes `latest`, which the user's server installs at its next update. Pushes that change only documents publish nothing.
+  Run one sprint at a time, because every sprint branch publishes the same `nightly` tag.
+- **Credits (D-004).** Claude credits are allowed in commits and pull requests, and the "Requested by" line in pull request descriptions.
+  In a commit the credit lines come last, after a blank line. The commit hook accepts them there; the rest of the hook is the standard one.
 - **Existing C# code (D-006).** Members without doc comments and lines over 120 characters stay until B-007 and B-008. New and changed code follows the rules.
 - **JavaScript (D-007).** There is no Node, ESLint, Vitest or `package.json`. Follow the JavaScript rules by hand.
 - **Tests (D-009).** Python tests use `unittest`, and the container tests are scripts. New C# unit tests use xUnit, in `tests/recurrence-checks`.
@@ -585,7 +588,6 @@ These notes win over the sections above where they differ.
 - Migration number `006` is unused on purpose. A new migration must also be added to
   `scripts/Initialize-AuthSchema.ps1` and to the volume list in `compose.yaml`; check `Dockerfile.postgres` and
   `scripts/container/update-database.sh` too.
-- A merge to `main` publishes new images, which the user's server installs at its next update.
 - A passing CI run does not complete work on the user's server. Record where that was checked, and by whom.
 - Do not call the app production-ready or fit for the public internet until SEC-08 is done.
 - Tests that run on the host must use the time zone name `America/Indiana/Indianapolis`.
