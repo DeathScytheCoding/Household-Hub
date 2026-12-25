@@ -11,11 +11,11 @@ Sprint 03, First Patch: B-018 to B-022. See the [sprint file](scrum/sprints/spri
 
 ## Current state
 
-Sprint 02 is merged, and `nightly` and `latest` were both published from it. The first patch is being built.
+Sprint 02 is merged, and `nightly` and `latest` were both published from it. The first patch is built and pushed, which publishes `nightly`.
 
 ## In flight
 
-- B-018 to B-022, in that order
+- none; all five items are in Verify
 
 ## Tried and rejected
 
@@ -23,9 +23,9 @@ Sprint 02 is merged, and `nightly` and `latest` were both published from it. The
 
 ## Next steps
 
-1. Build and review the items. Each push of code to the sprint branch publishes `nightly`.
-2. The user tries the nightly build. Do not open the pull request or merge until they ask for it (D-021).
+1. The user tries the nightly build. Fixes they ask for join this sprint.
+2. When they are happy: sprint review, retro, version 0.2.0 and changelog, then the pull request. Merge only after they approve it (D-021, D-003).
 
 ## Waiting on the user
 
-- nothing
+- trying the nightly build, above all images and PDFs in the installed iPhone app (K-007)

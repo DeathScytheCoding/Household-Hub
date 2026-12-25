@@ -30,51 +30,51 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
-| B-018 | Back navigation and breadcrumbs | feat | 5 | `feat/back-navigation-and-breadcrumbs` | |
-| B-019 | Settings save feedback | feat | 2 | `feat/settings-save-feedback` | |
-| B-020 | Image upload dialog | feat | 3 | `feat/image-upload-dialog` | |
-| B-021 | Image view with no way back | fix | 2 | `fix/image-view-with-no-way-back` | |
-| B-022 | ntfy notifications | feat | 8 | `feat/ntfy-notifications` | |
+| B-018 | Back navigation and breadcrumbs | feat | 5 | `feat/back-navigation-and-breadcrumbs` | `PageTrailChecks`; integration test; clicked through at desktop and phone size |
+| B-019 | Settings save feedback | feat | 2 | `feat/settings-save-feedback` | Integration test; changed, changed back and saved in a browser |
+| B-020 | Image upload dialog | feat | 3 | `feat/image-upload-dialog` | Integration test; dialog opened, cancelled, refused and used in a browser |
+| B-021 | Image view with no way back | fix | 2 | `fix/image-view-with-no-way-back` | Integration test, route access test; image and PDF opened with the installed iPhone app imitated. A real iPhone is left (K-007) |
+| B-022 | ntfy notifications | feat | 8 | `feat/ntfy-notifications` | `NtfySenderChecks`, 4 new reminder checks, integration and route access tests; a test message arrived on a real ntfy server |
 
 ## Acceptance criteria
 
 ### B-018 Back navigation and breadcrumbs
 
-- [ ] On a wide screen, every page below a section has a back button at the top left that opens its parent page, in near-black text with an arrow
-- [ ] On a phone, a page directly below a section in the bottom bar has no back button, and every deeper page has one
-- [ ] On a phone, the pages that the bottom bar does not reach (notifications and household accounts) lead back to Account
-- [ ] On a wide screen, the top line reads Home / Pages / page name, and every part except the last is a link
-- [ ] The old "Back to..." links are replaced by the new button
+- [x] On a wide screen, every page below a section has a back button at the top left that opens its parent page, in near-black text with an arrow
+- [x] On a phone, a page directly below a section in the bottom bar has no back button, and every deeper page has one
+- [x] On a phone, the pages that the bottom bar does not reach (notifications and household accounts) lead back to Account
+- [x] On a wide screen, the top line reads Home / Pages / page name, and every part except the last is a link
+- [x] The old "Back to..." links are replaced by the new button
 
 ### B-019 Settings save feedback
 
-- [ ] After saving notification settings, list settings, the recovery window or the activity retention, "Saved" appears next to the button
-- [ ] The save button is grey until a value differs from the saved one, and grey again when it is changed back
-- [ ] Without JavaScript the forms still work
+- [x] After saving notification settings, list settings, the recovery window or the activity retention, "Saved" appears next to the button
+- [x] The save button is grey until a value differs from the saved one, and grey again when it is changed back
+- [x] Without JavaScript the forms still work
 
 ### B-020 Image upload dialog
 
-- [ ] A page without files shows no images and files section
-- [ ] "Add images" opens a dialog that accepts images and PDFs and can be closed without adding anything
-- [ ] Files that were already added stay visible on the page
-- [ ] When a file is refused, the dialog is open again and says why
-- [ ] Without JavaScript the same form can still be reached
+- [x] A page without files shows no images and files section
+- [x] "Add images" opens a dialog that accepts images and PDFs and can be closed without adding anything
+- [x] Files that were already added stay visible on the page
+- [x] When a file is refused, the dialog is open again and says why
+- [x] Without JavaScript the same form can still be reached
 
 ### B-021 Image view with no way back
 
-- [ ] Opening an image from a page shows it in the app with a visible back button, on phones too
+- [x] Opening an image from a page shows it in the app with a visible back button, on phones too
 - [ ] Nothing in the app opens a bare file in place of the app on an iPhone
-- [ ] Only members who can open the page can open the image view
+- [x] Only members who can open the page can open the image view
 
 ### B-022 ntfy notifications
 
-- [ ] An administrator sets one server address, which may be private, and an optional access token. The token is never shown again
-- [ ] Each member chooses a topic under Notifications, can send a test, and can turn ntfy off
-- [ ] ntfy gets the same reminders as a device with push: quiet hours, one message for several reminders, retries after a failure, and nothing old after it is turned on
-- [ ] Messages name no task, event or person, and tapping one opens the reminder
-- [ ] Members cannot make the app send requests to any other address, and redirects are not followed
-- [ ] A saved token is never sent to a different server
-- [ ] It works without a push key, in Docker Compose and in the Portainer stack
+- [x] An administrator sets one server address, which may be private, and an optional access token. The token is never shown again
+- [x] Each member chooses a topic under Notifications, can send a test, and can turn ntfy off
+- [x] ntfy gets the same reminders as a device with push: quiet hours, one message for several reminders, retries after a failure, and nothing old after it is turned on
+- [x] Messages name no task, event or person, and tapping one opens the reminder
+- [x] Members cannot make the app send requests to any other address, and redirects are not followed
+- [x] A saved token is never sent to a different server
+- [x] It works without a push key, in Docker Compose and in the Portainer stack
 
 ## Risks and dependencies
 
@@ -109,6 +109,7 @@ One row per working session. Keep entries short and factual.
 | Date | Done since last checkpoint | Next | Blockers / decisions needed | Goal confidence |
 | --- | --- | --- | --- | --- |
 | 2026-12-25 | Sprint planned and started | B-018 | none | High |
+| 2026-12-25 | B-018 to B-022 built and tested; nightly build started | The user tries the nightly build | Fixes the user asks for, then approval to merge | High |
 
 ## Review
 
