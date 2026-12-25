@@ -37,7 +37,6 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-005 | README layout | 01 |
 | B-006 | Changelog | 01 |
 
 ## In progress
@@ -46,7 +45,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-004 | Code formatting | Sprint 01 |
+| B-005 | README layout | Sprint 01 |
 
 ## Blocked / needs decision
 
@@ -70,6 +69,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | P1-10 | Notification platform support | **In progress** — push, per-member preferences, quiet hours, retries, and cleanup are implemented; the iPhone and Android device tests remain. See the [sprint record](../archive/sprints/reminders-and-notifications.md) |
 | B-002 | Project documents | Sprint 01: waiting for the sprint review |
 | B-003 | Formatter and linter setup | Sprint 01: waiting for the sprint review; the CI job runs on the pull request |
+| B-004 | Code formatting | Sprint 01: waiting for the sprint review |
 
 ## Done
 
