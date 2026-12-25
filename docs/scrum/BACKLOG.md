@@ -41,6 +41,41 @@ An item may move from Proposed to Ready only when:
 | B-006 | Changelog | docs | P1 | 1 | none (project process) |
 | B-007 | C# doc comments | docs | P2 | 8 | none (code style) |
 | B-008 | C# line length | style | P2 | 5 | none (code style) |
+| SEC-01 | Hardened base deployment | feat | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
+| SEC-02 | Target-host network checks | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
+| SEC-03 | Off-host backup and restore exercise | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
+| SEC-04 | Administrator setup and sessions | feat | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
+| SEC-05 | Central authorization | feat | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
+| SEC-06 | Request safety and activity log | feat | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
+| SEC-07 | Security assurance pipeline | ci | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
+| SEC-08 | Public deployment approval | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
+| P1-01 | Household accounts, roles, invitations, account removal/recovery, and retention | feat | P1 | — | SPEC §2 |
+| P1-02 | Responsive mobile-first app shell and navigation | feat | P1 | — | SPEC §7 |
+| P1-03 | Dashboard | feat | P1 | — | SPEC §3.1 |
+| P1-04 | Todo lists and tasks | feat | P1 | — | SPEC §3.2 |
+| P1-05 | Fixed-calendar recurrence and missed-occurrence history | feat | P1 | — | SPEC §3.2 |
+| P1-06 | Task reminders and notification delivery | feat | P1 | — | SPEC §3.2, §8 |
+| P1-07 | Household knowledge base | feat | P1 | — | SPEC §3.3 |
+| P1-08 | Shared calendar | feat | P1 | — | SPEC §3.4 |
+| P1-09 | Personal routines | feat | P1 | — | SPEC §3.5 |
+| P1-10 | Notification platform support | feat | P1 | — | SPEC §8 |
+| P2-01 | Quick capture inbox | feat | P1 | 5 | SPEC §4 |
+| P2-02 | Shopping lists | feat | P1 | 8 | SPEC §4 |
+| P2-03 | Lightweight household inventory | feat | P2 | 5 | SPEC §4 |
+| P2-04 | Equipment registry | feat | P2 | 8 | SPEC §4 |
+| P2-05 | Household maintenance | feat | P1 | 8 | SPEC §4 |
+| P2-06 | Important dates and expiration tracking | feat | P1 | 5 | SPEC §4 |
+| P2-07 | Global search | feat | P1 | 8 | SPEC §4 |
+| P2-08 | Activity history | feat | P2 | 5 | SPEC §4 |
+| P3-01 | Movie and television watchlists | feat | P3 | TBD | SPEC §5 |
+| P3-02 | Bills and subscriptions | feat | P3 | TBD | SPEC §5 |
+| B-009 | Pet care | feat | P3 | TBD | SPEC §6 |
+| B-010 | Vehicle tracking | feat | P3 | TBD | SPEC §6 |
+| B-011 | Gift lists | feat | P3 | TBD | SPEC §6 |
+| B-012 | Household project tracker | feat | P3 | TBD | SPEC §6 |
+| B-013 | Memory journal | feat | P3 | TBD | SPEC §6 |
+| B-014 | Document storage | feat | P3 | TBD | SPEC §6 |
+| B-015 | Additional integrations | feat | P3 | TBD | SPEC §6 |
 
 ## Items
 
@@ -181,3 +216,333 @@ An item may move from Proposed to Ready only when:
   - CI fails when a new line is too long
   - The generated pages are unchanged, and the full test suite passes
 - **Notes:** 2026-12-25: requested by the user (D-010). Meant for the same sprint as B-007, after the next patch.
+
+### SEC-01 Hardened base deployment
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** [SECURITY-SPEC](../security/SECURITY-SPEC.md)
+- **Description:** Hardened base deployment: separate app/database containers, isolated networks, restricted app DB role, non-root app, read-only app filesystem, dropped capabilities, resource limits, health checks, persistent storage, and encrypted backup workflow
+- **Depends on and exit condition:** Track the operator backup recovery separately under SEC-03
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P0. Not estimated: only steps for the user remain
+
+### SEC-02 Target-host network checks
+
+- **Type:** chore
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** [SECURITY-SPEC](../security/SECURITY-SPEC.md)
+- **Description:** Verify target-host HTTPS proxy, restrictive forwarded-header trust, firewall and egress controls, and network isolation from public/LAN/app/DB vantage points
+- **Depends on and exit condition:** Follow [Before going public](../security/go-live.md) and record evidence against [SECURITY-FOUNDATION-A-CHECKLIST.md](../security/SECURITY-FOUNDATION-A-CHECKLIST.md) before public exposure
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P0. Not estimated: only steps for the user remain
+
+### SEC-03 Off-host backup and restore exercise
+
+- **Type:** chore
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** [SECURITY-SPEC](../security/SECURITY-SPEC.md)
+- **Description:** Verify off-host encrypted backup retention, recovery-key protection, and a restore exercise against a disposable deployment
+- **Depends on and exit condition:** SEC-01; [Before going public](../security/go-live.md) step 5, before public exposure
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P0. Not estimated: only steps for the user remain
+
+### SEC-04 Administrator setup and sessions
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** [SECURITY-SPEC](../security/SECURITY-SPEC.md)
+- **Description:** First-run administrator setup, secure password hashing, optional future MFA, server-side sessions, secure cookies, CSRF protection, and session invalidation
+- **Depends on and exit condition:** SEC-01; review again before public exposure
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P0. Not estimated: the work was built before story points were used
+
+### SEC-05 Central authorization
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** [SECURITY-SPEC](../security/SECURITY-SPEC.md)
+- **Description:** Central authorization and ownership enforcement for administrator/standard-user roles and personal/shared visibility
+- **Depends on and exit condition:** SEC-04; keep cross-user access and role-escalation checks with each data module
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P0. Not estimated: the work was built before story points were used
+
+### SEC-06 Request safety and activity log
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** [SECURITY-SPEC](../security/SECURITY-SPEC.md)
+- **Description:** API validation, rate limiting, safe errors, security headers, and audit logging
+- **Depends on and exit condition:** SEC-04; apply the same checks to each new route, and review again before public exposure
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1. Not estimated: the work was built before story points were used
+
+### SEC-07 Security assurance pipeline
+
+- **Type:** ci
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** [SECURITY-SPEC](../security/SECURITY-SPEC.md)
+- **Description:** Security assurance pipeline: tests, static analysis, dependency/image/secret scans, Compose and Dockerfile checks, SBOM, provenance, and documented release gates
+- **Depends on and exit condition:** SEC-01 and SEC-04/05; keep the map current
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1. Not estimated: the work was built before story points were used
+
+### SEC-08 Public deployment approval
+
+- **Type:** chore
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** [SECURITY-SPEC](../security/SECURITY-SPEC.md)
+- **Description:** Public deployment approval: manual security review, auth/authorization and network isolation testing, reverse-proxy review, and resolution or approved exceptions for critical/high findings
+- **Depends on and exit condition:** No public exposure before this item is complete
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1. Not estimated: only steps for the user remain
+
+### P1-01 Household accounts, roles, invitations, account removal/recovery, and retention
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** SPEC §2
+- **Scope and acceptance criteria:** One household; configurable recovery window (30-day default); removed users cannot log in, personal content is hidden until restoration or deletion at expiry, and shared content always remains
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P0. Not estimated: the work was built before story points were used
+
+### P1-02 Responsive mobile-first app shell and navigation
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** SPEC §7
+- **Scope and acceptance criteria:** Dashboard-first, installable PWA foundation, mobile bottom navigation, desktop sidebar, accessible touch targets
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P0. Not estimated: the work was built before story points were used
+
+### P1-03 Dashboard
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** SPEC §3.1
+- **Scope and acceptance criteria:** Actionable today view for due/overdue tasks, calendar, reminders, alerts, and routine progress; hide irrelevant empty sections
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P0. Not estimated: the work was built before story points were used
+
+### P1-04 Todo lists and tasks
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** SPEC §3.2
+- **Scope and acceptance criteria:** Multiple personal/shared lists; task fields, assignments, completion tracking, and notification preference
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P0. Not estimated: the work was built before story points were used
+
+### P1-05 Fixed-calendar recurrence and missed-occurrence history
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** SPEC §3.2
+- **Scope and acceptance criteria:** Daily/weekly/monthly/yearly/custom; late completion never shifts schedule; month-end clamping; one visible task for missed occurrences with per-occurrence history
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P0. Not estimated: the work was built before story points were used
+
+### P1-06 Task reminders and notification delivery
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** SPEC §3.2, §8
+- **Scope and acceptance criteria:** Per-task opt-in, configurable reminder times, each scheduled occurrence notified; notification-disabled tasks remain scheduled/tracked but are omitted from Dashboard Tasks Due
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P0. Not estimated: the work was built before story points were used
+
+### P1-07 Household knowledge base
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** SPEC §3.3
+- **Scope and acceptance criteria:** Rich text, personal/shared pages, categories, search, images/files, and explicit links to tasks/pages; include the task linked-page picker and task-detail link rendering, with a warning before exposing a private page from a shared task
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1. Not estimated: the work was built before story points were used
+
+### P1-08 Shared calendar
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** SPEC §3.4
+- **Scope and acceptance criteria:** Personal/shared events, monthly and list views, recurring/all-day events, reminders, locations/notes, task links, timezone/DST correctness
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1. Not estimated: the work was built before story points were used
+
+### P1-09 Personal routines
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** SPEC §3.5
+- **Scope and acceptance criteria:** Multiple checklists, one-tap reset, scheduled resets, optional reminders/history; reset must preserve history
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1. Not estimated: the work was built before story points were used
+
+### P1-10 Notification platform support
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** —
+- **Requirements:** SPEC §8
+- **Scope and acceptance criteria:** In-app/push notifications, preferences, quiet hours, retention/cleanup; test iOS installed-PWA and Android behavior early
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1. Not estimated: only steps for the user remain
+
+### P2-01 Quick capture inbox
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 5
+- **Requirements:** SPEC §4
+- **Scope and acceptance criteria:** Low-friction personal/shared text capture; later convert to task, event, knowledge page, shopping item, or watchlist item
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1
+
+### P2-02 Shopping lists
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 8
+- **Requirements:** SPEC §4
+- **Scope and acceptance criteria:** Multiple personal/shared lists, quick add/check-off, optional categories, quantity, frequent and recurring purchases
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1
+
+### P2-03 Lightweight household inventory
+
+- **Type:** feat
+- **Priority:** P2
+- **Estimate:** 5
+- **Requirements:** SPEC §4
+- **Scope and acceptance criteria:** Item name/image/category and in-stock/out-of-stock toggle; optionally add out-of-stock items to a shopping list; no quantities or consumption tracking
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P2
+
+### P2-04 Equipment registry
+
+- **Type:** feat
+- **Priority:** P2
+- **Estimate:** 8
+- **Requirements:** SPEC §4
+- **Scope and acceptance criteria:** Household assets with location, make/model, optional serial/purchase/warranty data, maintenance schedule, and linked knowledge pages
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P2
+
+### P2-05 Household maintenance
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 8
+- **Requirements:** SPEC §4
+- **Scope and acceptance criteria:** Build on recurring tasks; associate tasks/equipment; show next/last service and maintenance history; link instructions
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1
+
+### P2-06 Important dates and expiration tracking
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 5
+- **Requirements:** SPEC §4
+- **Scope and acceptance criteria:** Personal/shared renewals and expirations, advance reminders, dashboard alerts, links to related knowledge/equipment
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1
+
+### P2-07 Global search
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 8
+- **Requirements:** SPEC §4
+- **Scope and acceptance criteria:** Search tasks, pages, events, lists, equipment, and dates while enforcing personal/shared visibility
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P1
+
+### P2-08 Activity history
+
+- **Type:** feat
+- **Priority:** P2
+- **Estimate:** 5
+- **Requirements:** SPEC §4
+- **Scope and acceptance criteria:** Retained record of meaningful household activity with configurable retention; separate from permanent task completion history
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P2
+
+### P3-01 Movie and television watchlists
+
+- **Type:** feat
+- **Priority:** P3
+- **Estimate:** TBD
+- **Requirements:** SPEC §5
+- **Scope and acceptance criteria:** Personal/shared lists, TMDB metadata/search, watching/watched status, season/episode progress, optional ratings/notes
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P3
+
+### P3-02 Bills and subscriptions
+
+- **Type:** feat
+- **Priority:** P3
+- **Estimate:** TBD
+- **Requirements:** SPEC §5
+- **Scope and acceptance criteria:** Recurring costs, due dates, renewals, payment status, history; remains deferred due to added financial-data complexity
+- **Notes:** converted from the old backlog on 2026-12-25; old priority P3
+
+### B-009 Pet care
+
+- **Type:** feat
+- **Priority:** P3
+- **Estimate:** TBD
+- **Requirements:** SPEC §6
+- **Description:** Basic schedules can use recurring tasks; consider only if dedicated workflows prove useful
+- **Acceptance criteria:** to be written before it can become Ready
+- **Notes:** converted on 2026-12-25 from "Future ideas" in the old backlog, where it had no ID
+
+### B-010 Vehicle tracking
+
+- **Type:** feat
+- **Priority:** P3
+- **Estimate:** TBD
+- **Requirements:** SPEC §6
+- **Description:** Could build on equipment, maintenance, and important dates
+- **Acceptance criteria:** to be written before it can become Ready
+- **Notes:** converted on 2026-12-25 from "Future ideas" in the old backlog, where it had no ID
+
+### B-011 Gift lists
+
+- **Type:** feat
+- **Priority:** P3
+- **Estimate:** TBD
+- **Requirements:** SPEC §6
+- **Description:** Personal/shared ideas and notes
+- **Acceptance criteria:** to be written before it can become Ready
+- **Notes:** converted on 2026-12-25 from "Future ideas" in the old backlog, where it had no ID
+
+### B-012 Household project tracker
+
+- **Type:** feat
+- **Priority:** P3
+- **Estimate:** TBD
+- **Requirements:** SPEC §6
+- **Description:** Larger projects, progress, notes, and related tasks
+- **Acceptance criteria:** to be written before it can become Ready
+- **Notes:** converted on 2026-12-25 from "Future ideas" in the old backlog, where it had no ID
+
+### B-013 Memory journal
+
+- **Type:** feat
+- **Priority:** P3
+- **Estimate:** TBD
+- **Requirements:** SPEC §6
+- **Description:** Entries, media, dates/locations, search, export, and scrapbook/slideshow generation
+- **Acceptance criteria:** to be written before it can become Ready
+- **Notes:** converted on 2026-12-25 from "Future ideas" in the old backlog, where it had no ID
+
+### B-014 Document storage
+
+- **Type:** feat
+- **Priority:** P3
+- **Estimate:** TBD
+- **Requirements:** SPEC §6
+- **Description:** Central document and file handling needs storage/security design first
+- **Acceptance criteria:** to be written before it can become Ready
+- **Notes:** converted on 2026-12-25 from "Future ideas" in the old backlog, where it had no ID
+
+### B-015 Additional integrations
+
+- **Type:** feat
+- **Priority:** P3
+- **Estimate:** TBD
+- **Requirements:** SPEC §6
+- **Description:** Add only for a clear household use case and after external-service security review
+- **Acceptance criteria:** to be written before it can become Ready
+- **Notes:** converted on 2026-12-25 from "Future ideas" in the old backlog, where it had no ID

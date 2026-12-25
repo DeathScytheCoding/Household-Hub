@@ -4,7 +4,7 @@ A version may be deployed only from a commit on `main` where the **Security chec
 
 ## Checks and where they run
 
-This covers the list in section 13 of [SECURITY-SPEC.md](../../SECURITY-SPEC.md).
+This covers the list in section 13 of [SECURITY-SPEC.md](SECURITY-SPEC.md).
 
 | Required check | Where it runs in the workflow |
 |---|---|

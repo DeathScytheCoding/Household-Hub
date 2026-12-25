@@ -28,6 +28,9 @@
 | D-008 | 2026-12-25 | S01-Q3: format and lint checks run in CI | A badly formatted pull request should fail | User | Accepted | B-003, `security.yml` |
 | D-009 | 2026-12-25 | S01-Q4: existing `unittest` tests and console checks stay; new C# unit tests use xUnit | They work and CI runs them | User | Accepted | Tests |
 | D-010 | 2026-12-25 | The cleanup of existing C# code (missing doc comments, long lines) is planned as its own future sprint, after the next patch | The user asked for it. It follows from D-006 and is not approval to start | User | Accepted | B-007, B-008 |
+| D-011 | 2026-12-25 | How shared content assigned to a removed member should be reassigned or shown in each affected module. | Carried over from "Open product decisions" in the old backlog | User | Open | Each content module |
+| D-012 | 2026-12-25 | Malware scanning for uploaded files. Storage, limits, backups, and deletion are settled in the [images and files record](archive/sprints/knowledge-base-images-and-files.md). | Carried over from "Open product decisions" in the old backlog | User | Open | P1-07 |
+| D-013 | 2026-12-25 | Account enrollment uses administrator-issued, single-use codes shared out of band; revisit delivery only if the household needs automated invitations. MFA remains a possible future feature and is deferred from MVP. | Carried over from "Open product decisions" in the old backlog | User | Open | P1-01, SEC-04 |
 
 ## Decision records
 
