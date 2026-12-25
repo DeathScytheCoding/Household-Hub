@@ -20,7 +20,8 @@ Approved and waiting for a sprint, in priority order.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-007 | C# doc comments | Future cleanup sprint, after the next patch; not approved to start |
+| B-008 | C# line length | Future cleanup sprint, after the next patch; not approved to start |
 
 ## Sprint planned
 
@@ -28,7 +29,6 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-001 | Dev standards setup | 01 |
 | B-002 | Project documents | 01 |
 | B-003 | Formatter and linter setup | 01 |
 | B-004 | Code formatting | 01 |
@@ -41,7 +41,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-001 | Dev standards setup | Sprint 01 |
 
 ## Blocked / needs decision
 

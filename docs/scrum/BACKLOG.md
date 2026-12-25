@@ -39,6 +39,8 @@ An item may move from Proposed to Ready only when:
 | B-004 | Code formatting | style | P1 | 3 | none (project process) |
 | B-005 | README layout | docs | P1 | 2 | none (project process) |
 | B-006 | Changelog | docs | P1 | 1 | none (project process) |
+| B-007 | C# doc comments | docs | P2 | 8 | none (code style) |
+| B-008 | C# line length | style | P2 | 5 | none (code style) |
 
 ## Items
 
@@ -149,3 +151,33 @@ An item may move from Proposed to Ready only when:
   - `CHANGELOG.md` follows the template and says that changes before versioning started were not recorded by version
   - It has no version heading, because this sprint makes no release
 - **Notes:** none
+
+### B-007 C# doc comments
+
+- **Type:** docs
+- **Priority:** P2
+- **Estimate:** 8
+- **Requirements:** none (code style)
+- **From idea:** Plan the cleanup of the existing C# code as a future sprint too
+- **Depends on:** B-004
+- **Description:** Doc comments on the public C# members that lack them, 389 when sprint 01 was planned, and the missing-comment warning turned back on. Making a member `internal` or `private` is also a fix where nothing outside its file or project uses it.
+- **Acceptance criteria:**
+  - `HouseholdHub.csproj` no longer turns off warning CS1591, and the build has no warnings
+  - Each comment says what the member does, its parameters, what it returns and what errors it can raise, where they apply
+  - The full test suite passes
+- **Notes:** 2026-12-25: requested by the user (D-010). Meant for the same sprint as B-008, after the next patch.
+
+### B-008 C# line length
+
+- **Type:** style
+- **Priority:** P2
+- **Estimate:** 5
+- **Requirements:** none (code style)
+- **From idea:** Plan the cleanup of the existing C# code as a future sprint too
+- **Depends on:** B-004
+- **Description:** The C# lines over 120 characters wrapped by hand, because `dotnet format` does not do it. There were 1,167 in the app and its tests when sprint 01 was planned.
+- **Acceptance criteria:**
+  - No C# line is over 120 characters, except where splitting a string would change the page or the SQL that it produces
+  - CI fails when a new line is too long
+  - The generated pages are unchanged, and the full test suite passes
+- **Notes:** 2026-12-25: requested by the user (D-010). Meant for the same sprint as B-007, after the next patch.
