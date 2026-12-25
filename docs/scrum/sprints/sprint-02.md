@@ -2,22 +2,25 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Ready to merge |
+| Status | In progress |
 | Branch | `sprint/02-image-publishing`, cut from `main` at `873b346` |
 | Planned | 2026-12-25 |
-| Approved | 2026-12-25, asked for directly by the user (D-014, D-016) |
-| Review passed | 2026-12-25 |
+| Approved | 2026-12-25, asked for directly by the user (D-014, D-016), changed the same day (D-017) |
+| Review passed | not yet |
 | Version | no release |
-| Points | planned 2 (capacity 20); completed: 2 |
-| Sprint goal | Merging to `main` no longer changes the images that the user's server installs |
-| Traceability | D-014, D-015 |
+| Points | planned 2, changed to 3 (capacity 20); completed: filled in at the review |
+| Sprint goal | Development builds become `nightly` images, and `latest` changes only when the user approves a release |
+| Traceability | D-017, D-018 |
 | Carried in | Retro action: suggest the constant naming rules and a PowerShell section for dev-standards (User, still open) |
-| Not in this sprint | The next patch; the nightly and stable trains (B-017), which wait for 1.0.0; Dependabot pull requests 19 and 20 |
+| Not in this sprint | The next patch; Dependabot pull requests 19 and 20 |
 
 ## Why this sprint
 
 The user asked on 2026-12-25 that images change only when features are ready to test. Until this is merged, every merge to
 `main` publishes, so it comes before the next patch.
+
+_Changed on 2026-12-25, before the merge: the user chose a `develop` branch with `nightly` images instead of publishing on request.
+B-017 replaces B-016. The sprint's pull request now goes into `develop`, which was created from `main` at `873b346`._
 
 ## Plan decisions for the user
 
@@ -31,23 +34,34 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
-| B-016 | Image publishing on request | ci | 2 | `ci/image-publishing-on-request` | actionlint and the workflow's conditions, read for each trigger; the first publish on request is left |
+| B-016 | Image publishing on request | ci | 2 | `ci/image-publishing-on-request` | actionlint and the workflow's conditions, read for each trigger; replaced by B-017 before the merge |
+| B-017 | Nightly and stable image trains | ci | 3 | `ci/nightly-and-stable-image-trains` | filled in when the item reaches Verify |
 
 ## Acceptance criteria
 
-### B-016 Image publishing on request
+### B-016 Image publishing on request (replaced by B-017)
 
 - [x] A push to `main`, a pull request and the weekly run never publish images
 - [ ] Starting the workflow on `main` with the publish option publishes both images, after every check passes
 - [x] The only tag that is published is `latest`
 - [x] The Portainer guide and the project notes describe this
 
+### B-017 Nightly and stable image trains
+
+- [ ] A push to `develop` publishes both images as `nightly`, after every check passes, and never changes `latest`
+- [ ] `latest` changes only after a push to `main`
+- [ ] Pull requests, sprint branches and the weekly run publish nothing
+- [ ] A nightly stack runs beside the normal one with its own data, and the Portainer guide explains how
+- [ ] The project notes describe the branches and releases
+
 ## Risks and dependencies
 
 | Risk or dependency | Effect | Plan |
 | --- | --- | --- |
-| Publishing runs only on `main` | It cannot be tried before the merge | Check the conditions on the branch; the first publish on request is the real test |
-| Only one tag | An older version cannot be chosen by its commit any more | Go back by building the older commit on the server |
+| Publishing runs only on `develop` and `main` | It cannot be tried before the merge | The merge of this sprint into `develop` is the test for `nightly`, and the next release for `latest` |
+| A nightly can change the database in ways that `latest` cannot undo | Switching a stack from `nightly` back to `latest` can break it | Run nightlies in a second stack with its own data |
+| `main` keeps its old rules and workflow until the next release | An agent that starts from `main` reads the old notes | Start from `develop`; nothing else is merged into `main` before the release |
+| No tag for a single commit | An older version cannot be chosen by its commit any more | Go back by building the older commit on the server |
 | New dependencies | none | |
 
 ## Expected version bump

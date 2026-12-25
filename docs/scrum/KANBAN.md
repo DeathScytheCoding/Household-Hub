@@ -37,7 +37,7 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-017 | Nightly and stable image trains | Sprint 02 |
 
 ## In progress
 
@@ -62,7 +62,6 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 
 | ID | Backlog item | Verification needed |
 | --- | --- | --- |
-| B-016 | Image publishing on request | The first publish on request shows that it works: start **Security checks** on `main` with **Publish the images as latest** ticked, and check that both images are new |
 | SEC-01 | Hardened base deployment | **In progress** — repository controls and CI checks are implemented; off-host recovery exercise is deferred until after MVP |
 | SEC-02 | Target-host network checks | **In progress** — proxy, firewall, and egress checks reported verified; `scripts/security_check.py` now runs the network-isolation matrix and the public checks; running it on the real host is left |
 | SEC-03 | Off-host backup and restore exercise | **Ready for the operator** — off-site copy with checks and retention, restore drill, and key handling are scripted and tested in CI; setting them up and restoring a real off-site backup is left, after MVP at operator direction |
@@ -109,7 +108,6 @@ Kept for later, deliberately not planned (for example **[LATER]** spec items). M
 | B-013 | Memory journal | Future idea, not committed to a release |
 | B-014 | Document storage | Future idea, not committed to a release |
 | B-015 | Additional integrations | Future idea, not committed to a release |
-| B-017 | Nightly and stable image trains | Waits for 1.0.0 (D-015) |
 
 ## Dropped
 
@@ -117,4 +115,4 @@ Will not be done. Kept so the ID is never reused.
 
 | ID | Backlog item | Reason |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-016 | Image publishing on request | Built in sprint 02, then replaced by B-017 before it was merged (D-017) |
