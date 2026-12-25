@@ -9,7 +9,7 @@ x-logging: &logging
 services:
   # Creates the passwords and push key on the first start, then exits.
   prepare-secrets:
-    image: ghcr.io/deathscythecoding/household-hub-postgres:${HUB_VERSION:-latest}
+    image: ghcr.io/deathscythecoding/household-hub-database:${HUB_VERSION:-latest}
     pull_policy: always
     entrypoint: ["/usr/local/lib/household-hub/prepare-secrets.sh"]
     restart: "no"
@@ -37,7 +37,7 @@ services:
     cpus: 0.5
 
   db:
-    image: ghcr.io/deathscythecoding/household-hub-postgres:${HUB_VERSION:-latest}
+    image: ghcr.io/deathscythecoding/household-hub-database:${HUB_VERSION:-latest}
     pull_policy: always
     restart: unless-stopped
     depends_on:
@@ -76,7 +76,7 @@ services:
 
   # Applies new database changes on every deployment, then exits. The app starts only if this worked.
   update-database:
-    image: ghcr.io/deathscythecoding/household-hub-postgres:${HUB_VERSION:-latest}
+    image: ghcr.io/deathscythecoding/household-hub-database:${HUB_VERSION:-latest}
     pull_policy: always
     entrypoint: ["/usr/local/lib/household-hub/update-database.sh"]
     user: postgres
