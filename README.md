@@ -8,7 +8,7 @@ A self-hosted household app for tasks, calendar, routines, reminders and a share
 - A shared calendar with month and list views
 - Knowledge base pages with links, images and PDFs
 - Private routines that reset by themselves
-- Reminders in the app and as push notifications
+- Reminders in the app, as push notifications, and through your own ntfy server
 - Accounts for each household member, by invitation
 - A layout for phones and computers that can be installed on the home screen
 
@@ -52,7 +52,7 @@ Signed-in members use `/lists` to create personal or shared task lists and manag
 
 Members use `/pages` for household instructions and references. Pages are personal or shared, with an optional category, search, simple formatting (Markdown with toolbar buttons and a preview), and links to other pages. Any member can edit or delete a shared page; only its creator can change whether it is shared. If two people edit the same page, the later save is held with a warning so it cannot silently replace the newer version. Task details have a page picker. Linking a personal page from a shared task or page asks the owner to share it first, and a page made personal later disappears from other members' links. Version history is not available yet.
 
-A saved page can hold JPEG, PNG, WebP, and GIF images and PDFs, up to 10 MB each and 2 GB for the whole household. The app checks each file's contents, not its name. While editing, **Insert image** places one of the page's images in the text. Files follow their page: only members who can open the page can open its files, and any member can add or remove files on a shared page. Removing a file or deleting its page also deletes the stored contents. Images are stored without the details cameras add, such as where a photo was taken; only the orientation and color information needed to show them is kept. PDFs are stored unchanged. Files are not scanned for malware. They are stored in the `page_files` volume, outside the database, so back up both with `scripts/db_backup.py`. If the reverse proxy limits request sizes, allow at least 11 MB for `/pages/`.
+**Add images** on a saved page opens a dialog for adding files. A page can hold JPEG, PNG, WebP, and GIF images and PDFs, up to 10 MB each and 2 GB for the whole household. The app checks each file's contents, not its name. While editing, **Insert image** places one of the page's images in the text. Files follow their page: only members who can open the page can open its files, and any member can add or remove files on a shared page. Removing a file or deleting its page also deletes the stored contents. Images are stored without the details cameras add, such as where a photo was taken; only the orientation and color information needed to show them is kept. PDFs are stored unchanged. Files are not scanned for malware. They are stored in the `page_files` volume, outside the database, so back up both with `scripts/db_backup.py`. If the reverse proxy limits request sizes, allow at least 11 MB for `/pages/`.
 
 ### Calendar
 
@@ -92,6 +92,15 @@ The key is stored in `secrets/push_key.txt` and reaches only the app, as a file.
 Each member then opens **Notifications** on each device and chooses **Turn on for this device**. Browsers allow this only over HTTPS or on `localhost`. On an iPhone or iPad, first add Household Hub to the Home Screen from Safari's Share menu and open it from there. **Send a test** checks a device at once.
 
 The app needs outbound HTTPS to the push services of the browsers in use: `*.push.apple.com` (Safari), `fcm.googleapis.com` (Chrome), `*.push.services.mozilla.com` (Firefox), and `*.notify.windows.com` (Edge). It refuses any other address. Messages are encrypted and say only what kind of reminder is due.
+
+### ntfy
+
+Reminders can also go through your own [ntfy](https://ntfy.sh) server, with or without push notifications. No key or restart is needed.
+
+1. An administrator opens **Household accounts → Set up notifications through ntfy** and enters the server's address. An address on the home network works, such as `http://192.168.1.20:8080`. If the server needs an access token, use one that may write to every member's topic.
+2. Each member subscribes to a topic in the ntfy app, enters the same topic under **Notifications**, and chooses **Send a test**.
+
+The same reminders and quiet hours apply as for push, and the messages say only what kind of reminder is due. The app container must be able to reach the server. Only an administrator can choose the server, and redirects are not followed. The access token is kept in the database, so it is also in backups.
 
 ## Development
 

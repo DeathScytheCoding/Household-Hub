@@ -1691,6 +1691,48 @@ try
             throw 'Push did not report that it is not set up.'
         }
 
+        $authStage = 'ntfy'
+        if ((& $guardPost '/notifications/ntfy' @{ topic = 'early' }).StatusCode -ne 400)
+        {
+            throw 'A topic was accepted before the household had an ntfy server.'
+        }
+        foreach ($address in @('ntfy.example.test', 'file:///etc/passwd', 'https://user:password@ntfy.example.test', 'https://ntfy.example.test/topic'))
+        {
+            if ((& $guardPost '/admin/ntfy' @{ address = $address }).StatusCode -ne 400)
+            {
+                throw "The ntfy server address $address was accepted."
+            }
+        }
+        $ntfySaved = & $guardPost '/admin/ntfy' @{ address = 'http://127.0.0.1:9/'; token = 'tk_integration' }
+        $ntfyAdmin = (& $guardGet '/admin/ntfy').Content
+        if ($ntfySaved.StatusCode -ne 302 -or $ntfyAdmin -notmatch "value='http://127.0.0.1:9'" -or $ntfyAdmin -notmatch "name='opens' type='url' value='http://127.0.0.1:8081'" -or $ntfyAdmin -notmatch 'A token is saved' -or $ntfyAdmin -match 'tk_integration')
+        {
+            throw 'The ntfy server was not saved, or its token was shown again.'
+        }
+        $ntfyStored = { (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT string_agg(value,',' ORDER BY key) FROM householdhub.settings WHERE key LIKE 'ntfy%'" | Out-String).Trim() }
+        $null = & $guardPost '/admin/ntfy' @{ address = 'http://127.0.0.1:9'; opens = 'https://hub.example.test' }
+        $sameServer = & $ntfyStored
+        $null = & $guardPost '/admin/ntfy' @{ address = 'http://127.0.0.1:10' }
+        $otherServer = & $ntfyStored
+        if ($sameServer -ne 'http://127.0.0.1:9,https://hub.example.test,tk_integration' -or $otherServer -ne 'http://127.0.0.1:10,http://127.0.0.1:8081')
+        {
+            throw "The ntfy token was lost, or kept for another server: $sameServer then $otherServer"
+        }
+        if ((& $guardPost '/notifications/ntfy' @{ topic = '../v1/account' }).StatusCode -ne 400 -or (& $guardPost '/notifications/ntfy' @{ topic = 'my-topic' }).StatusCode -ne 302)
+        {
+            throw 'ntfy topics were not checked or saved.'
+        }
+        $ntfyPage = (& $guardGet '/notifications').Content
+        $topicId = [regex]::Match($ntfyPage, "<strong>my-topic</strong>.*?/notifications/devices/([0-9a-f-]{36})/test").Groups[1].Value
+        if (-not $topicId -or (& $guardPost "/notifications/devices/$topicId/test" @{}).Headers['Location'] -ne '/notifications?test=failed' -or (& $guardGet '/notifications').Content -notmatch 'The ntfy server could not be reached')
+        {
+            throw 'A failed ntfy test did not say why.'
+        }
+        if ((& $guardPost "/notifications/devices/$topicId/remove" @{}).StatusCode -ne 302 -or (& $guardPost '/admin/ntfy' @{ address = '' }).StatusCode -ne 302 -or (& $ntfyStored) -ne '')
+        {
+            throw 'ntfy could not be turned off.'
+        }
+
         $authStage = 'sign-in rate limit'
         $limited = $null
         for ($attempt = 0; $attempt -lt 21; $attempt++)

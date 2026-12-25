@@ -83,6 +83,7 @@ services:
       - ./scripts/migrations/010-calendar-events.sql:/docker-entrypoint-initdb.d/29-calendar-events.sql:ro
       - ./scripts/migrations/011-routines.sql:/docker-entrypoint-initdb.d/30-routines.sql:ro
       - ./scripts/migrations/012-reminders.sql:/docker-entrypoint-initdb.d/31-reminders.sql:ro
+      - ./scripts/migrations/013-ntfy.sql:/docker-entrypoint-initdb.d/32-ntfy.sql:ro
     networks:
       - backend
     logging: *logging

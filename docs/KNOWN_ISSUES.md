@@ -21,3 +21,4 @@
 | K-004 | 2026-12-25 | Push delivery has not been tested on a real iPhone or Android phone | Reminders may not reach a phone as expected | The user tests it by hand | Open | P1-10 |
 | K-005 | 2026-12-25 | The backup and other operator scripts do not work with the Portainer stack | Backups of that installation are made by hand and are not encrypted | See [portainer.md](portainer.md#data) | Mitigated | User |
 | K-006 | 2026-12-25 | Uploaded files are not scanned for malware | A harmful file could be shared inside the household | See D-012 | Open | User |
+| K-007 | 2026-12-25 | How images and PDFs open in the installed iPhone app was only imitated in a browser, not tried on an iPhone | A PDF might still not open as intended there | The user tries both in the nightly build | Open | B-021 |

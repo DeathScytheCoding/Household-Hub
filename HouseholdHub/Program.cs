@@ -27,6 +27,7 @@ builder.Services.AddSingleton(new CalendarStore(configuredConnection));
 builder.Services.AddSingleton(new RoutineStore(configuredConnection, HouseholdTimeZone(builder.Configuration)));
 builder.Services.AddSingleton(new ReminderStore(configuredConnection, HouseholdTimeZone(builder.Configuration)));
 builder.Services.AddSingleton(services => new WebPushSender(PushKey.Load(builder.Configuration["PushKeyFile"], services.GetRequiredService<ILogger<WebPushSender>>()), WebPushSender.CreateClient()));
+builder.Services.AddSingleton(new NtfySender(WebPushSender.CreateClient()));
 var pageFilesPath = builder.Configuration["PageFilesPath"];
 if (string.IsNullOrWhiteSpace(pageFilesPath))
 {
@@ -674,7 +675,7 @@ routes.MapGet("/admin/accounts", async (HttpContext ctx, AuthStore store, AuditL
     }
 
     await store.PurgeExpiredAccountsAsync(ct);
-    var rows = await store.AccountsAsync(ct); var html = "<p><a href='/admin/activity'>View sign-in and administrator activity</a></p><h2>Invite standard member</h2><form method='post' action='/admin/invite'><input type='hidden' name='csrf' value='" + s!.Csrf + "'><label>Email<input name='email' type='email' required maxlength='254'></label><button>Create seven-day invitation</button></form><h2>Pending invitations</h2><ul>";
+    var rows = await store.AccountsAsync(ct); var html = "<p><a href='/admin/activity'>View sign-in and administrator activity</a></p><p><a href='/admin/ntfy'>Set up notifications through ntfy</a></p><h2>Invite standard member</h2><form method='post' action='/admin/invite'><input type='hidden' name='csrf' value='" + s!.Csrf + "'><label>Email<input name='email' type='email' required maxlength='254'></label><button>Create seven-day invitation</button></form><h2>Pending invitations</h2><ul>";
     foreach (var i in await store.PendingInvitesAsync(ct))
     {
         html += "<li>" + System.Net.WebUtility.HtmlEncode(i.Email) + " expires " + i.Expires + " <form style='display:inline' method='post' action='/admin/invites/revoke'><input type='hidden' name='csrf' value='" + s.Csrf + "'><input type='hidden' name='hash' value='" + i.Hash + "'><button>Revoke</button></form></li>";

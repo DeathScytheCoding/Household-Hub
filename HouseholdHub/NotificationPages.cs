@@ -19,11 +19,13 @@ public static class NotificationPages
 
             var notice = ctx.Request.Query["test"].ToString() switch
             {
-                "sent" => "<p class='form-notice' role='status'>Test sent. It should appear on that device within a minute.</p>",
-                "failed" => "<p class='form-problem' role='alert'>The test could not be sent. The device list below shows why.</p>",
+                "sent" => "<p class='form-notice' role='status'>Test sent. It should arrive within a minute.</p>",
+                "failed" => "<p class='form-problem' role='alert'>The test could not be sent. The list below shows why.</p>",
                 _ => ""
             };
-            var body = notice + Recent(session, await store.RecentAsync(session.UserId, RecentCount, ct), zone) + Devices(session, await store.DevicesAsync(session.UserId, ct), sender.PublicKey, zone) + Settings(session, await store.SettingsAsync(session.UserId, ct), zone, SettingsForms.WasSaved(ctx, "settings"));
+            var devices = await store.DevicesAsync(session.UserId, ct);
+            var body = notice + Recent(session, await store.RecentAsync(session.UserId, RecentCount, ct), zone) + Devices(session, devices.Where(d => d.Topic is null).ToList(), sender.PublicKey, zone)
+                + Ntfy(ctx, session, devices.SingleOrDefault(d => d.Topic is not null), await store.NtfyServerAsync(ct), zone) + Settings(session, await store.SettingsAsync(session.UserId, ct), zone, SettingsForms.WasSaved(ctx, "settings"));
             return html(ctx, "Notifications", body + $"<script nonce='{ctx.Items["CspNonce"]}'>{DeviceScript}</script>", nav: "notifications", session: session);
         });
 
@@ -86,7 +88,7 @@ public static class NotificationPages
         app.MapPost("/notifications/devices/{id:guid}/remove", (Guid id, HttpContext ctx, AuthStore auth, ReminderStore store, CancellationToken ct) =>
             ChangeAsync(ctx, auth, validCsrf, async (session, _) => await store.RemoveDeviceAsync(session.UserId, id, ct) ? Results.Redirect("/notifications") : Results.NotFound(), ct));
 
-        app.MapPost("/notifications/devices/{id:guid}/test", (Guid id, HttpContext ctx, AuthStore auth, ReminderStore store, WebPushSender sender, CancellationToken ct) =>
+        app.MapPost("/notifications/devices/{id:guid}/test", (Guid id, HttpContext ctx, AuthStore auth, ReminderStore store, WebPushSender sender, NtfySender ntfy, CancellationToken ct) =>
             ChangeAsync(ctx, auth, validCsrf, async (session, _) =>
             {
                 if ((await store.DevicesAsync(session.UserId, ct)).All(d => d.Id != id))
@@ -94,8 +96,86 @@ public static class NotificationPages
                     return Results.NotFound();
                 }
 
-                return Results.Redirect(await store.SendTestAsync(sender, session.UserId, id, DateTimeOffset.UtcNow, ct) is { Outcome: PushOutcome.Accepted } ? "/notifications?test=sent" : "/notifications?test=failed");
+                return Results.Redirect(await store.SendTestAsync(sender, ntfy, session.UserId, id, DateTimeOffset.UtcNow, ct) is { Outcome: PushOutcome.Accepted } ? "/notifications?test=sent" : "/notifications?test=failed");
             }, ct));
+
+        app.MapPost("/notifications/ntfy", (HttpContext ctx, AuthStore auth, ReminderStore store, CancellationToken ct) =>
+            ChangeAsync(ctx, auth, validCsrf, async (session, form) =>
+            {
+                var topic = form["topic"].ToString().Trim();
+                if (!NtfySender.IsTopic(topic))
+                {
+                    return Results.BadRequest("Use a topic of up to 64 letters, numbers, dashes, and underscores.");
+                }
+
+                if (await store.NtfyServerAsync(ct) is null)
+                {
+                    return Results.BadRequest("The household has no ntfy server yet. An administrator can set one.");
+                }
+
+                await store.SaveTopicAsync(session.UserId, topic, ct);
+                return Results.Redirect(SettingsForms.SavedAddress("/notifications", "ntfy"));
+            }, ct));
+
+        app.MapGet("/admin/ntfy", async (HttpContext ctx, AuthStore auth, ReminderStore store, AuditLog audit, CancellationToken ct) =>
+        {
+            var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
+            if (!HouseholdAuthorization.CanManageHousehold(session))
+            {
+                return await audit.DenyAdminAsync(ctx, session);
+            }
+
+            var body = NtfyServerForm(session!, await store.NtfyServerAsync(ct), SettingsForms.WasSaved(ctx, "server"));
+            return html(ctx, "ntfy server", body, nav: "admin", session: session, parents: []);
+        });
+
+        app.MapPost("/admin/ntfy", async (HttpContext ctx, AuthStore auth, ReminderStore store, AuditLog audit, CancellationToken ct) =>
+        {
+            var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
+            if (!HouseholdAuthorization.CanManageHousehold(session))
+            {
+                return await audit.DenyAdminAsync(ctx, session);
+            }
+
+            var form = await ctx.Request.ReadFormAsync(ct);
+            if (!validCsrf(form, session!))
+            {
+                return Results.BadRequest("Invalid request.");
+            }
+
+            var typed = form["address"].ToString().Trim();
+            var token = form["token"].ToString().Trim();
+            if (typed.Length == 0)
+            {
+                await store.SaveNtfyServerAsync(null, ct);
+                await audit.WriteAsync(ctx, AuditLog.NtfyChanged, session!.UserId, detail: "Turned off");
+                return Results.Redirect(SettingsForms.SavedAddress("/admin/ntfy", "server"));
+            }
+
+            if (!NtfySender.TryAddress(typed, out var address))
+            {
+                return Results.BadRequest("Enter only the server's address, such as https://ntfy.example.com or http://192.168.1.20:8080.");
+            }
+
+            if (token.Length > 0 && !NtfySender.IsToken(token))
+            {
+                return Results.BadRequest("That access token is not valid. Copy it again from ntfy.");
+            }
+
+            var opens = form["opens"].ToString().Trim();
+            var appAddress = BrowserAddress(ctx);
+            if (opens.Length > 0 && !NtfySender.TryAddress(opens, out appAddress))
+            {
+                return Results.BadRequest("Enter only the address of Household Hub that notifications should open, such as https://hub.example.com.");
+            }
+
+            // A saved token stays only while the address does, so it can never reach a different server.
+            var previous = await store.NtfyServerAsync(ct);
+            var kept = previous?.Address == address && form["removeToken"] != "yes" ? previous.Token : null;
+            await store.SaveNtfyServerAsync(new(address, token.Length > 0 ? token : kept, appAddress), ct);
+            await audit.WriteAsync(ctx, AuditLog.NtfyChanged, session!.UserId, detail: address);
+            return Results.Redirect(SettingsForms.SavedAddress("/admin/ntfy", "server"));
+        });
     }
 
     private static async Task<IResult> ChangeAsync(HttpContext ctx, AuthStore auth, Func<IFormCollection, AuthSession, bool> validCsrf, Func<AuthSession, IFormCollection, Task<IResult>> change, CancellationToken ct)
@@ -158,6 +238,54 @@ public static class NotificationPages
         }
 
         return body + "<p class='field-hint'>Notifications say only what kind of reminder is due, because anyone can read a lock screen.</p></section>";
+    }
+
+    /// <summary>The member's own topic, or for administrators a link to set the server up first.</summary>
+    private static string Ntfy(HttpContext ctx, AuthSession session, NotificationDevice? topic, NtfyServer? server, TimeZoneInfo zone)
+    {
+        var admin = HouseholdAuthorization.CanManageHousehold(session);
+        const string heading = "<section class='agenda' id='ntfy'><h2>Notifications through ntfy</h2>";
+        if (server is null)
+        {
+            return admin ? $"{heading}<p>Reminders can also go through your own ntfy server. <a href='/admin/ntfy'>Set up ntfy</a></p></section>" : "";
+        }
+
+        var body = $"{heading}<p>In the ntfy app, subscribe to a topic on <strong>{E(server.Address)}</strong>. Then enter the same topic here."
+            + $"{(admin ? " <a href='/admin/ntfy'>Change the server</a>" : "")}</p>";
+        if (topic is not null)
+        {
+            body += $"<ul class='event-list'><li><div><strong>{E(topic.Topic!)}</strong><p>{E(DeviceStatus(topic, zone))}</p></div>"
+                + $"<form method='post' action='/notifications/devices/{topic.Id}/test'>{Csrf(session)}<button class='secondary' aria-label='Send a test through ntfy'>Send a test</button></form>"
+                + $"<form method='post' action='/notifications/devices/{topic.Id}/remove'>{Csrf(session)}<button class='secondary' aria-label='Turn off ntfy'>Turn off</button></form></li></ul>";
+        }
+
+        return body + $"<form data-settings method='post' action='/notifications/ntfy'>{Csrf(session)}<label>Your topic<input name='topic' value='{E(topic?.Topic ?? "")}' maxlength='{NtfySender.MaxTopicLength}' pattern='[A-Za-z0-9_\\-]+' title='Letters, numbers, dashes, and underscores' required autocomplete='off' autocapitalize='none' spellcheck='false'></label>"
+            + $"{SettingsForms.SaveRow("Save topic", SettingsForms.WasSaved(ctx, "ntfy"))}</form><p class='field-hint'>Choose a topic that is hard to guess. Unless your server restricts it, anyone who knows the topic can read it. Messages say only what kind of reminder is due.</p></section>";
+    }
+
+    private static string NtfyServerForm(AuthSession session, NtfyServer? server, bool saved)
+    {
+        var body = "<p>Household Hub can send reminders through your own ntfy server, next to push notifications. You set the server once, and each member then chooses a topic under <a href='/notifications'>Notifications</a>.</p>"
+            + $"<form data-settings id='server' method='post' action='/admin/ntfy'>{Csrf(session)}<label>Server address<input name='address' type='url' value='{E(server?.Address ?? "")}' maxlength='{NtfySender.MaxLength}' placeholder='https://ntfy.example.com' autocomplete='off'></label>"
+            + "<p class='field-hint'>An address on your home network works too, such as http://192.168.1.20:8080. Use HTTPS if the server is anywhere else. Clear the address to turn ntfy off for everyone.</p>"
+            + $"<label>Access token (optional)<input name='token' type='password' maxlength='{NtfySender.MaxLength}' autocomplete='off'></label><p class='field-hint'>"
+            + (server?.Token is null ? "Needed only if your server asks for one. It must be allowed to write to every member's topic." : "A token is saved. Leave this empty to keep it. If you change the server address, enter the token again.") + "</p>";
+        if (server?.Token is not null)
+        {
+            body += "<label class='check-label'><input type='checkbox' name='removeToken' value='yes'><span>Remove the saved token</span></label>";
+        }
+
+        return body + $"<label>Address of Household Hub (optional)<input name='opens' type='url' value='{E(server?.AppAddress ?? "")}' maxlength='{NtfySender.MaxLength}' autocomplete='off'></label>"
+            + "<p class='field-hint'>Tapping a notification opens this address. Leave it empty to use the address you have open now.</p>"
+            + SettingsForms.SaveRow("Save server", saved) + "</form>";
+    }
+
+    /// <summary>The address in the administrator's browser. The app cannot see it any other way behind a reverse proxy.</summary>
+    private static string BrowserAddress(HttpContext ctx)
+    {
+        // Requests without either header, or from another site, were already refused.
+        var source = Uri.TryCreate(ctx.Request.Headers.Origin.ToString(), UriKind.Absolute, out var origin) ? origin : new Uri(ctx.Request.Headers.Referer.ToString());
+        return source.GetLeftPart(UriPartial.Authority);
     }
 
     private static string DeviceStatus(NotificationDevice d, TimeZoneInfo zone)
