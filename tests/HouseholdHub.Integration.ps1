@@ -166,7 +166,6 @@ try {
         $authStage = 'household task lists and dashboard'
         $adminLists = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/lists' -Headers @{ Cookie="householdhub_session=$sessionToken" }
         if ($adminLists.StatusCode -ne 200 -or $adminLists.Content -notmatch "aria-label='Main navigation'.*Lists") { throw 'Authenticated list route or navigation failed.' }
-        $listsCsrf = [regex]::Match($adminLists.Content, "action='/lists/new'")
         $createForm = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/lists/new' -Headers @{ Cookie="householdhub_session=$sessionToken" }
         $newListCsrf = [regex]::Match($createForm.Content, "action='/lists'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         if (-not $newListCsrf.Success) { throw 'List form omitted CSRF token.' }
@@ -233,7 +232,7 @@ try {
         $editedScheduleVersion = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT schedule_version FROM householdhub.task_recurrences WHERE task_id='$($taskId.Trim())' AND frequency='custom-days' AND interval_count=1"
         $earlyVersionHistory = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_occurrences WHERE task_id='$($taskId.Trim())' AND schedule_version=2 AND state='completed'"
         if ($scheduleEdit.StatusCode -ne 302 -or $editedVersionHistory.Trim() -ne '1' -or $earlyVersionHistory.Trim() -ne '1' -or $editedScheduleVersion.Trim() -ne '3') { throw 'Schedule edits did not preserve completed history and create a new recurrence version.' }
-        $restart = docker compose @composeArgs restart app
+        $null = docker compose @composeArgs restart app
         if ($LASTEXITCODE -ne 0) { throw 'Could not restart the app for recurrence catch-up verification.' }
         $restartReady = $false
         for ($attempt = 0; $attempt -lt 30; $attempt++) { $health = docker inspect --format '{{.State.Health.Status}}' $appId; if ($health -eq 'healthy') { $restartReady = $true; break }; Start-Sleep -Seconds 1 }
@@ -241,7 +240,7 @@ try {
         $generationUri = "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())"
         $generationCookie = "householdhub_session=$sessionToken"
         $generationJobs = @()
-        for ($worker = 0; $worker -lt 3; $worker++) { $generationJobs += Start-Job -ScriptBlock { param($url,$cookie) $r=Invoke-WebRequest -Uri $url -Headers @{ Cookie=$cookie }; [int]$r.StatusCode } -ArgumentList $generationUri,$generationCookie }
+        for ($worker = 0; $worker -lt 3; $worker++) { $generationJobs += Start-Job -ScriptBlock { $r = Invoke-WebRequest -Uri $using:generationUri -Headers @{ Cookie=$using:generationCookie }; [int]$r.StatusCode } }
         $generationJobs | Wait-Job | Out-Null
         $generationStatuses = @($generationJobs | Receive-Job)
         $generationJobs | Remove-Job
@@ -794,7 +793,7 @@ try {
         if ($worker.Headers['Content-Type'] -notmatch 'text/javascript' -or $worker.Headers['Cache-Control'] -notmatch 'no-cache' -or $worker.Content -notmatch '^// Build [0-9a-f]{16}' -or $worker.Content -match 'caches\.|\("fetch"') { throw 'The service worker was missing its build, could be cached, or stores pages.' }
         if ($guardForm.Headers['Content-Security-Policy'] -notmatch "worker-src 'self'; connect-src 'self'") { throw 'The content security policy blocks the service worker.' }
         if ((& $guardGet '/notifications' $false).Location -ne '/login') { throw 'The notifications page was open without signing in.' }
-        $reminderList = & $guardPost '/lists' @{ name='Reminder checks' }
+        $null = & $guardPost '/lists' @{ name='Reminder checks' }
         $reminderListId = (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.task_lists WHERE name='Reminder checks'" | Out-String).Trim()
         $localNow = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTimeOffset]::UtcNow, 'America/Indiana/Indianapolis')
         $dueTask = @{ title='Water <the> plants'; priority='2'; notifications='yes'; dueDate=$localNow.ToString('yyyy-MM-dd'); dueTime=$localNow.ToString('HH:mm'); reminderOffset='0'; reminderTime='09:00' }

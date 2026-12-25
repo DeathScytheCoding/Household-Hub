@@ -30,15 +30,18 @@ results: list[tuple[str, str, str]] = []
 
 
 def record(status: str, name: str, detail: str = "") -> None:
+    """Print one result and keep it for the report."""
     results.append((status, name, detail))
     print(f"{status:<6} {name}{f': {detail}' if detail else ''}", flush=True)
 
 
 def check(name: str, passed: bool, detail: str = "") -> None:
+    """Record a check as passed or failed. The detail is shown only for a failure."""
     record("PASS" if passed else "FAIL", name, "" if passed else detail)
 
 
 def docker(*command: str, allow_failure: bool = False) -> str:
+    """Run a Docker command and return its output, stopping if it fails unless that is allowed."""
     result = subprocess.run(["docker", *command], capture_output=True, text=True, check=False)
     if result.returncode and not allow_failure:
         raise SystemExit(f"docker {command[0]} failed: {result.stderr.strip()}")
@@ -46,17 +49,30 @@ def docker(*command: str, allow_failure: bool = False) -> str:
 
 
 def container(service: str) -> dict:
+    """Return the details of the one running container of a service."""
     ids = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}", "--filter", f"label=com.docker.compose.service={service}", "--filter", "label=com.docker.compose.oneoff=False").split()
     if len(ids) != 1:
-        raise SystemExit(f"Expected one running {service} container in project {PROJECT}, found {len(ids)}. Start the deployment first.")
+        raise SystemExit(
+            f"Expected one running {service} container in project {PROJECT}, found {len(ids)}. "
+            "Start the deployment first."
+        )
     return json.loads(docker("inspect", ids[0]))[0]
 
 
 def environment(info: dict) -> dict[str, str]:
+    """Return a container's environment variables."""
     return dict(item.split("=", 1) for item in info["Config"]["Env"] if "=" in item)
 
 
 def check_container(name: str, info: dict, allowed_capabilities: set[str], development: bool) -> None:
+    """Check the security settings of one container.
+
+    Args:
+        name: What to call the container in the results.
+        info: The output of docker inspect for it.
+        allowed_capabilities: The Linux capabilities that it may add.
+        development: Allow ports that only this computer can reach.
+    """
     host = info["HostConfig"]
     capabilities = {c.removeprefix("CAP_") for c in host.get("CapAdd") or []}
     options = host.get("SecurityOpt") or []
@@ -78,33 +94,40 @@ def check_container(name: str, info: dict, allowed_capabilities: set[str], devel
 
 
 def answer(output: str) -> str:
+    """Return the last line of a probe's output."""
     return output.strip().splitlines()[-1] if output.strip() else "no answer"
 
 
 def probe_script(host: str, port: int) -> str:
+    """Return a shell script that says whether an address answers."""
     # Bash opens the connection itself, so nothing has to be installed in the containers.
     return (f"if out=$(timeout 4 bash -c 'exec 3<>/dev/tcp/{host}/{port}' 2>&1); then echo open; "
             "elif echo \"$out\" | grep -qi refused; then echo refused; else echo 'no answer'; fi")
 
 
 def probe_from(info: dict, host: str, port: int) -> str:
+    """Try to connect to an address from inside a running container."""
     return answer(docker("exec", info["Id"], "bash", "-c", probe_script(host, port), allow_failure=True))
 
 
 def probe_beside(network: str, image: str, host: str, port: int) -> str:
+    """Try to connect to an address from a new container on a network."""
     return answer(docker("run", "--rm", "--network", network, "--cap-drop", "ALL", "--entrypoint", "bash", image, "-c", probe_script(host, port), allow_failure=True))
 
 
 def must_block(name: str, result: str) -> None:
+    """Record the result of a connection that must not work."""
     # "Refused" means nothing is listening there now, but the packets may have got through.
     record({"open": "FAIL", "refused": "REVIEW"}.get(result, "PASS"), name, {"open": "the connection worked", "refused": "refused, so the path may be open even though nothing is listening"}.get(result, ""))
 
 
 def must_open(name: str, result: str) -> None:
+    """Record the result of a connection that must work."""
     check(name, result == "open", result)
 
 
 def target(value: str) -> tuple[str, int]:
+    """Read an ADDRESS:PORT value from the command line."""
     host, _, port = value.rpartition(":")
     # The value goes into a shell command, so accept only an address or host name.
     if not host or not port.isdigit() or not all(c.isalnum() or c in ".-" for c in host):
@@ -113,6 +136,12 @@ def target(value: str) -> tuple[str, int]:
 
 
 def check_deployment(lan: list[tuple[str, int]], development: bool) -> None:
+    """Check the running containers and what they can reach.
+
+    Args:
+        lan: Home network addresses that the containers must not reach.
+        development: Use the looser rules for the development stack.
+    """
     app, db = container("app"), container("db")
     check_container("app", app, set(), development)
     check_container("database", db, {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"}, development)
@@ -185,6 +214,7 @@ def check_deployment(lan: list[tuple[str, int]], development: bool) -> None:
 
 
 def fetch(connection: http.client.HTTPConnection, path: str) -> tuple[int, dict[str, str], str]:
+    """Request a page and return its status, headers and start of its text."""
     connection.request("GET", path, headers={"User-Agent": "household-hub-check"})
     response = connection.getresponse()
     body = response.read(200_000).decode("utf-8", "replace")
@@ -194,6 +224,7 @@ def fetch(connection: http.client.HTTPConnection, path: str) -> tuple[int, dict[
 
 
 def old_tls_accepted(host: str, version: ssl.TLSVersion) -> bool | None:
+    """Say whether a server accepts an old TLS version, or None when this computer cannot test it."""
     try:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
@@ -213,6 +244,7 @@ def old_tls_accepted(host: str, version: ssl.TLSVersion) -> bool | None:
 
 
 def check_public(host: str) -> None:
+    """Check the public address from outside."""
     try:
         status, headers, _ = fetch(http.client.HTTPConnection(host, 80, timeout=8), "/login")
         location = headers.get("location", "")
@@ -264,6 +296,7 @@ def check_public(host: str) -> None:
 
 
 def public_host(value: str) -> str:
+    """Read the site's address from the command line and return its host name."""
     parsed = urllib.parse.urlsplit(value if "://" in value else f"https://{value}")
     if parsed.scheme != "https" or not parsed.hostname or parsed.port not in (None, 443):
         raise argparse.ArgumentTypeError("use the site's https address, such as https://hub.example.com")
@@ -271,13 +304,15 @@ def public_host(value: str) -> str:
 
 
 def main() -> int:
+    """Run the checks named on the command line, and return 1 if any failed."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     inside = commands.add_parser("deployment", help="check the running containers and their network, on the server")
     inside.add_argument("--lan", type=target, action="append", default=[], metavar="ADDRESS:PORT", help="a home network device that is on, such as the router's web page. Repeat for more")
     outside = commands.add_parser("public", help="check the public address, from outside the home network")
     outside.add_argument("host", type=public_host, metavar="URL")
-    inside.add_argument("--development", action="store_true", help="for the development stack: allow its local port, skip the reverse proxy and metadata checks, and only report open server ports")
+    inside.add_argument("--development", action="store_true", help="for the development stack: allow its local port, skip the reverse proxy and metadata checks, "
+                        "and only report open server ports")
     for command in (inside, outside):
         command.add_argument("--report", type=Path, help="also write the results to this Markdown file, as a record")
     args = parser.parse_args()
@@ -293,7 +328,8 @@ def main() -> int:
         now = dt.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
         rows = "\n".join(f"| {s} | {n.replace('|', '/')} | {d.replace('|', '/')} |" for s, n, d in results)
         args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(f"# Security check: {args.command}\n\n{now}. {summary}.\n\n| Result | Check | Detail |\n|---|---|---|\n{rows}\n", encoding="utf-8")
+        args.report.write_text(f"# Security check: {args.command}\n\n{now}. {summary}.\n\n"
+                               f"| Result | Check | Detail |\n|---|---|---|\n{rows}\n", encoding="utf-8")
         print(f"Report written to {args.report}")
     return 1 if totals["FAIL"] else 0
 

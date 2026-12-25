@@ -32,11 +32,13 @@ def files_archive(archive: Path) -> Path:
 
 
 def app_command(*command: str) -> list[str]:
+    """Return the command that runs something in a one-off app container."""
     # A one-off container reaches the page files volume whether or not the app is running.
     return COMPOSE + ["run", "--rm", "--no-deps", "-T", "--entrypoint", command[0], "app", *command[1:]]
 
 
 def require_command(name: str) -> None:
+    """Stop with a message when a program is not installed."""
     if shutil.which(name) is None:
         raise SystemExit(f"Required command not found on PATH: {name}")
 
@@ -107,6 +109,15 @@ def decrypt_input(archive: Path, identity: Path, command: list[str]) -> None:
 
 
 def backup(recipient: str, output: Path) -> None:
+    """Write encrypted archives of the database and the page files.
+
+    Args:
+        recipient: The age public key that can open the archives.
+        output: Where the database archive goes. The page files archive is written beside it.
+
+    Raises:
+        SystemExit: If a file already exists or any step fails. Nothing half-written is kept.
+    """
     require_command("docker")
     require_command("age")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -135,6 +146,17 @@ def backup(recipient: str, output: Path) -> None:
 
 
 def restore(archive: Path, identity: Path, confirm: bool, database_only: bool = False) -> None:
+    """Replace the database, and usually the page files, with the contents of a backup.
+
+    Args:
+        archive: The database archive, with the page files archive beside it.
+        identity: The age private key file.
+        confirm: Must be true, because current data is replaced.
+        database_only: Leave the current page files unchanged.
+
+    Raises:
+        SystemExit: If a file is missing, the restore was not confirmed, or any step fails.
+    """
     require_command("docker")
     require_command("age")
     if not archive.is_file():
@@ -168,18 +190,23 @@ def restore(archive: Path, identity: Path, confirm: bool, database_only: bool = 
         f"&& find {STAGED} -mindepth 1 -maxdepth 1 -exec mv -t {PAGE_FILES} {{}} + && rmdir {STAGED}",
     ), check=False)
     if swap.returncode:
-        raise SystemExit(f"The database was restored, but replacing the page files failed (exit {swap.returncode}). Run the restore again.")
+        raise SystemExit(
+            f"The database was restored, but replacing the page files failed (exit {swap.returncode}). "
+            "Run the restore again."
+        )
     print("Database and page files restore completed.")
 
 
 def main() -> int:
+    """Run the backup or restore named on the command line, and return the exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="operation", required=True)
     make = subparsers.add_parser("backup", help="write encrypted database and page files archives")
     make.add_argument("--recipient", required=True, help="age public recipient (age1...)")
     make.add_argument(
         "--output", type=Path,
-        help="database archive path; the page files archive is written beside it (default: timestamped files under backups/)",
+        help="database archive path; the page files archive is written beside it "
+        "(default: timestamped files under backups/)",
     )
     recover = subparsers.add_parser("restore", help="restore a database archive and the page files archive beside it")
     recover.add_argument("archive", type=Path)

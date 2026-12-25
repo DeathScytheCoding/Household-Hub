@@ -306,7 +306,7 @@ internal sealed record SentPush(string Title, string Body, string Url, string Ra
 /// <summary>Answers like a push service, and opens each message with the device's own keys as a browser would.</summary>
 internal sealed class PushService : HttpMessageHandler
 {
-    private readonly Lock gate = new();
+    private readonly Lock _gate = new();
     public string Mode { get; set; } = "";
     public List<SentPush> Sent { get; } = [];
     /// <summary>The topic of every attempt. Retries of one reminder must share it.</summary>
@@ -316,14 +316,14 @@ internal sealed class PushService : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        lock (gate) Tried.Add(request.Headers.GetValues("Topic").Single());
+        lock (_gate) Tried.Add(request.Headers.GetValues("Topic").Single());
         if (Mode == "hang") await Task.Delay(TimeSpan.FromSeconds(30), ct);
         if (Mode.Length > 0) return new((HttpStatusCode)int.Parse(Mode));
         var (key, secret) = Devices[request.RequestUri!.AbsoluteUri];
         var raw = Open(await request.Content!.ReadAsByteArrayAsync(ct), key, secret);
         using var message = JsonDocument.Parse(raw);
         string Text(string name) => message.RootElement.GetProperty(name).GetString()!;
-        lock (gate) Sent.Add(new(Text("title"), Text("body"), Text("url"), raw));
+        lock (_gate) Sent.Add(new(Text("title"), Text("body"), Text("url"), raw));
         return new(HttpStatusCode.Created);
     }
 

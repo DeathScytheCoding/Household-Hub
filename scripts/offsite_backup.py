@@ -20,6 +20,7 @@ NAME = re.compile(r"household-hub-(\d{8}T\d{6}Z)\.(dump\.age|files\.tar\.age|sha
 
 
 def sha256(path: Path) -> str:
+    """Return the SHA-256 checksum of a file."""
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
@@ -62,6 +63,7 @@ def keep(stamps: list[str], daily: int, weekly: int, monthly: int) -> set[str]:
 
 
 def prune(folder: Path, daily: int, weekly: int, monthly: int) -> list[str]:
+    """Delete the backups that no longer need to be kept, and return the times they were made."""
     found = backups(folder)
     # A backup that did not finish must not push out a good one.
     complete = [stamp for stamp, files in found.items() if len(files) == 3]
@@ -87,12 +89,30 @@ def copy(source: Path, destination: Path) -> None:
 
 
 def run(recipient: str, folder: Path, daily: int, weekly: int, monthly: int, same_disk: bool, local: Path) -> None:
+    """Make a backup, copy it to another place, check the copy, and remove old backups.
+
+    Args:
+        recipient: The age public key that can open the backup.
+        folder: Where the copy goes. It must already exist.
+        daily: How many daily backups to keep.
+        weekly: How many weekly backups to keep.
+        monthly: How many monthly backups to keep.
+        same_disk: Allow a folder on this computer's own disk.
+        local: Where this computer's own copy goes.
+
+    Raises:
+        SystemExit: If the folder is not usable or the copy is not good.
+    """
     # Creating the folder here would hide a drive that is not connected.
     if not folder.is_dir():
-        raise SystemExit(f"The backup folder is not available: {folder}. Connect the drive or network folder, and create the folder once by hand.")
+        raise SystemExit(
+            f"The backup folder is not available: {folder}. Connect the drive or network folder, "
+            "and create the folder once by hand."
+        )
     local.mkdir(parents=True, exist_ok=True)
     if not same_disk and folder.stat().st_dev == local.stat().st_dev:
-        raise SystemExit(f"{folder} is on the same disk as this computer's own copy, so one failure could lose both. Choose another drive or a network folder. "
+        raise SystemExit(f"{folder} is on the same disk as this computer's own copy, so one failure could lose both. "
+                         "Choose another drive or a network folder. "
                          "If the folder is synchronized to another place, add --synced-folder.")
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     archive = local / f"household-hub-{stamp}.dump.age"
@@ -112,6 +132,15 @@ def run(recipient: str, folder: Path, daily: int, weekly: int, monthly: int, sam
 
 
 def verify(folder: Path, max_age_days: int) -> None:
+    """Check every backup in a folder.
+
+    Args:
+        folder: The folder to check.
+        max_age_days: How old the newest good backup may be.
+
+    Raises:
+        SystemExit: If a backup is damaged or there is no recent one.
+    """
     if not folder.is_dir():
         raise SystemExit(f"The backup folder is not available: {folder}")
     found = backups(folder)
@@ -127,6 +156,7 @@ def verify(folder: Path, max_age_days: int) -> None:
 
 
 def count(value: str) -> int:
+    """Read a number of backups to keep from the command line."""
     number = int(value)
     if number < 0:
         raise argparse.ArgumentTypeError("use 0 or more")
@@ -134,6 +164,7 @@ def count(value: str) -> int:
 
 
 def main() -> int:
+    """Run the command named on the command line, and return the exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     make = commands.add_parser("run", help="back up, copy, check the copy, and remove old backups")

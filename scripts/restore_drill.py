@@ -31,15 +31,26 @@ COUNTS = {
 
 
 def compose(*command: str, capture: bool = False) -> str:
+    """Run Docker Compose for the temporary copy, and return its output when asked to capture it."""
     result = subprocess.run([*db_backup.COMPOSE, *command], check=True, capture_output=capture, text=True)
     return result.stdout.strip() if capture else ""
 
 
 def query(sql: str, role: str = "householdhub_app") -> str:
+    """Run SQL in the temporary database and return the result as text."""
     return compose("exec", "-T", "db", "psql", "-U", role, "-d", db_backup.DATABASE, "-v", "ON_ERROR_STOP=1", "-Atc", sql, capture=True)
 
 
 def drill(archive: Path, identity: Path) -> list[str]:
+    """Restore a backup into a temporary copy, check it, and remove the copy.
+
+    Args:
+        archive: The database archive, with the page files archive beside it.
+        identity: The age private key file.
+
+    Returns:
+        What is wrong with the restored data, or an empty list.
+    """
     os.environ.update(SETTINGS)
     db_backup.COMPOSE += ["-f", str(db_backup.ROOT / "compose.drill.yaml")]
     existing = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}"], check=True, capture_output=True, text=True).stdout.split()
@@ -81,6 +92,7 @@ def drill(archive: Path, identity: Path) -> list[str]:
 
 
 def main() -> int:
+    """Run the drill and return the exit code."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("archive", type=Path, help="the .dump.age file, with its .files.tar.age file beside it")
     parser.add_argument("--identity", type=Path, required=True, help="age private identity file")

@@ -14,11 +14,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def image(name: str) -> dict:
+    """Return the name, ID and source commit of a built image."""
     info = json.loads(subprocess.run(["docker", "image", "inspect", name], check=True, capture_output=True, text=True).stdout)[0]
     return {"name": name, "id": info["Id"], "layers": info["RootFS"]["Layers"], "revision": (info["Config"].get("Labels") or {}).get("org.opencontainers.image.revision")}
 
 
 def main() -> None:
+    """Write the build record, after checking that the images match this commit and use pinned base images."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", action="append", required=True)
     parser.add_argument("--sbom", type=Path, action="append", required=True)

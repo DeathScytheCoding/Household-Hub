@@ -28,8 +28,10 @@ and must follow it exactly. When a rule here conflicts with your own habits or d
 | Run the project | `docker compose -f compose.yaml -f compose.dev.yaml up --build -d` |
 | Run unit tests | `dotnet run --project tests/HouseholdHub.AuthorizationChecks.csproj -c Release`<br>`dotnet test tests/recurrence-checks/HouseholdHub.RecurrenceChecks.csproj -c Release`<br>`python -m unittest discover -s tests -p "test_*.py"` |
 | Run container tests | See [docs/testing.md](docs/testing.md) |
-| Format | `dotnet format HouseholdHub/HouseholdHub.csproj` |
-| Lint | `dotnet format HouseholdHub/HouseholdHub.csproj --verify-no-changes` |
+| Install the style tools | `python -m pip install -r requirements-dev.txt`<br>`pwsh -Command "Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser"` |
+| Format | `python scripts/code_style.py format` |
+| Lint | `python scripts/code_style.py check` |
+| Security rules (.NET) | `dotnet build HouseholdHub/HouseholdHub.csproj -c Release -p:SecurityAnalysis=true` |
 | Security audit | `dotnet list HouseholdHub/HouseholdHub.csproj package --vulnerable --include-transitive` |
 
 ## Layout

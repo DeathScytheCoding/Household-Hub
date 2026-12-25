@@ -7,6 +7,7 @@ import sys
 
 
 def main() -> int:
+    """Check the resolved Compose settings, and return 1 if any check failed."""
     result = subprocess.run(
         ["docker", "compose", "-f", "compose.yaml", "config", "--format", "json"],
         check=True,

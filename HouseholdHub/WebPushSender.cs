@@ -14,7 +14,7 @@ public sealed record PushTarget(string Endpoint, string PublicKey, string AuthSe
 /// <summary>The server's signing key for Web Push, or nothing when push has not been set up.</summary>
 public sealed class PushKey
 {
-    private readonly byte[] privateKey;
+    private readonly byte[] _privateKey;
     public string Subject { get; }
     public string PublicKey { get; }
 
@@ -23,7 +23,7 @@ public sealed class PushKey
         using var key = ECDsa.Create();
         key.ImportPkcs8PrivateKey(privateKey, out _);
         if (key.KeySize != 256) throw new CryptographicException("The push key must use P-256.");
-        (Subject, this.privateKey, PublicKey) = (subject, privateKey, WebPushSender.Base64Url(WebPushSender.RawPoint(key.ExportParameters(false).Q)));
+        (Subject, _privateKey, PublicKey) = (subject, privateKey, WebPushSender.Base64Url(WebPushSender.RawPoint(key.ExportParameters(false).Q)));
     }
 
     /// <summary>Reads the contact address and private key that scripts/New-PushKey.ps1 wrote, one per line.</summary>
@@ -55,7 +55,7 @@ public sealed class PushKey
     public string Authorization(Uri endpoint, DateTimeOffset now)
     {
         using var key = ECDsa.Create();
-        key.ImportPkcs8PrivateKey(privateKey, out _);
+        key.ImportPkcs8PrivateKey(_privateKey, out _);
         var claims = JsonSerializer.SerializeToUtf8Bytes(new { aud = endpoint.GetLeftPart(UriPartial.Authority), exp = now.AddHours(12).ToUnixTimeSeconds(), sub = Subject });
         var unsigned = $"{WebPushSender.Base64Url("{\"typ\":\"JWT\",\"alg\":\"ES256\"}"u8)}.{WebPushSender.Base64Url(claims)}";
         var signature = key.SignData(Encoding.ASCII.GetBytes(unsigned), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
