@@ -97,6 +97,7 @@ ACCESS = {
     "POST /pages/{id:guid}/links/remove": ("private", {"page": "{own_page}"}),
     "POST /pages/{id:guid}/files": ("private", "upload"),
     "GET /pages/{id:guid}/files/{fileId:guid}": ("private",),
+    "GET /pages/{id:guid}/files/{fileId:guid}/view": ("private",),
     "POST /pages/{id:guid}/files/{fileId:guid}/remove": ("private", CONFIRM),
     "GET /calendar": ("member",),
     "GET /calendar/upcoming": ("member",),

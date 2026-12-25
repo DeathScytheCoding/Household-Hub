@@ -176,6 +176,23 @@ public static class KnowledgePages
             return Results.File(files.PathFor(file.Id), file.ContentType, entityTag: new EntityTagHeaderValue($"\"{file.Id:N}\""), enableRangeProcessing: true);
         });
 
+        // An installed app has no back button, so a bare file in its window would trap the member. This page has one.
+        app.MapGet("/pages/{id:guid}/files/{fileId:guid}/view", async (Guid id, Guid fileId, HttpContext ctx, AuthStore auth, KnowledgeStore store, PageFileStore files, CancellationToken ct) =>
+        {
+            var session = await SessionAsync(ctx, auth, ct);
+            if (session is null)
+            {
+                return SignIn(ctx);
+            }
+
+            if (await store.PageAsync(session, id, ct) is not { } page || await files.FileAsync(session, id, fileId, ct) is not { } file)
+            {
+                return Results.NotFound();
+            }
+
+            return html(ctx, file.Name, FileView(ctx, id, file), nav: "pages", session: session, parents: [new(page.Title, $"/pages/{id}")]);
+        });
+
         app.MapPost("/pages/{id:guid}/files/{fileId:guid}/remove", async (Guid id, Guid fileId, HttpContext ctx, AuthStore auth, PageFileStore files, CancellationToken ct) =>
         {
             var session = await SessionAsync(ctx, auth, ct);
@@ -426,9 +443,19 @@ public static class KnowledgePages
         return "<section class='page-links page-files' id='files'><h2>Images and files</h2><ul>" + string.Concat(files.Select(f =>
             {
                 var url = $"/pages/{page}/files/{f.Id}";
-                var open = f.IsImage ? $"<a class='file-thumb' href='{url}' target='_blank' rel='noopener' tabindex='-1' aria-hidden='true'><img src='{url}' alt='' loading='lazy'></a><a href='{url}' target='_blank' rel='noopener'>{E(f.Name)}</a>" : $"<span class='file-thumb' aria-hidden='true'>PDF</span><a href='{url}'>{E(f.Name)}</a>";
+                var open = f.IsImage ? $"<a class='file-thumb' href='{url}/view' tabindex='-1' aria-hidden='true'><img src='{url}' alt='' loading='lazy'></a><a href='{url}/view'>{E(f.Name)}</a>" : $"<span class='file-thumb' aria-hidden='true'>PDF</span><a href='{url}' data-pdf>{E(f.Name)}</a>";
                 return $"<li>{open} <span>{E(FileSize(f.Size))}</span><details class='file-remove'><summary aria-label='Remove {E(f.Name)}'>Remove</summary><form method='post' action='{url}/remove'>{csrf}<input type='hidden' name='confirm' value='yes'><p>This deletes the file for good.</p><button class='danger'>Delete file</button></form></details></li>";
             })) + "</ul></section>";
+    }
+
+    /// <summary>One file on a page of the app, with the usual way back.</summary>
+    private static string FileView(HttpContext ctx, Guid page, PageFile file)
+    {
+        var url = $"/pages/{page}/files/{file.Id}";
+        return file.IsImage
+            ? $"<div class='file-view'><img src='{url}' alt='{E(file.Name)}'></div>"
+            : $"<p>PDF, {E(FileSize(file.Size))}</p><p><a class='button-link' id='open-pdf' href='{url}' data-name='{E(file.Name)}'>"
+                + $"Download PDF</a></p><p id='pdf-state' role='status'></p><script nonce='{ctx.Items["CspNonce"]}'>{PdfScript}</script>";
     }
 
     /// <summary>
@@ -450,8 +477,33 @@ public static class KnowledgePages
 
     private static string FileSize(long bytes) => bytes >= 1024 * 1024 ? (bytes / 1048576d).ToString("0.0", CultureInfo.InvariantCulture) + " MB" : Math.Max(1, bytes / 1024) + " KB";
 
+    // Only an installed iPhone or iPad app has navigator.standalone set to true. There, a downloaded PDF replaces the
+    // whole app with no way back, so the file goes to the share sheet instead, which can preview, print, or save it.
+    private const string PdfScript = """
+        (function(){
+          if(navigator.standalone!==true)return;
+          const link=document.getElementById('open-pdf'),state=document.getElementById('pdf-state');let file=null;
+          link.addEventListener('click',function(e){
+            e.preventDefault();
+            // Closing the share sheet counts as an error, but nothing went wrong.
+            if(file)navigator.share({files:[file]}).catch(function(){});
+          });
+          link.textContent='Open PDF';state.textContent='Loading…';
+          // The share sheet opens only straight after a tap, so the file has to be ready before it.
+          fetch(link.href).then(function(answer){
+            if(!answer.ok||answer.headers.get('Content-Type')!=='application/pdf')throw new Error();
+            return answer.blob();
+          }).then(function(contents){
+            const ready=new File([contents],link.dataset.name,{type:'application/pdf'});
+            if(!navigator.canShare||!navigator.canShare({files:[ready]}))throw new Error();
+            file=ready;state.textContent='';
+          }).catch(function(){state.textContent='This PDF cannot be opened inside the app. Open Household Hub in Safari to read it.';});
+        })();
+        """;
+
     private const string UploadScript = """
         (function(){
+          if(navigator.standalone===true)document.querySelectorAll('[data-pdf]').forEach(function(link){link.href+='/view';});
           const dialog=document.getElementById('add-file');
           // A dialog that the server already opened has no backdrop until it is opened again as a modal one.
           if(dialog.open){dialog.close();dialog.showModal();}

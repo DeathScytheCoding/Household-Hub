@@ -30,5 +30,6 @@ textarea,select{font:inherit;width:100%;max-width:32rem;min-height:2.9rem;paddin
 button:disabled{background:#d5dad4;color:#5d6862;cursor:default}.save-row{display:flex;align-items:center;gap:.9rem}.save-row [role=status]{color:var(--ink);font-weight:650}.save-row [role=status]:not(:empty)::before{content:"✓ "}
 .page-actions{display:flex;flex:none;gap:.5rem}@media(max-width:600px){.page-meta:has(.page-actions){flex-wrap:wrap}}
 dialog{width:min(30rem,calc(100vw - 2rem));padding:0;border:0;border-radius:.8rem;background:var(--card);color:inherit;box-shadow:0 1rem 3rem #183d3640}dialog::backdrop{background:#183d3680}dialog>div{padding:1.2rem 1.4rem}dialog h2{margin-top:.2rem}dialog h2{color:var(--ink);font-size:1.25rem}
+.file-view img{display:block;max-width:100%;height:auto;border-radius:.5rem;background:var(--card)}h1{overflow-wrap:anywhere}
 .day-choices{display:flex;flex-wrap:wrap;gap:.2rem 1rem}.day-choices .check-label{min-height:2.75rem;margin:0}
 label>select,label>textarea{display:block}

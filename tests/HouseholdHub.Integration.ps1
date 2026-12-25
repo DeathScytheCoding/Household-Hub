@@ -762,6 +762,17 @@ try
         {
             throw 'A page file was available to someone who cannot open its page.'
         }
+        # An installed app has no back button, so images open on a page that has one and never replace the app.
+        $filesList = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        $imageView = Invoke-WebRequest -Uri "$base/pages/$sharedPage/files/$sharedPngId/view" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        if ($filesList.Content -match "href='/pages/$sharedPage/files/$sharedPngId'" -or $filesList.Content -notmatch "href='/pages/$sharedPage/files/$sharedPngId/view'>panel.png")
+        {
+            throw 'An image still opens without a way back.'
+        }
+        if ($imageView.Content -notmatch "class='back-button' href='/pages/$sharedPage'" -or $imageView.Content -notmatch "<img src='/pages/$sharedPage/files/$sharedPngId' alt='panel.png'>")
+        {
+            throw 'The image view was missing its image or its back button.'
+        }
         # A photo holds its location in EXIF. The stored copy must not, but it must still be turned upright.
         $jpegStart = [Convert]::FromHexString('FFD8'); $jpegPicture = [Convert]::FromHexString('FFDA00021234FFD9')
         $exif = [Convert]::FromHexString('4578696600004D4D002A00000008000101120003000000010006000000000000')
