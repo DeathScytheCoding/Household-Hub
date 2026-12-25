@@ -37,7 +37,7 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-006 | Changelog | 01 |
+| — | Nothing here | |
 
 ## In progress
 
@@ -45,7 +45,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-005 | README layout | Sprint 01 |
+| B-006 | Changelog | Sprint 01 |
 
 ## Blocked / needs decision
 
@@ -70,6 +70,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-002 | Project documents | Sprint 01: waiting for the sprint review |
 | B-003 | Formatter and linter setup | Sprint 01: waiting for the sprint review; the CI job runs on the pull request |
 | B-004 | Code formatting | Sprint 01: waiting for the sprint review |
+| B-005 | README layout | Sprint 01: waiting for the sprint review |
 
 ## Done
 

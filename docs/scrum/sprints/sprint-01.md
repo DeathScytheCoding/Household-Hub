@@ -69,7 +69,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-002 | Project documents | docs | 5 | `docs/project-documents` | Script checks: all 43 item IDs on the board exactly once; every line of the old spec present; no text lost except the dropped sections; every Markdown link resolves |
 | B-003 | Formatter and linter setup | build | 5 | `build/formatter-and-linter-setup` | On a copy formatted with `code_style.py format`: `code_style.py check` reports no problems, and all four C# projects build with warnings as errors |
 | B-004 | Code formatting | style | 3 | `style/code-formatting` | `code_style.py check` passes. All 1,696 text strings in the compiled app are identical to `main`. Passed: authorization checks, 53 schedule tests, 11 Python tests, integration test, 272 route checks, 24 reminder checks, Portainer stack, backup and restore, deployment check. No SQL file changed |
-| B-005 | README layout | docs | 2 | `docs/readme-layout` | filled in when the item reaches Verify |
+| B-005 | README layout | docs | 2 | `docs/readme-layout` | Script check: every old README paragraph is in `README.md` or `docs/self-hosting.md`, and every link resolves |
 | B-006 | Changelog | docs | 1 | `docs/changelog` | filled in when the item reaches Verify |
 
 ## Acceptance criteria
