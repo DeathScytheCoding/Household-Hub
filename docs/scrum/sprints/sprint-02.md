@@ -2,13 +2,13 @@
 
 | Field | Value |
 | --- | --- |
-| Status | In progress |
+| Status | Ready to merge |
 | Branch | `sprint/02-image-publishing`, cut from `main` at `873b346` |
 | Planned | 2026-12-25 |
 | Approved | 2026-12-25, asked for directly by the user (D-014, D-016) |
-| Review passed | not yet |
+| Review passed | 2026-12-25 |
 | Version | no release |
-| Points | planned 2 (capacity 20); completed: filled in at the review |
+| Points | planned 2 (capacity 20); completed: 2 |
 | Sprint goal | Merging to `main` no longer changes the images that the user's server installs |
 | Traceability | D-014, D-015 |
 | Carried in | Retro action: suggest the constant naming rules and a PowerShell section for dev-standards (User, still open) |
@@ -31,16 +31,16 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
-| B-016 | Image publishing on request | ci | 2 | `ci/image-publishing-on-request` | filled in when the item reaches Verify |
+| B-016 | Image publishing on request | ci | 2 | `ci/image-publishing-on-request` | actionlint and the workflow's conditions, read for each trigger; the first publish on request is left |
 
 ## Acceptance criteria
 
 ### B-016 Image publishing on request
 
-- [ ] A push to `main`, a pull request and the weekly run never publish images
+- [x] A push to `main`, a pull request and the weekly run never publish images
 - [ ] Starting the workflow on `main` with the publish option publishes both images, after every check passes
-- [ ] The only tag that is published is `latest`
-- [ ] The Portainer guide and the project notes describe this
+- [x] The only tag that is published is `latest`
+- [x] The Portainer guide and the project notes describe this
 
 ## Risks and dependencies
 
@@ -70,32 +70,33 @@ One row per working session. Keep entries short and factual.
 | Date | Done since last checkpoint | Next | Blockers / decisions needed | Goal confidence |
 | --- | --- | --- | --- | --- |
 | 2026-12-25 | Sprint planned and started | B-016 | none | High |
+| 2026-12-25 | B-016 built and reviewed | CI, then the user's approval to merge | Approval of the merge | High |
 
 ## Review
 
-- **Date:** YYYY-MM-DD
-- **Outcome:** Accepted / Accepted with items left to verify / Not accepted
+- **Date:** 2026-12-25
+- **Outcome:** Accepted with items left to verify
 
 | Check | Result | Notes |
 | --- | --- | --- |
-| Acceptance criteria, every item | | |
-| Test suite | | |
-| Formatter | | |
-| Linter | | |
-| Full diff read (style, debug code, secrets) | | |
-| Security audit | | |
-| Branch and commit rules | | |
-| README and docs up to date | | |
-| KANBAN.md matches reality | | |
-| Checks that could not run here | | listed as known issues |
+| Acceptance criteria, every item | Pass, one left | Publishing on request can run only after the merge |
+| Test suite | Left to CI | No app, script or container file changed. The 11 Python tests passed; the rest runs on the pull request |
+| Formatter | Pass, PowerShell left to CI | PSScriptAnalyzer could not be installed here; no PowerShell file changed |
+| Linter | Pass, PowerShell left to CI | `python scripts/code_style.py check`, and actionlint for the workflow |
+| Full diff read (style, debug code, secrets) | Pass | |
+| Security audit | Not run | No dependency changed; CI scans them |
+| Branch and commit rules | Pass | Every commit message passes the hook |
+| README and docs up to date | Pass | |
+| KANBAN.md matches reality | Pass | |
+| Checks that could not run here | Left to CI | Semgrep, the page scan, image scans (K-001), PSScriptAnalyzer |
 
 ### Problems found and fixed
 
-- none
+- `docs/self-hosting.md` still said that every merge publishes images
 
 ### Left for the user to verify
 
-- none
+- none; the agent checks B-016 at the first publish that the user asks for
 
 ### Carried over
 
@@ -105,11 +106,11 @@ One row per working session. Keep entries short and factual.
 
 ### What worked
 
-- 
+- A one-item sprint kept the change small
 
 ### What did not work
 
-- 
+- Publishing on every merge was set up without asking the user when images should change
 
 ### Improvement actions
 
@@ -117,7 +118,7 @@ Carried into the next sprint's plan.
 
 | Action | Owner | Due | Status |
 | --- | --- | --- | --- |
-| none | | | |
+| Suggest the constant naming rules and a PowerShell section for dev-standards | User | When convenient | Open |
 
 ### Added to LESSONS.md
 
