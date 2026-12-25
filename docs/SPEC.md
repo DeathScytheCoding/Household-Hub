@@ -285,6 +285,8 @@ Examples:
 
 Pages should be easy to create without requiring rigid categorization.
 
+A page should look clean when it is opened. Files are added in a dialog, and images open inside the app with a way back.
+
 #### Optional equipment information
 
 Knowledge pages may eventually support structured equipment information:
@@ -638,6 +640,16 @@ Use a bottom navigation bar.
 
 Use a conventional sidebar.
 
+#### Finding the way back
+
+* On wide screens, a line at the top shows where the page is, such as Home / Pages / page name. Every part except the last is a link.
+* On wide screens, every page below a section has a back button at the top left that opens its parent page.
+* On phones, the bottom bar is enough for pages directly below a section. Every deeper page has a back button, because an installed app has none of its own.
+
+#### Saving settings
+
+* Saving confirms that it worked, and the save button is available only when something has changed.
+
 #### Dashboard priority
 
 The dashboard should be the primary daily destination.
@@ -680,6 +692,7 @@ Notifications are a foundational application feature, not an afterthought.
 * Per-user notification preferences.
 * Quiet hours.
 * Push notifications through the PWA.
+* Notifications through the household's own ntfy server, as an option alongside push. An administrator sets the server, and each member chooses a topic. They follow the same reminders, quiet hours, and privacy rules as push.
 
 #### Task-specific finalized behavior
 

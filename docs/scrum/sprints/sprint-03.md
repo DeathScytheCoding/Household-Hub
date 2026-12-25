@@ -1,0 +1,163 @@
+# Sprint 03: First Patch
+
+| Field | Value |
+| --- | --- |
+| Status | In progress |
+| Branch | `sprint/03-first-patch`, cut from `main` at `24b0466` |
+| Planned | 2026-12-25 |
+| Approved | 2026-12-25, asked for directly by the user (D-021) |
+| Review passed | not yet |
+| Version | v0.1.0 → v0.2.0 |
+| Points | planned 20 (capacity 20); completed: filled in at the review |
+| Sprint goal | The problems that the user found in the first days of use are fixed, and reminders can also arrive through ntfy |
+| Traceability | SPEC §3.3, §7, §8; D-021 to D-024 |
+| Carried in | Retro action: suggest the constant naming rules and a PowerShell section for dev-standards (User, still open) |
+| Not in this sprint | Household-wide search (P2-07); one Household Hub image; What's Growing On? tasks; C# cleanup (B-007, B-008) |
+
+## Why this sprint
+
+The user has used the app since it was installed and listed what gets in the way. These fixes come before new features.
+
+## Plan decisions for the user
+
+| ID | Question | Recommendation |
+| --- | --- | --- |
+| S03-Q1 | none; the user settled the open points while listing the changes (D-022, D-023) | |
+
+## Items
+
+Work in this order. Status is tracked on `KANBAN.md`; this table records what proves each item is done.
+
+| ID | Title | Type | Points | Branch | Evidence of done |
+| --- | --- | --- | --- | --- | --- |
+| B-018 | Back navigation and breadcrumbs | feat | 5 | `feat/back-navigation-and-breadcrumbs` | |
+| B-019 | Settings save feedback | feat | 2 | `feat/settings-save-feedback` | |
+| B-020 | Add images dialog | feat | 3 | `feat/add-images-dialog` | |
+| B-021 | Image view with no way back | fix | 2 | `fix/image-view-with-no-way-back` | |
+| B-022 | ntfy notifications | feat | 8 | `feat/ntfy-notifications` | |
+
+## Acceptance criteria
+
+### B-018 Back navigation and breadcrumbs
+
+- [ ] On a wide screen, every page below a section has a back button at the top left that opens its parent page, in near-black text with an arrow
+- [ ] On a phone, a page directly below a section in the bottom bar has no back button, and every deeper page has one
+- [ ] On a phone, the pages that the bottom bar does not reach (notifications and household accounts) lead back to Account
+- [ ] On a wide screen, the top line reads Home / Pages / page name, and every part except the last is a link
+- [ ] The old "Back to..." links are replaced by the new button
+
+### B-019 Settings save feedback
+
+- [ ] After saving notification settings, list settings, the recovery window or the activity retention, "Saved" appears next to the button
+- [ ] The save button is grey until a value differs from the saved one, and grey again when it is changed back
+- [ ] Without JavaScript the forms still work
+
+### B-020 Add images dialog
+
+- [ ] A page without files shows no images and files section
+- [ ] "Add images" opens a dialog that accepts images and PDFs and can be closed without adding anything
+- [ ] Files that were already added stay visible on the page
+- [ ] When a file is refused, the dialog is open again and says why
+- [ ] Without JavaScript the same form can still be reached
+
+### B-021 Image view with no way back
+
+- [ ] Opening an image from a page shows it in the app with a visible back button, on phones too
+- [ ] Nothing in the app opens a bare file in place of the app on an iPhone
+- [ ] Only members who can open the page can open the image view
+
+### B-022 ntfy notifications
+
+- [ ] An administrator sets one server address, which may be private, and an optional access token. The token is never shown again
+- [ ] Each member chooses a topic under Notifications, can send a test, and can turn ntfy off
+- [ ] ntfy gets the same reminders as a device with push: quiet hours, one message for several reminders, retries after a failure, and nothing old after it is turned on
+- [ ] Messages name no task, event or person, and tapping one opens the reminder
+- [ ] Members cannot make the app send requests to any other address, and redirects are not followed
+- [ ] A saved token is never sent to a different server
+- [ ] It works without a push key, in Docker Compose and in the Portainer stack
+
+## Risks and dependencies
+
+| Risk or dependency | Effect | Plan |
+| --- | --- | --- |
+| No iPhone here | How the installed app behaves can only be imitated in a browser | Leave the phone checks to the user, with steps |
+| ntfy adds a database column (migration 013) | A nightly stack updates its database | The column is optional, so `latest` still works with the updated database, and ignores ntfy |
+| The app can now send requests to a private address | A member could try to reach other machines | Only an administrator sets the address; members choose a topic from a narrow set of characters |
+| New dependencies | none | |
+
+## Expected version bump
+
+MINOR, v0.2.0: new features. It is made when the user approves the merge, because more fixes may join this sprint first.
+
+## Verification commands
+
+```
+python scripts/code_style.py check
+dotnet test tests/recurrence-checks/HouseholdHub.RecurrenceChecks.csproj -c Release
+python tests/Reminders.Integration.py
+pwsh -File tests/HouseholdHub.Integration.ps1
+python tests/RouteAccess.Integration.py
+python tests/PortainerStack.Integration.py
+```
+
+---
+
+## Checkpoints
+
+One row per working session. Keep entries short and factual.
+
+| Date | Done since last checkpoint | Next | Blockers / decisions needed | Goal confidence |
+| --- | --- | --- | --- | --- |
+| 2026-12-25 | Sprint planned and started | B-018 | none | High |
+
+## Review
+
+- **Date:** YYYY-MM-DD
+- **Outcome:** Accepted / Accepted with items left to verify / Not accepted
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| Acceptance criteria, every item | | |
+| Test suite | | |
+| Formatter | | |
+| Linter | | |
+| Full diff read (style, debug code, secrets) | | |
+| Security audit | | |
+| Branch and commit rules | | |
+| README and docs up to date | | |
+| KANBAN.md matches reality | | |
+| Checks that could not run here | | listed as known issues |
+
+### Problems found and fixed
+
+- none
+
+### Left for the user to verify
+
+- none
+
+### Carried over
+
+- none
+
+## Retrospective
+
+### What worked
+
+- 
+
+### What did not work
+
+- 
+
+### Improvement actions
+
+Carried into the next sprint's plan.
+
+| Action | Owner | Due | Status |
+| --- | --- | --- | --- |
+| none | | | |
+
+### Added to LESSONS.md
+
+- none

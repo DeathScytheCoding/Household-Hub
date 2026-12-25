@@ -43,6 +43,11 @@ An item may move from Proposed to Ready only when:
 | B-008 | C# line length | style | P2 | 5 | none (code style) |
 | B-016 | Image publishing on request | ci | P1 | 2 | none (D-014) |
 | B-017 | Nightly and stable image trains | ci | P1 | 3 | none (D-019) |
+| B-018 | Back navigation and breadcrumbs | feat | P1 | 5 | SPEC §7 |
+| B-019 | Settings save feedback | feat | P1 | 2 | SPEC §7 |
+| B-020 | Add images dialog | feat | P1 | 3 | SPEC §3.3 |
+| B-021 | Image view with no way back | fix | P1 | 2 | SPEC §3.3 |
+| B-022 | ntfy notifications | feat | P1 | 8 | SPEC §8 |
 | SEC-01 | Hardened base deployment | feat | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
 | SEC-02 | Target-host network checks | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
 | SEC-03 | Off-host backup and restore exercise | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
@@ -218,6 +223,89 @@ An item may move from Proposed to Ready only when:
   - CI fails when a new line is too long
   - The generated pages are unchanged, and the full test suite passes
 - **Notes:** 2026-12-25: requested by the user (D-010). Meant for the same sprint as B-007, after the next patch.
+
+### B-018 Back navigation and breadcrumbs
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 5
+- **Requirements:** SPEC §7
+- **From idea:** Every detail page needs a clear way back; clickable breadcrumbs on every section
+- **Depends on:** none
+- **Description:** A back button at the top left of every page below a section, and breadcrumbs that are links. The phone app keeps relying on its bottom bar for the first level.
+- **Acceptance criteria:**
+  - On a wide screen, every page below a section has a back button at the top left that opens its parent page, in near-black text with an arrow
+  - On a phone, a page directly below a section in the bottom bar has no back button, and every deeper page has one
+  - On a phone, the pages that the bottom bar does not reach (notifications and household accounts) lead back to Account
+  - On a wide screen, the top line reads Home / Pages / page name, and every part except the last is a link
+  - The old "Back to..." links are replaced by the new button
+- **Notes:** 2026-12-25: asked for by the user as part of the first patch
+
+### B-019 Settings save feedback
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** SPEC §7
+- **From idea:** Saving settings should confirm that it saved, and the save button should stay grey until something changes
+- **Depends on:** none
+- **Description:** Settings forms confirm a save, and their button is available only when there is something to save.
+- **Acceptance criteria:**
+  - After saving notification settings, list settings, the recovery window or the activity retention, "Saved" appears next to the button
+  - The save button is grey until a value differs from the saved one, and grey again when it is changed back
+  - Without JavaScript the forms still work
+- **Notes:** 2026-12-25: asked for by the user as part of the first patch
+
+### B-020 Add images dialog
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** SPEC §3.3
+- **From idea:** Knowledge base pages should look clean when opened
+- **Depends on:** none
+- **Description:** An "Add images" button next to "Edit page" opens a dialog for adding a file, in place of the form on the page.
+- **Acceptance criteria:**
+  - A page without files shows no images and files section
+  - "Add images" opens a dialog that accepts images and PDFs and can be closed without adding anything
+  - Files that were already added stay visible on the page
+  - When a file is refused, the dialog is open again and says why
+  - Without JavaScript the same form can still be reached
+- **Notes:** 2026-12-25: asked for by the user as part of the first patch
+
+### B-021 Image view with no way back
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** SPEC §3.3
+- **From idea:** Opening an image leaves no way back in the installed iPhone app (user, 2026-12-25)
+- **Depends on:** B-018
+- **Description:** Images open on a page inside the app with a back button. PDFs must not trap the installed iPhone app either.
+- **Acceptance criteria:**
+  - Opening an image from a page shows it in the app with a visible back button, on phones too
+  - Nothing in the app opens a bare file in place of the app on an iPhone
+  - Only members who can open the page can open the image view
+- **Notes:** 2026-12-25: asked for by the user as part of the first patch
+
+### B-022 ntfy notifications
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 8
+- **Requirements:** SPEC §8
+- **From idea:** ntfy notifications alongside push
+- **Depends on:** none
+- **Description:** Reminders through the household's own ntfy server, next to push, with the same reminders, quiet hours and generic text.
+- **Acceptance criteria:**
+  - An administrator sets one server address, which may be private, and an optional access token. The token is never shown again
+  - Each member chooses a topic under Notifications, can send a test, and can turn ntfy off
+  - ntfy gets the same reminders as a device with push: quiet hours, one message for several reminders, retries after a failure, and nothing old after it is turned on
+  - Messages name no task, event or person, and tapping one opens the reminder
+  - Members cannot make the app send requests to any other address, and redirects are not followed
+  - A saved token is never sent to a different server
+  - It works without a push key, in Docker Compose and in the Portainer stack
+- **Notes:** 2026-12-25: asked for by the user as part of the first patch
 
 ### SEC-01 Hardened base deployment
 
