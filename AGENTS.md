@@ -569,12 +569,9 @@ These notes win over the sections above where they differ.
 
 - **Merging (D-003).** Claude merges a sprint pull request, with a merge commit, but only after the user approves that merge.
   An approval covers one pull request. Never merge without it.
-- **Branches and releases (D-017, D-018).** `develop` sits between the sprint branches and `main`. Cut each sprint branch from `develop`, compare
-  it with `develop`, and open its pull request into `develop`; where the sections above say `main` for sprint work, read `develop`.
-  Never commit to `develop` directly. A merge into `develop` publishes the images as `nightly`.
-  When the user says that `develop` is ready, open a pull request from `develop` into `main` titled `Release vX.Y.Z`, with the same template.
-  Merging it, with a merge commit, publishes `latest`, which the user's server installs at its next update.
-  The user approves each merge, into either branch (D-003). If a release brings several versions to `main`, tag only the newest.
+- **Images (D-019, D-020).** Pushing a squash merge to the sprint branch publishes `nightly` images once every check passes. Merging the sprint
+  into `main` publishes `latest`, which the user's server installs at its next update. Pushes that change only documents publish nothing.
+  Run one sprint at a time, because every sprint branch publishes the same `nightly` tag.
 - **Credits (D-004).** Claude credits are allowed in commits and pull requests, and the "Requested by" line in pull request descriptions.
   In a commit the credit lines come last, after a blank line. The commit hook accepts them there; the rest of the hook is the standard one.
 - **Existing C# code (D-006).** Members without doc comments and lines over 120 characters stay until B-007 and B-008. New and changed code follows the rules.
@@ -586,7 +583,7 @@ These notes win over the sections above where they differ.
 **This project**
 
 - Scopes for commits: `auth`, `lists`, `calendar`, `pages`, `routines`, `reminders`, `backup`, `deploy`.
-- Dependabot opens its own pull requests, into `develop`. Leave them open, and take their updates into a sprint.
+- Dependabot opens its own pull requests. Leave them open, and take their updates into a sprint.
 - Every route needs an entry in `tests/RouteAccess.Integration.py`, or CI fails.
 - Migration number `006` is unused on purpose. A new migration must also be added to
   `scripts/Initialize-AuthSchema.ps1` and to the volume list in `compose.yaml`; check `Dockerfile.postgres` and

@@ -4,7 +4,11 @@ on:
   push:
     branches:
       - main
-      - develop
+      - 'sprint/**'
+    # Sprint branches get many commits that only keep the planning documents current.
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
   pull_request:
   schedule:
     # New vulnerabilities turn up in unchanged code and images, so check main every Monday too.
@@ -19,6 +23,11 @@ on:
 permissions:
   contents: read
   pull-requests: read
+
+# A newer push replaces the run of an older one. On main the newer run waits, so that images are published in order.
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   code-style:
@@ -235,15 +244,11 @@ jobs:
         run: python tests/PortainerStack.Integration.py
 
   publish:
-    # A merge into develop publishes nightly, and a release into main publishes latest (D-017). Nothing else publishes.
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
+    # A merge into the sprint branch publishes nightly, and a merge into main publishes latest (D-019).
+    if: github.event_name == 'push'
     needs: [code-style, static-analysis, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # A second merge into the same branch waits, so that two runs never change the same tag at the same time.
-    concurrency:
-      group: publish-images-${{ github.ref_name }}
-      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
@@ -272,15 +277,7 @@ jobs:
         run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
 
       - name: Publish both images
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          # An older run that finishes late must not replace a newer build.
-          newest=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
-          if [ "$newest" != "$SOURCE_REVISION" ]; then
-            echo "$GITHUB_REF_NAME has moved on to $newest, so its own run publishes instead."
-            exit 0
-          fi
           docker push "$DATABASE_IMAGE"
           docker push "$APP_IMAGE"
 

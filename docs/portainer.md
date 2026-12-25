@@ -26,13 +26,13 @@ Phones allow push notifications only over HTTPS. Forward an HTTPS address from a
 
 ## Update
 
-New `latest` images are published when a release is merged into `main`. To install them, open the stack's **Editor** tab and choose **Update the stack**. It downloads the newest images, applies new database changes, and then starts the app. Two containers, `prepare-secrets` and `update-database`, are meant to exit after each deployment. If `update-database` fails, the app does not start, and that container's log says why.
+New `latest` images are published when a sprint is merged into `main`. To install them, open the stack's **Editor** tab and choose **Update the stack**. It downloads the newest images, applies new database changes, and then starts the app. Two containers, `prepare-secrets` and `update-database`, are meant to exit after each deployment. If `update-database` fails, the app does not start, and that container's log says why.
 
 When `deploy/portainer.yaml` itself changes, paste in the new file first.
 
 ## Nightly builds
 
-Every merge into `develop` that passes all checks publishes `nightly` images. Run them in a second stack with its own data. A nightly can change the database in ways that `latest` cannot undo, so never point it at your real data, and never switch a stack from `nightly` back to `latest`.
+Every merge into the current sprint branch that passes all checks publishes `nightly` images. Run them in a second stack with its own data. A nightly can change the database in ways that `latest` cannot undo, so never point it at your real data, and never switch a stack from `nightly` back to `latest`.
 
 1. Add another stack from the same file and name it `household-hub-nightly`. The name keeps its volumes and passwords apart from the normal stack's.
 2. Use the same variables as the normal stack, with these two changed:

@@ -1,6 +1,6 @@
 # Security checks for every release
 
-A version may be deployed only from a commit on `main` where the **Security checks** workflow passed. It runs on every pull request, on every change to `main` or `develop`, and every Monday.
+A version may be deployed only from a commit on `main` where the **Security checks** workflow passed. It runs on every pull request, on every change to `main` or a sprint branch that is not only documents, and every Monday.
 
 ## Checks and where they run
 
