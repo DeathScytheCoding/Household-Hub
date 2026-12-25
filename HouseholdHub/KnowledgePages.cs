@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
 
-public delegate IResult PageRenderer(HttpContext context, string title, string body, int status = 200, string? nav = null, AuthSession? session = null);
+public delegate IResult PageRenderer(HttpContext context, string title, string body, int status = 200, string? nav = null, AuthSession? session = null, IReadOnlyList<Crumb>? parents = null);
 
 public static class KnowledgePages
 {
@@ -39,7 +39,7 @@ public static class KnowledgePages
                 return SignIn(ctx);
             }
 
-            return html(ctx, "New page", Editor(ctx, session, null, new("", Clip(ctx.Request.Query["category"].ToString(), 60), "", false), true, await store.CategoriesAsync(session, ct)), nav: "pages", session: session);
+            return html(ctx, "New page", Editor(ctx, session, null, new("", Clip(ctx.Request.Query["category"].ToString(), 60), "", false), true, await store.CategoriesAsync(session, ct)), nav: "pages", session: session, parents: []);
         });
 
         app.MapPost("/pages", async (HttpContext ctx, AuthStore auth, KnowledgeStore store, CancellationToken ct) =>
@@ -59,7 +59,7 @@ public static class KnowledgePages
             var draft = ReadDraft(form); var problem = Problem(draft);
             if (form["action"] == "preview" || problem is not null)
             {
-                return html(ctx, "New page", Editor(ctx, session, null, draft, true, await store.CategoriesAsync(session, ct), problem, form["action"] == "preview"), problem is null ? 200 : 400, "pages", session);
+                return html(ctx, "New page", Editor(ctx, session, null, draft, true, await store.CategoriesAsync(session, ct), problem, form["action"] == "preview"), problem is null ? 200 : 400, "pages", session, []);
             }
 
             var id = await store.CreateAsync(session, draft.Title, draft.Category, draft.Body, draft.Shared, ct);
@@ -92,7 +92,7 @@ public static class KnowledgePages
             }
             // The content security policy blocks inline confirm() handlers, so deletion uses a required checkbox.
             body += $"<details class='list-settings'><summary>Delete this page</summary><form method='post' action='/pages/{id}/delete'><input type='hidden' name='csrf' value='{session.Csrf}'><p>{(page.IsShared ? "This removes the page and its files for everyone in the household." : "This removes your personal page and its files.")} It cannot be undone.</p><label class='check-label'><input type='checkbox' name='confirm' value='yes' required><span>Yes, delete this page</span></label><button class='danger'>Delete page</button></form></details>";
-            return html(ctx, page.Title, body, status, "pages", session);
+            return html(ctx, page.Title, body, status, "pages", session, []);
         }
 
         app.MapPost("/pages/{id:guid}/files", async (Guid id, HttpContext ctx, AuthStore auth, KnowledgeStore store, PageFileStore files, CancellationToken ct) =>
@@ -213,7 +213,7 @@ public static class KnowledgePages
                 return Results.NotFound();
             }
 
-            return html(ctx, "Edit page", Editor(ctx, session, id, new(page.Title, page.Category, page.Body, page.IsShared, page.Version), page.OwnerId == session.UserId, await store.CategoriesAsync(session, ct), files: await files.ForPageAsync(session, id, ct)), nav: "pages", session: session);
+            return html(ctx, "Edit page", Editor(ctx, session, id, new(page.Title, page.Category, page.Body, page.IsShared, page.Version), page.OwnerId == session.UserId, await store.CategoriesAsync(session, ct), files: await files.ForPageAsync(session, id, ct)), nav: "pages", session: session, parents: [new(page.Title, $"/pages/{id}")]);
         });
 
         app.MapPost("/pages/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore auth, KnowledgeStore store, PageFileStore files, CancellationToken ct) =>
@@ -254,7 +254,7 @@ public static class KnowledgePages
                 problem = "This page changed while you were editing, so your version below is not saved yet. Open the page in another tab to compare. Saving again replaces the newer version.";
                 draft = draft with { Version = latest.Version }; status = 409;
             }
-            return html(ctx, "Edit page", Editor(ctx, session, id, draft, isOwner, await store.CategoriesAsync(session, ct), problem, preview, await files.ForPageAsync(session, id, ct)), status, "pages", session);
+            return html(ctx, "Edit page", Editor(ctx, session, id, draft, isOwner, await store.CategoriesAsync(session, ct), problem, preview, await files.ForPageAsync(session, id, ct)), status, "pages", session, [new(page.Title, $"/pages/{id}")]);
         }).WithMetadata(new RequestSizeLimitAttribute(MaxPageRequest));
 
         app.MapPost("/pages/{id:guid}/delete", async (Guid id, HttpContext ctx, AuthStore auth, KnowledgeStore store, PageFileStore files, CancellationToken ct) =>
@@ -339,7 +339,7 @@ public static class KnowledgePages
         }
 
         var body = $"<section class='next'><h2>{E(page.Title)} is private</h2><p>Only you can open this page. You are linking it from something the whole household can see, so others could not follow the link.</p><p>Sharing lets every household member read and edit the page.</p><form method='post' action='{action}'><input type='hidden' name='csrf' value='{session.Csrf}'><input type='hidden' name='page' value='{target}'><input type='hidden' name='share' value='yes'><div class='form-actions'><button>Share page and link it</button><a class='button-link secondary' href='{returnTo}'>Cancel</a></div></form></section>";
-        return html(ctx, "Share this page?", body, 409, returnTo.StartsWith("/pages", StringComparison.Ordinal) ? "pages" : "lists", session);
+        return html(ctx, "Share this page?", body, 409, returnTo.StartsWith("/pages", StringComparison.Ordinal) ? "pages" : "lists", session, []);
     }
 
     private static async Task<IResult> RemoveLinkAsync(HttpContext ctx, AuthStore auth, Func<IFormCollection, AuthSession, bool> validCsrf, string returnTo, Func<AuthSession, Guid, Task<bool>> unlink, CancellationToken ct)

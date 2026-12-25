@@ -37,7 +37,7 @@ public static class RoutinePages
             }
 
             var draft = new Draft("", "", "daily", "2", Today(zone).DayOfWeek.ToString("d"), Date(Today(zone).AddDays(1)), Time(DefaultResetTime), true, true);
-            return html(ctx, "New routine", Editor(ctx, session, null, draft, zone), nav: "routines", session: session);
+            return html(ctx, "New routine", Editor(ctx, session, null, draft, zone), nav: "routines", session: session, parents: []);
         });
 
         app.MapPost("/routines", async (HttpContext ctx, AuthStore auth, RoutineStore store, CancellationToken ct) =>
@@ -57,7 +57,7 @@ public static class RoutinePages
             var draft = ReadDraft(form); var problem = Parse(draft, zone, out var items, out var reset, out var reminder);
             if (problem is not null)
             {
-                return html(ctx, "New routine", Editor(ctx, session, null, draft, zone, problem), 400, "routines", session);
+                return html(ctx, "New routine", Editor(ctx, session, null, draft, zone, problem), 400, "routines", session, []);
             }
 
             var id = await store.CreateAsync(session, draft.Name, draft.OnDashboard, draft.KeepHistory, reset, reminder, items, ct);
@@ -72,7 +72,7 @@ public static class RoutinePages
                 return SignIn(ctx);
             }
 
-            return await store.FindAsync(session, id, ct) is { } routine ? html(ctx, routine.Name, View(ctx, session, routine, zone), nav: "routines", session: session) : Results.NotFound();
+            return await store.FindAsync(session, id, ct) is { } routine ? html(ctx, routine.Name, View(ctx, session, routine, zone), nav: "routines", session: session, parents: []) : Results.NotFound();
         });
 
         app.MapGet("/routines/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore auth, RoutineStore store, CancellationToken ct) =>
@@ -93,7 +93,7 @@ public static class RoutinePages
                 (rule?.Frequency.StartsWith("custom-", StringComparison.Ordinal) == true ? rule.Interval : 2).ToString(CultureInfo.InvariantCulture), (rule?.AnchorDate ?? Today(zone)).DayOfWeek.ToString("d"),
                 Date(rule?.AnchorDate ?? Today(zone).AddDays(1)), Time(rule?.AnchorTime ?? DefaultResetTime), routine.OnDashboard, routine.KeepHistory,
                 routine.Reminder is not null, Time(routine.Reminder?.Time ?? ReminderTiming.DefaultTime), routine.Reminder?.Days ?? 127);
-            return html(ctx, "Edit routine", Editor(ctx, session, id, draft, zone), nav: "routines", session: session);
+            return html(ctx, "Edit routine", Editor(ctx, session, id, draft, zone), nav: "routines", session: session, parents: [new(routine.Name, $"/routines/{id}")]);
         });
 
         app.MapPost("/routines/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore auth, RoutineStore store, CancellationToken ct) =>
@@ -110,7 +110,7 @@ public static class RoutinePages
                 return Results.BadRequest("Invalid request.");
             }
 
-            if (await store.FindAsync(session, id, ct) is null)
+            if (await store.FindAsync(session, id, ct) is not { } routine)
             {
                 return Results.NotFound();
             }
@@ -118,7 +118,7 @@ public static class RoutinePages
             var draft = ReadDraft(form); var problem = Parse(draft, zone, out var items, out var reset, out var reminder);
             if (problem is not null)
             {
-                return html(ctx, "Edit routine", Editor(ctx, session, id, draft, zone, problem), 400, "routines", session);
+                return html(ctx, "Edit routine", Editor(ctx, session, id, draft, zone, problem), 400, "routines", session, [new(routine.Name, $"/routines/{id}")]);
             }
 
             return await store.UpdateAsync(session, id, draft.Name, draft.OnDashboard, draft.KeepHistory, reset, reminder, items, ct) ? Results.Redirect($"/routines/{id}") : Results.NotFound();
@@ -198,7 +198,7 @@ public static class RoutinePages
             }
 
             long? before = long.TryParse(ctx.Request.Query["before"], NumberStyles.None, CultureInfo.InvariantCulture, out var run) ? run : null;
-            return html(ctx, "Routine history", History(routine, await store.HistoryAsync(session, id, before, ct), zone), nav: "routines", session: session);
+            return html(ctx, "Routine history", History(routine, await store.HistoryAsync(session, id, before, ct), zone), nav: "routines", session: session, parents: [new(routine.Name, $"/routines/{id}")]);
         });
 
         app.MapPost("/routines/{id:guid}/delete", async (Guid id, HttpContext ctx, AuthStore auth, RoutineStore store, CancellationToken ct) =>
@@ -260,7 +260,7 @@ public static class RoutinePages
 
     private static string History(Routine routine, IReadOnlyList<RoutineRun> runs, TimeZoneInfo zone)
     {
-        var body = $"<p><a href='/routines/{routine.Id}'>Back to {E(routine.Name)}</a></p>";
+        var body = "";
         if (!routine.KeepHistory)
         {
             body += "<p>History is off for this routine, so new resets are not recorded. Turn it on under Edit routine.</p>";

@@ -126,7 +126,7 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
     public static string Page(IReadOnlyList<AuditEntry> rows, int retentionDays, AuthSession session, TimeZoneInfo zone)
     {
         static string E(string value) => WebUtility.HtmlEncode(value);
-        var body = "<p><a href='/admin/accounts'>Back to household accounts</a></p><p>Sign-ins and administrator actions, newest first.</p>";
+        var body = "<p>Sign-ins and administrator actions, newest first.</p>";
         body += rows.Count == 0 ? "<p>No activity to show.</p>" : "<ol class='audit-log'>" + string.Concat(rows.Take(PageSize).Select(row =>
         {
             var who = row.Actor is not null ? E(row.Actor) : row.Event is SignInFailed ? "Unknown address" : row.Event is InviteFailed or SetupCodeFailed ? "Not signed in" : row.Event is AccountPurged or "setup.reopened" ? "System" : "Deleted account";

@@ -238,7 +238,7 @@ routes.MapGet("/lists/new", async (HttpContext ctx, AuthStore store, Cancellatio
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
-    return Html(ctx, "Create a list", ListForm(session, HouseholdTimeZone(app.Configuration)), nav: "lists", session: session);
+    return Html(ctx, "Create a list", ListForm(session, HouseholdTimeZone(app.Configuration)), nav: "lists", session: session, parents: []);
 });
 
 routes.MapGet("/lists/{id:guid}/tasks/new", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
@@ -252,7 +252,7 @@ routes.MapGet("/lists/{id:guid}/tasks/new", async (Guid id, HttpContext ctx, Aut
     }
 
     var members = list.IsShared ? await store.ActiveMembersAsync(ct) : [];
-    return Html(ctx, "New task", TaskForm(id, session, members, HouseholdTimeZone(app.Configuration)), nav: "lists", session: session);
+    return Html(ctx, "New task", TaskForm(id, session, members, HouseholdTimeZone(app.Configuration)), nav: "lists", session: session, parents: [new(list.Name, $"/lists/{id}")]);
 });
 
 routes.MapPost("/lists", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
@@ -299,7 +299,7 @@ routes.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore sto
     body += $"</section><aside id='task-composer' class='task-composer' {(showTaskComposer ? "" : "hidden")}><h2>New task</h2>{taskForm}</aside></div><details id='list-settings' class='list-settings'><summary>Settings</summary><form method='post' action='/lists/{id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' value='{E(list.Name)}' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'>{E(list.Description)}</textarea></label><button>Save</button></form></details>";
     // The content security policy blocks inline confirm() handlers, so deletion uses a required checkbox, as on pages.
     body += $"<details class='list-settings'><summary>Delete this list</summary><form method='post' action='/lists/{id}/delete'><input type='hidden' name='csrf' value='{session.Csrf}'><p>{(list.IsShared ? "This removes the list and all its tasks for everyone in the household." : "This removes your personal list and all its tasks.")} It cannot be undone.</p><label class='check-label'><input type='checkbox' name='confirm' value='yes' required><span>Yes, delete this list</span></label><button class='danger'>Delete list and its tasks</button></form></details>";
-    return Html(ctx, list.Name, body, nav: "lists", session: session);
+    return Html(ctx, list.Name, body, nav: "lists", session: session, parents: []);
 });
 
 routes.MapGet("/lists/{listId:guid}/tasks/{taskId:guid}", async (Guid listId, Guid taskId, HttpContext ctx, AuthStore store, KnowledgeStore knowledge, CalendarStore calendar, CancellationToken ct) =>
@@ -322,7 +322,7 @@ routes.MapGet("/lists/{listId:guid}/tasks/{taskId:guid}", async (Guid listId, Gu
 
     var linkedPages = KnowledgePages.LinkSection("Linked pages", $"/lists/{listId}/tasks/{taskId}/pages", session, list.IsShared, await knowledge.LinkedFromTaskAsync(session, taskId, ct), await knowledge.PickerPagesAsync(session, Guid.Empty, ct));
     var zone = HouseholdTimeZone(app.Configuration); linkedPages += await CalendarPages.TaskSectionAsync(calendar, session, taskId, zone, ct); var body = TaskDetail(task, session, zone, linkedPages);
-    return Html(ctx, "Task details", body, nav: "lists", session: session);
+    return Html(ctx, task.Title, body, nav: "lists", session: session, parents: [new(list.Name, $"/lists/{listId}")]);
 });
 
 routes.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/occurrences/{occurrenceId:guid}/complete", async (Guid listId, Guid taskId, Guid occurrenceId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
@@ -693,7 +693,7 @@ routes.MapGet("/admin/activity", async (HttpContext ctx, AuthStore store, AuditL
     }
 
     long? before = long.TryParse(ctx.Request.Query["before"], NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : null;
-    return Html(ctx, "Household activity", AuditLog.Page(await audit.RecentAsync(before, ct), await audit.RetentionDaysAsync(ct), session!, HouseholdTimeZone(app.Configuration)), nav: "admin", session: session);
+    return Html(ctx, "Household activity", AuditLog.Page(await audit.RecentAsync(before, ct), await audit.RetentionDaysAsync(ct), session!, HouseholdTimeZone(app.Configuration)), nav: "admin", session: session, parents: []);
 });
 routes.MapPost("/admin/activity/retention", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) =>
 {
@@ -786,7 +786,7 @@ routes.MapRoutinePages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration));
 
 app.Run();
 
-static IResult Html(HttpContext context, string title, string body, int status = 200, string? nav = null, AuthSession? session = null)
+static IResult Html(HttpContext context, string title, string body, int status = 200, string? nav = null, AuthSession? session = null, IReadOnlyList<Crumb>? parents = null)
 {
     var safeTitle = System.Net.WebUtility.HtmlEncode(title);
     var nonce = context.Items["CspNonce"];
@@ -795,12 +795,14 @@ static IResult Html(HttpContext context, string title, string body, int status =
     var shell = session is null ? "" : $"<a class='skip' href='#main'>Skip to content</a><aside class='sidebar'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><nav aria-label='Main navigation'>{NavLink("/dashboard", "Dashboard", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/calendar", "Calendar", nav == "calendar")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/routines", "Routines", nav == "routines")}{NavLink("/notifications", "Notifications", nav == "notifications")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Household accounts", nav == "admin") : "")}</nav><div class='side-foot'>A little more in order.</div></aside><header class='mobile-head'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><a href='/account'>Your account</a></header>";
     // The phone bar holds five items at most. Account is in the phone header, and the account page links to household accounts.
     var mobileNav = session is null ? "" : $"<nav class='mobile-nav' aria-label='Main navigation'>{NavLink("/dashboard", "Home", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/calendar", "Calendar", nav == "calendar")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/routines", "Routines", nav == "routines")}</nav>";
+    var breadcrumbs = session is null ? "" : PageTrail.Breadcrumbs(nav, title, parents);
+    var back = session is null ? "" : PageTrail.BackButton(nav, parents);
     var logout = session is null ? "" : $"<form class='logout' method='post' action='/logout'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Sign out</button></form>";
     var mainClass = session is null ? "public" : "app-main";
     // A new version waits until the member asks for it, so a half-filled form is never reloaded.
     var updateBanner = session is null ? "" : "<div id='app-update' class='app-update' role='status' hidden><span>Update available</span><button type='button'>Reload</button></div>";
     var updateScript = session is null ? "" : $"<script nonce='{nonce}'>{UpdateScript}</script>";
-    var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='/app.css'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateBanner}<div class='{mainClass}'><header class='topbar'><span>HOUSEHOLD HUB <span class='slash'>/</span> {safeTitle}</span>{logout}</header><main id='main' tabindex='-1'><h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]'))e.target.closest('fieldset').querySelector('[data-reminder-fields]').hidden=!e.target.checked;}});</script>{updateScript}</body></html>";
+    var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='/app.css'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateBanner}<div class='{mainClass}'><header class='topbar'>{breadcrumbs}{logout}</header><main id='main' tabindex='-1'>{back}<h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]'))e.target.closest('fieldset').querySelector('[data-reminder-fields]').hidden=!e.target.checked;}});</script>{updateScript}</body></html>";
     return Results.Content(page, "text/html; charset=utf-8", statusCode: status);
 }
 
@@ -942,7 +944,7 @@ static (RecurrenceRule? Rule, string? Error) ParseRecurrence(IFormCollection for
 
 static string TaskDetail(TaskItem task, AuthSession session, TimeZoneInfo displayZone, string linkedPages)
 {
-    var body = $"<p><a href='/lists/{task.ListId}'>Back to {E(task.ListName)}</a></p><section class='task-detail'><h2>{E(task.Title)}</h2><p>{(task.Description.Length == 0 ? "" : E(task.Description))}</p><p>{PriorityBadge(task.Priority)}{(task.AssigneeEmail is null ? "" : $" · Assigned to {E(task.AssigneeEmail)}")}</p><p>Schedule: {(task.Recurrence is null ? E(Recurrence.Describe(null)) : task.Recurrence.Enabled ? E(Recurrence.Describe(task.Recurrence)) : "Stopped")}{(task.Recurrence is null ? "" : $" · {E(task.Recurrence.TimeZoneId)}")}</p>{(task.NotificationsEnabled ? $"<p>Reminder: {E(ReminderTiming.Describe(task.ReminderOffset, task.Occurrences.Where(o => o.State == "pending").OrderBy(o => o.DueAt).FirstOrDefault()?.ScheduledTime is not null, task.ReminderTime))}</p>" : "")}{linkedPages}";
+    var body = $"<section class='task-detail'><p>{(task.Description.Length == 0 ? "" : E(task.Description))}</p><p>{PriorityBadge(task.Priority)}{(task.AssigneeEmail is null ? "" : $" · Assigned to {E(task.AssigneeEmail)}")}</p><p>Schedule: {(task.Recurrence is null ? E(Recurrence.Describe(null)) : task.Recurrence.Enabled ? E(Recurrence.Describe(task.Recurrence)) : "Stopped")}{(task.Recurrence is null ? "" : $" · {E(task.Recurrence.TimeZoneId)}")}</p>{(task.NotificationsEnabled ? $"<p>Reminder: {E(ReminderTiming.Describe(task.ReminderOffset, task.Occurrences.Where(o => o.State == "pending").OrderBy(o => o.DueAt).FirstOrDefault()?.ScheduledTime is not null, task.ReminderTime))}</p>" : "")}{linkedPages}";
     var now = DateTimeOffset.UtcNow; var outstanding = task.Occurrences.Where(o => o.State == "pending" && o.DueAt <= now).OrderBy(o => o.DueAt).ToList();
     var nextToComplete = task.Occurrences.Where(o => o.State == "pending").OrderBy(o => o.DueAt).FirstOrDefault();
     if (outstanding.Count > 0)

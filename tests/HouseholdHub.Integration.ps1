@@ -660,6 +660,13 @@ try
         # Links between pages follow the same rule, and backlinks show only what the reader can open.
         $pageLinkWarning = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/links" -Headers $adminHeaders -Fields @{ csrf = $adminPageCsrf; page = $adminPrivatePage }
         $pageLink = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/links" -Headers $adminHeaders -Fields @{ csrf = $adminPageCsrf; page = $sharedPage }
+        # Every part of the path above a page is a link, and a page below the first level always has a way back.
+        $trailView = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        $trailEdit = Invoke-WebRequest -Uri "$base/pages/$sharedPage/edit" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        if ($trailView.Content -notmatch "<a href='/dashboard'>Home</a>.*<a href='/pages'>Pages</a>.*aria-current='page'>Furnace filter<" -or $trailView.Content -notmatch "class='back-button wide-only' href='/pages'" -or $trailEdit.Content -notmatch "class='back-button' href='/pages/$sharedPage'")
+        {
+            throw 'A page was missing its breadcrumbs or back button.'
+        }
         $selfLink = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/links" -Headers $adminHeaders -Fields @{ csrf = $adminPageCsrf; page = $sharedPage }
         $adminBacklinks = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$sessionToken" }
         $memberBacklinks = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$memberToken" }
