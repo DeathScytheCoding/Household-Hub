@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Planned |
+| Status | In progress |
 | Branch | `sprint/01-standards-migration`, cut from `main` at `a098a47` |
 | Planned | 2026-12-25 |
-| Approved | not yet |
+| Approved | 2026-12-25 (D-001) |
 | Review passed | not yet |
 | Version | no release (the version is set to 0.1.0 as the starting point) |
 | Points | planned 19 (capacity 20); completed: filled in at the review |
@@ -150,6 +150,7 @@ One row per working session. Keep entries short and factual.
 | Date | Done since last checkpoint | Next | Blockers / decisions needed | Goal confidence |
 | --- | --- | --- | --- | --- |
 | 2026-12-25 | Sprint planned | Waiting for approval | Plan approval | Not assessed |
+| 2026-12-25 | Plan approved | B-001 Dev standards setup | none | High |
 
 ## Review
 
