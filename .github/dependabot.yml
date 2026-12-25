@@ -4,6 +4,7 @@ version: 2
 updates:
   - package-ecosystem: nuget
     directory: /HouseholdHub
+    target-branch: develop
     schedule:
       interval: monthly
     groups:
@@ -15,6 +16,7 @@ updates:
         update-types: ['version-update:semver-major']
   - package-ecosystem: docker
     directory: /
+    target-branch: develop
     schedule:
       interval: monthly
     groups:
@@ -28,6 +30,7 @@ updates:
         update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
+    target-branch: develop
     schedule:
       interval: monthly
     groups:

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - develop
   pull_request:
   schedule:
     # New vulnerabilities turn up in unchanged code and images, so check main every Monday too.
@@ -12,10 +13,6 @@ on:
     inputs:
       attack_scan:
         description: Also send attack requests to the disposable copy (adds up to 45 minutes)
-        type: boolean
-        default: false
-      publish:
-        description: Publish the images as latest when every check passes (main only)
         type: boolean
         default: false
 
@@ -238,22 +235,22 @@ jobs:
         run: python tests/PortainerStack.Integration.py
 
   publish:
-    # Images are published only on request, when features are ready to test (D-014). A merge never publishes.
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    # A merge into develop publishes nightly, and a release into main publishes latest (D-017). Nothing else publishes.
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
     needs: [code-style, static-analysis, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # A second request waits, so that two runs never change the images at the same time.
+    # A second merge into the same branch waits, so that two runs never change the same tag at the same time.
     concurrency:
-      group: publish-images
+      group: publish-images-${{ github.ref_name }}
       cancel-in-progress: false
     permissions:
       contents: read
       packages: write
     env:
       SOURCE_REVISION: ${{ github.sha }}
-      APP_IMAGE: ghcr.io/deathscythecoding/household-hub
-      DATABASE_IMAGE: ghcr.io/deathscythecoding/household-hub-database
+      APP_IMAGE: ghcr.io/deathscythecoding/household-hub:${{ github.ref == 'refs/heads/main' && 'latest' || 'nightly' }}
+      DATABASE_IMAGE: ghcr.io/deathscythecoding/household-hub-database:${{ github.ref == 'refs/heads/main' && 'latest' || 'nightly' }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -263,10 +260,10 @@ jobs:
       # Build records are left out: with them, an image is a list whose parts do not name this repository,
       # so the registry creates a package that this workflow may not write to and denies the push.
       - name: Build the application image
-        run: docker build --provenance=false --sbom=false --build-arg SOURCE_REVISION --tag "$APP_IMAGE:latest" .
+        run: docker build --provenance=false --sbom=false --build-arg SOURCE_REVISION --tag "$APP_IMAGE" .
 
       - name: Build the PostgreSQL image
-        run: docker build --provenance=false --sbom=false --build-arg SOURCE_REVISION --tag "$DATABASE_IMAGE:latest" --file Dockerfile.postgres .
+        run: docker build --provenance=false --sbom=false --build-arg SOURCE_REVISION --tag "$DATABASE_IMAGE" --file Dockerfile.postgres .
 
       - name: Sign in to the GitHub container registry
         env:
@@ -275,9 +272,17 @@ jobs:
         run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
 
       - name: Publish both images
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          docker push "$DATABASE_IMAGE:latest"
-          docker push "$APP_IMAGE:latest"
+          # An older run that finishes late must not replace a newer build.
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$newest" != "$SOURCE_REVISION" ]; then
+            echo "$GITHUB_REF_NAME has moved on to $newest, so its own run publishes instead."
+            exit 0
+          fi
+          docker push "$DATABASE_IMAGE"
+          docker push "$APP_IMAGE"
 
       - name: Sign out of the registry
         if: always()

@@ -52,7 +52,7 @@ If the database repeatedly fails during its first start with data-directory owne
 
 ## Run on a server with Portainer
 
-Private images are published to the GitHub container registry when features are ready to test. [Running Household Hub in Portainer](portainer.md) explains how to run them from a stack, without a copy of this repository or the PowerShell scripts.
+Private images are published to the GitHub container registry: `latest` for each release, and `nightly` for each merge into `develop`. [Running Household Hub in Portainer](portainer.md) explains how to run them from a stack, without a copy of this repository or the PowerShell scripts.
 
 ## Reverse proxy deployment
 
