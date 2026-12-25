@@ -32,7 +32,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | --- | --- | --- | --- | --- | --- |
 | B-018 | Back navigation and breadcrumbs | feat | 5 | `feat/back-navigation-and-breadcrumbs` | |
 | B-019 | Settings save feedback | feat | 2 | `feat/settings-save-feedback` | |
-| B-020 | Add images dialog | feat | 3 | `feat/add-images-dialog` | |
+| B-020 | Image upload dialog | feat | 3 | `feat/image-upload-dialog` | |
 | B-021 | Image view with no way back | fix | 2 | `fix/image-view-with-no-way-back` | |
 | B-022 | ntfy notifications | feat | 8 | `feat/ntfy-notifications` | |
 
@@ -52,7 +52,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 - [ ] The save button is grey until a value differs from the saved one, and grey again when it is changed back
 - [ ] Without JavaScript the forms still work
 
-### B-020 Add images dialog
+### B-020 Image upload dialog
 
 - [ ] A page without files shows no images and files section
 - [ ] "Add images" opens a dialog that accepts images and PDFs and can be closed without adding anything

@@ -712,6 +712,13 @@ try
         }
         $png = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
         $pdf = [System.Text.Encoding]::ASCII.GetBytes("%PDF-1.4`n%%EOF")
+        # A page without files stays clean, and the form waits in a closed dialog.
+        $withoutFiles = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        $withForm = Invoke-WebRequest -Uri "$base/pages/$sharedPage`?add=file" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        if ($withoutFiles.Content -match 'Images and files' -or $withoutFiles.Content -notmatch "<dialog id='add-file' aria-labelledby='add-file-title'>" -or $withForm.Content -notmatch "aria-labelledby='add-file-title' open>")
+        {
+            throw 'The form for adding files was missing or not in a dialog.'
+        }
         $sharedPng = Send-PageFile $sharedPage $memberHeaders $memberPageCsrf 'panel.png' $png
         $privatePdf = Send-PageFile $adminPrivatePage $adminHeaders $adminPageCsrf 'safe.html' $pdf
         if ($sharedPng.StatusCode -ne 302 -or $privatePdf.StatusCode -ne 302)
@@ -729,6 +736,10 @@ try
         $forgedUpload = Send-PageFile $sharedPage $adminHeaders ('0' * 64) 'forged.png' $png
         $deniedUpload = Send-PageFile $adminPrivatePage $memberHeaders $memberPageCsrf 'denied.png' $png
         $uploadCodes = @($largestUpload, $tooLargeUpload, $disguised, $emptyUpload, $forgedUpload, $deniedUpload).StatusCode -join ','
+        if ($disguised.Content -notmatch "aria-labelledby='add-file-title' open>.*role='alert'>Choose a JPEG")
+        {
+            throw 'A refused file did not open the dialog with the reason.'
+        }
         if ($uploadCodes -ne '302,413,415,400,400,404')
         {
             throw "File upload limits returned $uploadCodes."

@@ -45,7 +45,7 @@ An item may move from Proposed to Ready only when:
 | B-017 | Nightly and stable image trains | ci | P1 | 3 | none (D-019) |
 | B-018 | Back navigation and breadcrumbs | feat | P1 | 5 | SPEC §7 |
 | B-019 | Settings save feedback | feat | P1 | 2 | SPEC §7 |
-| B-020 | Add images dialog | feat | P1 | 3 | SPEC §3.3 |
+| B-020 | Image upload dialog | feat | P1 | 3 | SPEC §3.3 |
 | B-021 | Image view with no way back | fix | P1 | 2 | SPEC §3.3 |
 | B-022 | ntfy notifications | feat | P1 | 8 | SPEC §8 |
 | SEC-01 | Hardened base deployment | feat | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
@@ -256,7 +256,7 @@ An item may move from Proposed to Ready only when:
   - Without JavaScript the forms still work
 - **Notes:** 2026-12-25: asked for by the user as part of the first patch
 
-### B-020 Add images dialog
+### B-020 Image upload dialog
 
 - **Type:** feat
 - **Priority:** P1

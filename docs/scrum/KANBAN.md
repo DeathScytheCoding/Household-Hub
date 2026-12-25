@@ -39,7 +39,7 @@ In the current sprint plan, not started yet.
 | --- | --- | --- |
 | B-018 | Back navigation and breadcrumbs | Sprint 03 |
 | B-019 | Settings save feedback | Sprint 03 |
-| B-020 | Add images dialog | Sprint 03 |
+| B-020 | Image upload dialog | Sprint 03 |
 | B-021 | Image view with no way back | Sprint 03 |
 | B-022 | ntfy notifications | Sprint 03 |
 

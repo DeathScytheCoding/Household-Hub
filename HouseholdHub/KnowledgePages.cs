@@ -81,9 +81,9 @@ public static class KnowledgePages
             }
 
             var attached = await files.ForPageAsync(session, id, ct);
-            var body = $"<div class='page-meta'><p>{Visibility(page.IsShared)}{(page.Category.Length == 0 ? "" : $" · <a href='{CategoryUrl(page.Category)}'>{E(page.Category)}</a>")} · Updated {E(Local(page.UpdatedAt, zone))}{(page.UpdatedBy is null ? "" : $" by {E(page.UpdatedBy)}")}</p><a class='button-link' href='/pages/{id}/edit'>Edit page</a></div>";
+            var body = $"<div class='page-meta'><p>{Visibility(page.IsShared)}{(page.Category.Length == 0 ? "" : $" · <a href='{CategoryUrl(page.Category)}'>{E(page.Category)}</a>")} · Updated {E(Local(page.UpdatedAt, zone))}{(page.UpdatedBy is null ? "" : $" by {E(page.UpdatedBy)}")}</p><div class='page-actions'><a class='button-link secondary' href='/pages/{id}?add=file' id='add-file-open'>Add images</a><a class='button-link' href='/pages/{id}/edit'>Edit page</a></div></div>";
             body += page.Body.Length == 0 ? "<p>This page is empty. Edit it to add details.</p>" : $"<article class='page-body'>{PageMarkup.ToHtml(page.Body, ImageUrl(id, attached))}</article>";
-            body += FileSection(ctx, session, id, attached, fileProblem);
+            body += FileSection(session, id, attached) + AddFileDialog(ctx, session, id, fileProblem);
             body += LinkSection("Related pages", $"/pages/{id}/links", session, page.IsShared, await store.LinkedFromPageAsync(session, id, ct), await store.PickerPagesAsync(session, id, ct));
             var backlinks = await store.LinkingToPageAsync(session, id, ct); var tasks = await store.TasksForPageAsync(session, id, ct);
             if (backlinks.Count + tasks.Count > 0)
@@ -414,33 +414,50 @@ public static class KnowledgePages
         return images.Count == 0 ? "" : $"<select aria-label='Insert image'><option value=''>Insert image</option>{string.Concat(images.Select(f => $"<option value='{f.Id}' data-alt='{E(Path.GetFileNameWithoutExtension(f.Name).Replace('[', '(').Replace(']', ')'))}'>{E(f.Name)}</option>"))}</select>";
     }
 
-    private static string FileSection(HttpContext ctx, AuthSession session, Guid page, IReadOnlyList<PageFile> files, string? problem)
+    /// <summary>The files that the page already has, or nothing, so that a page without files stays clean.</summary>
+    private static string FileSection(AuthSession session, Guid page, IReadOnlyList<PageFile> files)
     {
-        var csrf = $"<input type='hidden' name='csrf' value='{session.Csrf}'>";
-        var body = "<section class='page-links page-files' id='files'><h2>Images and files</h2>";
-        if (problem is not null)
+        if (files.Count == 0)
         {
-            body += $"<p class='form-problem' role='alert'>{E(problem)}</p>";
+            return "";
         }
 
-        if (files.Count > 0)
-        {
-            body += "<ul>" + string.Concat(files.Select(f =>
+        var csrf = $"<input type='hidden' name='csrf' value='{session.Csrf}'>";
+        return "<section class='page-links page-files' id='files'><h2>Images and files</h2><ul>" + string.Concat(files.Select(f =>
             {
                 var url = $"/pages/{page}/files/{f.Id}";
                 var open = f.IsImage ? $"<a class='file-thumb' href='{url}' target='_blank' rel='noopener' tabindex='-1' aria-hidden='true'><img src='{url}' alt='' loading='lazy'></a><a href='{url}' target='_blank' rel='noopener'>{E(f.Name)}</a>" : $"<span class='file-thumb' aria-hidden='true'>PDF</span><a href='{url}'>{E(f.Name)}</a>";
                 return $"<li>{open} <span>{E(FileSize(f.Size))}</span><details class='file-remove'><summary aria-label='Remove {E(f.Name)}'>Remove</summary><form method='post' action='{url}/remove'>{csrf}<input type='hidden' name='confirm' value='yes'><p>This deletes the file for good.</p><button class='danger'>Delete file</button></form></details></li>";
-            })) + "</ul>";
-        }
+            })) + "</ul></section>";
+    }
 
-        body += $"<form class='link-picker file-upload' method='post' action='/pages/{page}/files' enctype='multipart/form-data'>{csrf}<label>Add an image or PDF, up to 10&nbsp;MB<input type='file' name='file' accept='{PageFileType.Accept}' required></label><button>Upload</button></form></section>";
-        return body + $"<script nonce='{ctx.Items["CspNonce"]}'>{UploadScript}</script>";
+    /// <summary>
+    /// The form for adding a file. The page opens it as a dialog. Without JavaScript, "Add images" loads the page again
+    /// with the form open. After a refused file it is open too, with the reason.
+    /// </summary>
+    private static string AddFileDialog(HttpContext ctx, AuthSession session, Guid page, string? problem)
+    {
+        var open = problem is not null || ctx.Request.Query["add"] == "file";
+        var reason = problem is null ? "" : $"<p class='form-problem' role='alert'>{E(problem)}</p>";
+        return $"<dialog id='add-file' aria-labelledby='add-file-title'{(open ? " open" : "")}><div>"
+            + $"<h2 id='add-file-title'>Add images or files</h2>{reason}"
+            + $"<form class='file-upload' method='post' action='/pages/{page}/files' enctype='multipart/form-data'>"
+            + $"<input type='hidden' name='csrf' value='{session.Csrf}'><label>Choose an image or PDF, up to 10&nbsp;MB"
+            + $"<input type='file' name='file' accept='{PageFileType.Accept}' required></label>"
+            + $"<div class='form-actions'><button>Upload</button><a class='button-link secondary' href='/pages/{page}'>Cancel</a></div>"
+            + $"</form></div></dialog><script nonce='{ctx.Items["CspNonce"]}'>{UploadScript}</script>";
     }
 
     private static string FileSize(long bytes) => bytes >= 1024 * 1024 ? (bytes / 1048576d).ToString("0.0", CultureInfo.InvariantCulture) + " MB" : Math.Max(1, bytes / 1024) + " KB";
 
     private const string UploadScript = """
         (function(){
+          const dialog=document.getElementById('add-file');
+          // A dialog that the server already opened has no backdrop until it is opened again as a modal one.
+          if(dialog.open){dialog.close();dialog.showModal();}
+          document.getElementById('add-file-open').addEventListener('click',function(e){e.preventDefault();dialog.showModal();});
+          dialog.querySelector('a').addEventListener('click',function(e){e.preventDefault();dialog.close();});
+          dialog.addEventListener('click',function(e){if(e.target===dialog)dialog.close();});
           const form=document.querySelector('.file-upload'),input=form.querySelector('input[type=file]'),button=form.querySelector('button');
           input.addEventListener('change',function(){
             const file=input.files[0];
