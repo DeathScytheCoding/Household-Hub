@@ -10,7 +10,7 @@ app=/secrets/app
 
 # Writes standard input to a file that only the given user can read, without ever leaving a half-written file.
 save() {
-    cat > "$1.new"
+    cat >"$1.new"
     test -s "$1.new"
     chown "$2" "$1.new"
     chmod 0400 "$1.new"
@@ -25,13 +25,17 @@ for name in db_password db_app_password; do
         echo "Created $name."
     fi
 done
-save "$app/db_app_password" "$APP_USER:$APP_USER" < "$database/db_app_password"
+save "$app/db_app_password" "$APP_USER:$APP_USER" <"$database/db_app_password"
 
 if [ -n "${PUSH_CONTACT:-}" ]; then
     case "$PUSH_CONTACT" in
-        *[[:space:]]*) echo "PUSH_CONTACT must not contain spaces." >&2; exit 1 ;;
+        *[[:space:]]*)
+            echo "PUSH_CONTACT must not contain spaces." >&2; exit 1
+            ;;
         mailto:?*@?* | https://?*) ;;
-        *) echo "PUSH_CONTACT must look like mailto:you@example.com or start with https://." >&2; exit 1 ;;
+        *)
+            echo "PUSH_CONTACT must look like mailto:you@example.com or start with https://." >&2; exit 1
+            ;;
     esac
     if [ -s "$app/push_key" ]; then
         key=$(sed -n 2p "$app/push_key")

@@ -1,8 +1,8 @@
 import contextlib
 import importlib.util
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "db_backup.py"
@@ -65,7 +65,11 @@ class BackupWorkflowTests(unittest.TestCase):
                     raise SystemExit("files failed")
                 output.touch()
 
-            with patch.object(db_backup, "require_command"), patch.object(db_backup, "encrypt_output", encrypt), patch.object(db_backup, "hold_page_file_cleanup", contextlib.nullcontext):
+            with (
+                patch.object(db_backup, "require_command"),
+                patch.object(db_backup, "encrypt_output", encrypt),
+                patch.object(db_backup, "hold_page_file_cleanup", contextlib.nullcontext),
+            ):
                 with self.assertRaisesRegex(SystemExit, "files failed"):
                     db_backup.backup("age1example", archive)
             self.assertEqual(list(Path(directory).iterdir()), [])

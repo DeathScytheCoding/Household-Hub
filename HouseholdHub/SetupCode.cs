@@ -20,7 +20,11 @@ public sealed class SetupCode(ILogger<SetupCode> logger)
         lock (_gate)
         {
             var now = DateTimeOffset.UtcNow;
-            if (now - _announcedAt < AnnounceEvery) return;
+            if (now - _announcedAt < AnnounceEvery)
+            {
+                return;
+            }
+
             _announcedAt = now;
             logger.LogWarning("First administrator setup is open. Setup code: {SetupCode}", string.Join('-', _code.Chunk(5).Select(part => new string(part))));
         }
@@ -30,7 +34,10 @@ public sealed class SetupCode(ILogger<SetupCode> logger)
     public bool Matches(string? entered)
     {
         var cleaned = new string((entered ?? "").Where(char.IsAsciiLetterOrDigit).ToArray()).ToUpperInvariant();
-        lock (_gate) return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(cleaned), Encoding.UTF8.GetBytes(_code));
+        lock (_gate)
+        {
+            return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(cleaned), Encoding.UTF8.GetBytes(_code));
+        }
     }
 
     /// <summary>Replaces a used code, so an old log entry cannot be used if setup is opened again.</summary>

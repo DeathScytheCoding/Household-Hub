@@ -20,17 +20,48 @@ public static class CalendarSchedule
     /// <summary>Returns a message for the member, or an empty string when the dates are usable.</summary>
     public static string Validate(DateOnly start, TimeOnly? startTime, DateOnly end, TimeOnly? endTime, RecurrenceRule? rule, TimeZoneInfo zone)
     {
-        if (start.Year is < 2000 or > 2199 || end.Year is < 2000 or > 2199) return "Choose dates from 2000 to 2199.";
-        if (end < start) return "The end date must be on or after the start date.";
-        if (end.DayNumber - start.DayNumber > MaxDays) return "An event can last up to a year.";
+        if (start.Year is < 2000 or > 2199 || end.Year is < 2000 or > 2199)
+        {
+            return "Choose dates from 2000 to 2199.";
+        }
+
+        if (end < start)
+        {
+            return "The end date must be on or after the start date.";
+        }
+
+        if (end.DayNumber - start.DayNumber > MaxDays)
+        {
+            return "An event can last up to a year.";
+        }
+
         if (startTime is { } from)
         {
-            if (zone.IsInvalidTime(start.ToDateTime(from))) return "That start time does not exist because the clocks change that day. Choose another time.";
-            if (endTime is null && end != start) return "Enter an end time, or clear the end date.";
-            if (endTime is { } to && end.ToDateTime(to) <= start.ToDateTime(from)) return "The event must end after it starts. If it runs past midnight, enter the end date too.";
+            if (zone.IsInvalidTime(start.ToDateTime(from)))
+            {
+                return "That start time does not exist because the clocks change that day. Choose another time.";
+            }
+
+            if (endTime is null && end != start)
+            {
+                return "Enter an end time, or clear the end date.";
+            }
+
+            if (endTime is { } to && end.ToDateTime(to) <= start.ToDateTime(from))
+            {
+                return "The event must end after it starts. If it runs past midnight, enter the end date too.";
+            }
         }
-        if (rule is null) return "";
-        if (Recurrence.Validate(rule.Frequency, rule.Interval, rule.AnchorDate, rule.AnchorTime, rule.UntilDate) is { Length: > 0 } problem) return problem;
+        if (rule is null)
+        {
+            return "";
+        }
+
+        if (Recurrence.Validate(rule.Frequency, rule.Interval, rule.AnchorDate, rule.AnchorTime, rule.UntilDate) is { Length: > 0 } problem)
+        {
+            return problem;
+        }
+
         var next = Recurrence.DateAt(rule, 1);
         return next < end || (next == end && (startTime is null || endTime > startTime)) ? "The event repeats before it ends. Shorten it or repeat it less often." : "";
     }
@@ -47,16 +78,31 @@ public static class CalendarSchedule
         if (item.Rule is not { } rule)
         {
             var only = At(item, item.StartDate, zone, display);
-            if (only.LastDay >= from) yield return only;
+            if (only.LastDay >= from)
+            {
+                yield return only;
+            }
+
             yield break;
         }
         for (var index = Recurrence.IndexOnOrAfter(rule, from.AddDays(item.StartDate.DayNumber - item.EndDate.DayNumber - 1)); ; index++)
         {
             var date = Recurrence.DateAt(rule, index);
-            if (date > rule.UntilDate) yield break;
-            if (item.SkippedDates.Contains(date)) continue;
+            if (date > rule.UntilDate)
+            {
+                yield break;
+            }
+
+            if (item.SkippedDates.Contains(date))
+            {
+                continue;
+            }
+
             var occurrence = At(item, date, zone, display);
-            if (occurrence.LastDay >= from) yield return occurrence;
+            if (occurrence.LastDay >= from)
+            {
+                yield return occurrence;
+            }
         }
     }
 
@@ -73,13 +119,25 @@ public static class CalendarSchedule
     private static EventOccurrence At(CalendarEvent item, DateOnly date, TimeZoneInfo zone, TimeZoneInfo display)
     {
         var endDate = date.AddDays(item.EndDate.DayNumber - item.StartDate.DayNumber);
-        if (item.StartTime is not { } startTime) return new(item, date, date, endDate, null, null);
+        if (item.StartTime is not { } startTime)
+        {
+            return new(item, date, date, endDate, null, null);
+        }
+
         var startsAt = Recurrence.InstantAt(date, startTime, zone);
         var start = TimeZoneInfo.ConvertTime(startsAt, display).DateTime;
-        if (item.EndTime is not { } endTime) return new(item, date, DateOnly.FromDateTime(start), DateOnly.FromDateTime(start), start, null);
+        if (item.EndTime is not { } endTime)
+        {
+            return new(item, date, DateOnly.FromDateTime(start), DateOnly.FromDateTime(start), start, null);
+        }
+
         var endsAt = Recurrence.InstantAt(endDate, endTime, zone);
         // A clock change can swallow a short event.
-        if (endsAt <= startsAt) return new(item, date, DateOnly.FromDateTime(start), DateOnly.FromDateTime(start), start, null);
+        if (endsAt <= startsAt)
+        {
+            return new(item, date, DateOnly.FromDateTime(start), DateOnly.FromDateTime(start), start, null);
+        }
+
         var end = TimeZoneInfo.ConvertTime(endsAt, display).DateTime;
         // An event that ends at midnight does not take up the next day.
         var last = DateOnly.FromDateTime(end.TimeOfDay == TimeSpan.Zero ? end.AddTicks(-1) : end);

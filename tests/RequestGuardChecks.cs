@@ -28,6 +28,9 @@ public static class RequestGuardChecks
 
     private static void Require(bool condition, string check)
     {
-        if (!condition) throw new InvalidOperationException($"Request guard check failed: {check}.");
+        if (!condition)
+        {
+            throw new InvalidOperationException($"Request guard check failed: {check}.");
+        }
     }
 }

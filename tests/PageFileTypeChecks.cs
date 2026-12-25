@@ -22,19 +22,28 @@ public static class PageFileTypeChecks
         Name(null, "image/gif", "file.gif");
         Name(".png", "image/png", "png.png");
         if (PageFileType.CleanName(new string('x', 500) + ".pdf", "application/pdf") is not { Length: 200 } longName || !longName.EndsWith(".pdf", StringComparison.Ordinal))
+        {
             throw new InvalidOperationException("Page file check failed: long names keep their extension.");
+        }
+
         Console.WriteLine("PASS: page file types come from their contents and names are cleaned.");
     }
 
     private static void Type(ReadOnlySpan<byte> header, string? expected)
     {
         var actual = PageFileType.Detect(header);
-        if (actual != expected) throw new InvalidOperationException($"Page file check failed: expected type {expected ?? "none"} but got {actual ?? "none"}.");
+        if (actual != expected)
+        {
+            throw new InvalidOperationException($"Page file check failed: expected type {expected ?? "none"} but got {actual ?? "none"}.");
+        }
     }
 
     private static void Name(string? input, string type, string expected)
     {
         var actual = PageFileType.CleanName(input, type);
-        if (actual != expected) throw new InvalidOperationException($"Page file check failed: expected name {expected} but got {actual}.");
+        if (actual != expected)
+        {
+            throw new InvalidOperationException($"Page file check failed: expected name {expected} but got {actual}.");
+        }
     }
 }

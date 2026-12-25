@@ -55,6 +55,9 @@ public static class CalendarScheduleChecks
 
     private static void Require(bool condition, string check)
     {
-        if (!condition) throw new InvalidOperationException($"Calendar check failed: {check}.");
+        if (!condition)
+        {
+            throw new InvalidOperationException($"Calendar check failed: {check}.");
+        }
     }
 }

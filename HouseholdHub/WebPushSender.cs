@@ -22,19 +22,35 @@ public sealed class PushKey
     {
         using var key = ECDsa.Create();
         key.ImportPkcs8PrivateKey(privateKey, out _);
-        if (key.KeySize != 256) throw new CryptographicException("The push key must use P-256.");
+        if (key.KeySize != 256)
+        {
+            throw new CryptographicException("The push key must use P-256.");
+        }
+
         (Subject, _privateKey, PublicKey) = (subject, privateKey, WebPushSender.Base64Url(WebPushSender.RawPoint(key.ExportParameters(false).Q)));
     }
 
     /// <summary>Reads the contact address and private key that scripts/New-PushKey.ps1 wrote, one per line.</summary>
     public static PushKey? Load(string? path, ILogger logger)
     {
-        if (string.IsNullOrWhiteSpace(path)) return null;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
         try
         {
             var lines = File.ReadAllLines(path).Select(line => line.Trim()).Where(line => line.Length > 0).ToList();
-            if (lines.Count == 0) return null;
-            if (lines.Count != 2) throw new FormatException("Expected two lines.");
+            if (lines.Count == 0)
+            {
+                return null;
+            }
+
+            if (lines.Count != 2)
+            {
+                throw new FormatException("Expected two lines.");
+            }
+
             return Create(lines[0], lines[1]);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or CryptographicException)
@@ -47,7 +63,11 @@ public sealed class PushKey
 
     public static PushKey Create(string subject, string privateKey)
     {
-        if (!Uri.TryCreate(subject, UriKind.Absolute, out var contact) || contact.Scheme is not ("mailto" or "https")) throw new FormatException("The contact must be a mailto: or https: address.");
+        if (!Uri.TryCreate(subject, UriKind.Absolute, out var contact) || contact.Scheme is not ("mailto" or "https"))
+        {
+            throw new FormatException("The contact must be a mailto: or https: address.");
+        }
+
         return new(subject, Convert.FromBase64String(privateKey));
     }
 
@@ -89,8 +109,16 @@ public sealed class WebPushSender(PushKey? key, HttpClient http)
 
     public async Task<PushResult> SendAsync(PushTarget target, object message, Guid topic, TimeSpan keepFor, CancellationToken ct)
     {
-        if (key is null) return new(PushOutcome.Retry, "Push notifications are not set up on this server.");
-        if (!IsPushService(target.Endpoint) || !ValidKeys(target.PublicKey, target.AuthSecret)) return new(PushOutcome.Expired, "This device's push address is not valid.");
+        if (key is null)
+        {
+            return new(PushOutcome.Retry, "Push notifications are not set up on this server.");
+        }
+
+        if (!IsPushService(target.Endpoint) || !ValidKeys(target.PublicKey, target.AuthSecret))
+        {
+            return new(PushOutcome.Expired, "This device's push address is not valid.");
+        }
+
         var endpoint = new Uri(target.Endpoint);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
         request.Headers.TryAddWithoutValidation("TTL", ((int)Math.Clamp(keepFor.TotalSeconds, 60, 86400)).ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -104,7 +132,11 @@ public sealed class WebPushSender(PushKey? key, HttpClient http)
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (response.IsSuccessStatusCode) return new(PushOutcome.Accepted);
+            if (response.IsSuccessStatusCode)
+            {
+                return new(PushOutcome.Accepted);
+            }
+
             return response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone
                 ? new(PushOutcome.Expired, "The device no longer accepts notifications from this server.")
                 : new(PushOutcome.Retry, $"The push service answered with HTTP {(int)response.StatusCode}.");
@@ -122,7 +154,11 @@ public sealed class WebPushSender(PushKey? key, HttpClient http)
 
     public static byte[] Encrypt(ReadOnlySpan<byte> message, byte[] devicePublic, byte[] authSecret, ECDiffieHellman server, byte[] salt)
     {
-        if (devicePublic.Length != 65 || devicePublic[0] != 4 || authSecret.Length != 16) throw new CryptographicException("The device's push keys are not valid.");
+        if (devicePublic.Length != 65 || devicePublic[0] != 4 || authSecret.Length != 16)
+        {
+            throw new CryptographicException("The device's push keys are not valid.");
+        }
+
         using var device = ECDiffieHellman.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, Q = new ECPoint { X = devicePublic[1..33], Y = devicePublic[33..] } });
         var serverPublic = RawPoint(server.ExportParameters(false).Q);
         var shared = server.DeriveRawSecretAgreement(device.PublicKey);
@@ -132,7 +168,11 @@ public sealed class WebPushSender(PushKey? key, HttpClient http)
         // The single record ends with the delimiter 2, which marks the last one.
         byte[] record = [.. message, 2];
         var cipher = new byte[record.Length]; var tag = new byte[16];
-        using (var aes = new AesGcm(contentKey, tag.Length)) aes.Encrypt(nonce, record, cipher, tag);
+        using (var aes = new AesGcm(contentKey, tag.Length))
+        {
+            aes.Encrypt(nonce, record, cipher, tag);
+        }
+
         var recordSize = new byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(recordSize, 4096);
         return [.. salt, .. recordSize, (byte)serverPublic.Length, .. serverPublic, .. cipher, .. tag];

@@ -23,7 +23,11 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
 
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(connectionString)) throw new InvalidOperationException("Database is not configured.");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException("Database is not configured.");
+        }
+
         var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         return connection;
@@ -33,7 +37,11 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
     private static NpgsqlCommand Command(NpgsqlConnection c, string sql, NpgsqlTransaction? tx, params (string Name, object Value)[] parameters)
     {
         var command = new NpgsqlCommand(sql, c, tx);
-        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value);
+        }
+
         return command;
     }
 
@@ -54,8 +62,14 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
         while (await r.ReadAsync(ct))
         {
             if (rows.Count == 0 || rows[^1].Id != r.GetGuid(0))
+            {
                 rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetBoolean(2), r.GetBoolean(3), ReadRule(r, 4), r.IsDBNull(8) ? null : r.GetFieldValue<DateTimeOffset>(8), items = [], r.IsDBNull(12) ? null : new(r.GetFieldValue<TimeOnly>(12), r.GetInt16(13))));
-            if (!r.IsDBNull(9)) items.Add(new(r.GetGuid(9), r.GetString(10), r.IsDBNull(11) ? null : r.GetFieldValue<DateTimeOffset>(11)));
+            }
+
+            if (!r.IsDBNull(9))
+            {
+                items.Add(new(r.GetGuid(9), r.GetString(10), r.IsDBNull(11) ? null : r.GetFieldValue<DateTimeOffset>(11)));
+            }
         }
         return rows;
     }
@@ -70,7 +84,11 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
         await using var q = Command(c, "INSERT INTO householdhub.routines(id,owner_id,name,on_dashboard,keep_history,reset_frequency,reset_interval,reset_anchor,reset_time,next_reset_at,reminder_time,reminder_days) SELECT @id,@user,@name,@dashboard,@history,@frequency,@interval,@anchor,@time,@next,@reminderTime,@reminderDays WHERE EXISTS(SELECT 1 FROM householdhub.users WHERE id=@user AND removed_at IS NULL) RETURNING id", tx,
             ("id", Guid.NewGuid()), ("user", s.UserId), ("name", name), ("dashboard", onDashboard), ("history", keepHistory));
         AddSchedule(q, reset, reminder);
-        if (await q.ExecuteScalarAsync(ct) is not Guid id) return null;
+        if (await q.ExecuteScalarAsync(ct) is not Guid id)
+        {
+            return null;
+        }
+
         await SaveItemsAsync(c, tx, id, items, ct);
         await tx.CommitAsync(ct);
         return id;
@@ -102,11 +120,20 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
         var existing = new List<(Guid Id, string Title)>();
         await using (var q = Command(c, "SELECT id,title FROM householdhub.routine_items WHERE routine_id=@id ORDER BY position,id", tx, ("id", routine)))
         await using (var r = await q.ExecuteReaderAsync(ct))
-            while (await r.ReadAsync(ct)) existing.Add((r.GetGuid(0), r.GetString(1)));
+        {
+            while (await r.ReadAsync(ct))
+            {
+                existing.Add((r.GetGuid(0), r.GetString(1)));
+            }
+        }
         // Two items may share a title, so each saved row is matched only once.
         var byTitle = existing.GroupBy(item => item.Title, StringComparer.Ordinal).ToDictionary(group => group.Key, group => new Queue<Guid>(group.Select(item => item.Id)), StringComparer.Ordinal);
         var ids = titles.Select(title => byTitle.TryGetValue(title, out var saved) && saved.TryDequeue(out var id) ? id : Guid.NewGuid()).ToArray();
-        await using (var delete = Command(c, "DELETE FROM householdhub.routine_items WHERE routine_id=@id AND id<>ALL(@ids)", tx, ("id", routine), ("ids", ids))) await delete.ExecuteNonQueryAsync(ct);
+        await using (var delete = Command(c, "DELETE FROM householdhub.routine_items WHERE routine_id=@id AND id<>ALL(@ids)", tx, ("id", routine), ("ids", ids)))
+        {
+            await delete.ExecuteNonQueryAsync(ct);
+        }
+
         await using var save = Command(c, "INSERT INTO householdhub.routine_items(id,routine_id,position,title) SELECT item.id,@id,item.position,item.title FROM unnest(@ids,@titles) WITH ORDINALITY AS item(id,title,position) ON CONFLICT(id) DO UPDATE SET position=EXCLUDED.position", tx,
             ("id", routine), ("ids", ids), ("titles", titles.ToArray()));
         await save.ExecuteNonQueryAsync(ct);
@@ -151,8 +178,18 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
         await ApplyDueResetsAsync(c, s, ct);
         await using var tx = await c.BeginTransactionAsync(ct);
         await using (var gate = Command(c, $"SELECT 1 FROM householdhub.routines r WHERE r.id=@id AND {Mine} FOR UPDATE OF r", tx, ("id", id), ("user", s.UserId)))
-            if (await gate.ExecuteScalarAsync(ct) is null) return false;
-        if (!await change(c, tx)) return whenUnchanged;
+        {
+            if (await gate.ExecuteScalarAsync(ct) is null)
+            {
+                return false;
+            }
+        }
+
+        if (!await change(c, tx))
+        {
+            return whenUnchanged;
+        }
+
         await tx.CommitAsync(ct);
         return true;
     }
@@ -163,7 +200,13 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
         await using var tx = await c.BeginTransactionAsync(ct);
         await using (var q = Command(c, $"SELECT r.id,r.next_reset_at,r.reset_frequency,r.reset_interval,r.reset_anchor,r.reset_time FROM householdhub.routines r WHERE r.next_reset_at<=@now AND {Mine} ORDER BY r.id FOR UPDATE OF r", tx, ("user", s.UserId), ("now", now)))
         await using (var r = await q.ExecuteReaderAsync(ct))
-            while (await r.ReadAsync(ct)) due.Add((r.GetGuid(0), ReadRule(r, 2)!, r.GetFieldValue<DateTimeOffset>(1)));
+        {
+            while (await r.ReadAsync(ct))
+            {
+                due.Add((r.GetGuid(0), ReadRule(r, 2)!, r.GetFieldValue<DateTimeOffset>(1)));
+            }
+        }
+
         foreach (var (id, rule, at) in due)
         {
             // Nothing can have been checked since the first missed reset, so later missed ones have nothing to record.
@@ -204,7 +247,11 @@ public sealed class RoutineStore(string? connectionString, TimeZoneInfo zone)
         var rows = new List<RoutineRun>(); var items = new List<RoutineRunItem>();
         while (await r.ReadAsync(ct))
         {
-            if (rows.Count == 0 || rows[^1].Id != r.GetInt64(0)) rows.Add(new(r.GetInt64(0), r.GetFieldValue<DateTimeOffset>(1), r.GetBoolean(2), items = []));
+            if (rows.Count == 0 || rows[^1].Id != r.GetInt64(0))
+            {
+                rows.Add(new(r.GetInt64(0), r.GetFieldValue<DateTimeOffset>(1), r.GetBoolean(2), items = []));
+            }
+
             items.Add(new(r.GetString(3), r.IsDBNull(4) ? null : r.GetFieldValue<DateTimeOffset>(4)));
         }
         return rows;

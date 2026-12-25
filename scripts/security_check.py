@@ -12,13 +12,13 @@ import datetime as dt
 import http.client
 import json
 import os
-from pathlib import Path
 import socket
 import ssl
 import subprocess
 import sys
 import urllib.parse
 import warnings
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "household-hub")
@@ -50,7 +50,16 @@ def docker(*command: str, allow_failure: bool = False) -> str:
 
 def container(service: str) -> dict:
     """Return the details of the one running container of a service."""
-    ids = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}", "--filter", f"label=com.docker.compose.service={service}", "--filter", "label=com.docker.compose.oneoff=False").split()
+    ids = docker(
+        "ps",
+        "-q",
+        "--filter",
+        f"label=com.docker.compose.project={PROJECT}",
+        "--filter",
+        f"label=com.docker.compose.service={service}",
+        "--filter",
+        "label=com.docker.compose.oneoff=False",
+    ).split()
     if len(ids) != 1:
         raise SystemExit(
             f"Expected one running {service} container in project {PROJECT}, found {len(ids)}. "
@@ -77,14 +86,35 @@ def check_container(name: str, info: dict, allowed_capabilities: set[str], devel
     capabilities = {c.removeprefix("CAP_") for c in host.get("CapAdd") or []}
     options = host.get("SecurityOpt") or []
     mounts = [f"{m.get('Source', '')} {m['Destination']}" for m in info["Mounts"]]
-    published = [f"{b['HostIp']}:{b['HostPort']}" for bindings in (info["NetworkSettings"]["Ports"] or {}).values() for b in bindings or []]
+    published = [
+        f"{b['HostIp']}:{b['HostPort']}"
+        for bindings in (info["NetworkSettings"]["Ports"] or {}).values()
+        for b in bindings or []
+    ]
     check(f"{name} is not privileged", not host["Privileged"])
-    check(f"{name} drops Linux capabilities", "ALL" in (host.get("CapDrop") or []) and capabilities <= allowed_capabilities, f"added {sorted(capabilities)}")
-    check(f"{name} cannot gain privileges", any(o.startswith("no-new-privileges") and not o.endswith("false") for o in options))
-    check(f"{name} keeps Docker's system call and AppArmor filters", not any("unconfined" in o for o in options), str(options))
-    check(f"{name} does not share the host's network, processes, or IPC", host["NetworkMode"] != "host" and host["PidMode"] != "host" and host["IpcMode"] != "host")
+    check(
+        f"{name} drops Linux capabilities",
+        "ALL" in (host.get("CapDrop") or []) and capabilities <= allowed_capabilities,
+        f"added {sorted(capabilities)}",
+    )
+    check(
+        f"{name} cannot gain privileges",
+        any(o.startswith("no-new-privileges") and not o.endswith("false") for o in options),
+    )
+    check(
+        f"{name} keeps Docker's system call and AppArmor filters",
+        not any("unconfined" in o for o in options),
+        str(options),
+    )
+    check(
+        f"{name} does not share the host's network, processes, or IPC",
+        host["NetworkMode"] != "host" and host["PidMode"] != "host" and host["IpcMode"] != "host",
+    )
     check(f"{name} has no Docker socket", not any("docker.sock" in m for m in mounts), str(mounts))
-    check(f"{name} has memory, CPU, and process limits", bool(host["Memory"] and host["NanoCpus"] and (host.get("PidsLimit") or 0) > 0))
+    check(
+        f"{name} has memory, CPU, and process limits",
+        bool(host["Memory"] and host["NanoCpus"] and (host.get("PidsLimit") or 0) > 0),
+    )
     check(f"{name} has a log size limit", "max-size" in (host["LogConfig"].get("Config") or {}))
     # The development stack publishes the app to this computer only.
     allowed = development and all(address.startswith("127.0.0.1:") for address in published)
@@ -101,8 +131,10 @@ def answer(output: str) -> str:
 def probe_script(host: str, port: int) -> str:
     """Return a shell script that says whether an address answers."""
     # Bash opens the connection itself, so nothing has to be installed in the containers.
-    return (f"if out=$(timeout 4 bash -c 'exec 3<>/dev/tcp/{host}/{port}' 2>&1); then echo open; "
-            "elif echo \"$out\" | grep -qi refused; then echo refused; else echo 'no answer'; fi")
+    return (
+        f"if out=$(timeout 4 bash -c 'exec 3<>/dev/tcp/{host}/{port}' 2>&1); then echo open; "
+        "elif echo \"$out\" | grep -qi refused; then echo refused; else echo 'no answer'; fi"
+    )
 
 
 def probe_from(info: dict, host: str, port: int) -> str:
@@ -112,13 +144,35 @@ def probe_from(info: dict, host: str, port: int) -> str:
 
 def probe_beside(network: str, image: str, host: str, port: int) -> str:
     """Try to connect to an address from a new container on a network."""
-    return answer(docker("run", "--rm", "--network", network, "--cap-drop", "ALL", "--entrypoint", "bash", image, "-c", probe_script(host, port), allow_failure=True))
+    return answer(
+        docker(
+            "run",
+            "--rm",
+            "--network",
+            network,
+            "--cap-drop",
+            "ALL",
+            "--entrypoint",
+            "bash",
+            image,
+            "-c",
+            probe_script(host, port),
+            allow_failure=True,
+        )
+    )
 
 
 def must_block(name: str, result: str) -> None:
     """Record the result of a connection that must not work."""
     # "Refused" means nothing is listening there now, but the packets may have got through.
-    record({"open": "FAIL", "refused": "REVIEW"}.get(result, "PASS"), name, {"open": "the connection worked", "refused": "refused, so the path may be open even though nothing is listening"}.get(result, ""))
+    record(
+        {"open": "FAIL", "refused": "REVIEW"}.get(result, "PASS"),
+        name,
+        {
+            "open": "the connection worked",
+            "refused": "refused, so the path may be open even though nothing is listening",
+        }.get(result, ""),
+    )
 
 
 def must_open(name: str, result: str) -> None:
@@ -148,25 +202,69 @@ def check_deployment(lan: list[tuple[str, int]], development: bool) -> None:
     check("app filesystem is read-only", app["HostConfig"]["ReadonlyRootfs"])
 
     env = environment(app)
-    check("app runs in production mode", env.get("ASPNETCORE_ENVIRONMENT") == "Production", env.get("ASPNETCORE_ENVIRONMENT", "not set"))
-    check("app requires HTTPS", env.get("AllowInsecureHttp", "false").lower() != "true", "AllowInsecureHttp is on, which is only for a private network")
+    check(
+        "app runs in production mode",
+        env.get("ASPNETCORE_ENVIRONMENT") == "Production",
+        env.get("ASPNETCORE_ENVIRONMENT", "not set"),
+    )
+    check(
+        "app requires HTTPS",
+        env.get("AllowInsecureHttp", "false").lower() != "true",
+        "AllowInsecureHttp is on, which is only for a private network",
+    )
     trusted = [v for v in (env.get("TrustedProxyIps"), env.get("TrustedProxyCidrs")) if v]
     if not development:
-        check("app trusts only a named reverse proxy", env.get("RequireTrustedProxy", "true").lower() == "true" and bool(trusted), "set TRUSTED_PROXY_IPS and deploy with compose.yaml alone")
-    leaked = [name for info in (app, db) for name, value in environment(info).items() if value and any(word in name.upper() for word in ("PASSWORD", "SECRET", "PRIVATE")) and not name.upper().endswith("FILE")]
+        check(
+            "app trusts only a named reverse proxy",
+            env.get("RequireTrustedProxy", "true").lower() == "true" and bool(trusted),
+            "set TRUSTED_PROXY_IPS and deploy with compose.yaml alone",
+        )
+    leaked = [
+        name
+        for info in (app, db)
+        for name, value in environment(info).items()
+        if value
+        and any(word in name.upper() for word in ("PASSWORD", "SECRET", "PRIVATE"))
+        and not name.upper().endswith("FILE")
+    ]
     check("no passwords or keys in environment variables", not leaked, ", ".join(leaked))
     if os.name == "posix":
         # The containers read the files as other users, so the folder is what keeps people on the server out.
-        check("only the owner can open the secrets folder", not (ROOT / "secrets").stat().st_mode & 0o077, "run chmod 700 secrets")
+        check(
+            "only the owner can open the secrets folder",
+            not (ROOT / "secrets").stat().st_mode & 0o077,
+            "run chmod 700 secrets",
+        )
 
     revision = (app["Config"].get("Labels") or {}).get("org.opencontainers.image.revision", "unknown")
-    commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
-    record("PASS" if revision == commit and commit else "REVIEW", "running app was built from this checkout", "" if revision == commit else f"image says {revision}, checkout is {commit or 'unknown'}")
+    commit = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    record(
+        "PASS" if revision == commit and commit else "REVIEW",
+        "running app was built from this checkout",
+        "" if revision == commit else f"image says {revision}, checkout is {commit or 'unknown'}",
+    )
     record("INFO", "app image", app["Image"])
     record("INFO", "database image", db["Image"])
 
-    setup = docker("exec", db["Id"], "psql", "-U", "householdhub", "-d", "householdhub", "-Atc", "SELECT count(*) FROM householdhub.users WHERE role='administrator'", allow_failure=True)
-    check("first administrator exists, so setup is closed", setup.isdigit() and int(setup) > 0, "finish setup before opening the site to the internet")
+    setup = docker(
+        "exec",
+        db["Id"],
+        "psql",
+        "-U",
+        "householdhub",
+        "-d",
+        "householdhub",
+        "-Atc",
+        "SELECT count(*) FROM householdhub.users WHERE role='administrator'",
+        allow_failure=True,
+    )
+    check(
+        "first administrator exists, so setup is closed",
+        setup.isdigit() and int(setup) > 0,
+        "finish setup before opening the site to the internet",
+    )
 
     app_networks, db_networks = app["NetworkSettings"]["Networks"], db["NetworkSettings"]["Networks"]
     check("database is on one network", len(db_networks) == 1, ", ".join(db_networks))
@@ -174,43 +272,79 @@ def check_deployment(lan: list[tuple[str, int]], development: bool) -> None:
     backend_info = json.loads(docker("network", "inspect", backend))[0]
     members = {m["Name"] for m in backend_info["Containers"].values()}
     check("database network has no route out", backend_info["Internal"])
-    check("database network holds only the app and database", members == {app["Name"].lstrip("/"), db["Name"].lstrip("/")}, ", ".join(sorted(members)))
+    check(
+        "database network holds only the app and database",
+        members == {app["Name"].lstrip("/"), db["Name"].lstrip("/")},
+        ", ".join(sorted(members)),
+    )
     proxies = [name for name in app_networks if name != backend]
     for name in proxies:
         info = json.loads(docker("network", "inspect", name))[0]
         others = sorted(m["Name"] for m in info["Containers"].values() if m["Name"] != app["Name"].lstrip("/"))
-        record("INFO" if len(others) <= 1 else "REVIEW", f"containers beside the app on {name}", ", ".join(others) or "none. The reverse proxy should be here")
+        record(
+            "INFO" if len(others) <= 1 else "REVIEW",
+            f"containers beside the app on {name}",
+            ", ".join(others) or "none. The reverse proxy should be here",
+        )
 
     db_address, image = db_networks[backend]["IPAddress"], db["Config"]["Image"]
     must_open("app reaches the database", probe_from(app, "db", 5432))
-    gateways = sorted({n["Gateway"] for n in [*app_networks.values(), *db_networks.values()] if n.get("Gateway")} | {n["IPAM"]["Config"][0]["Gateway"] for n in [backend_info] if n["IPAM"]["Config"] and n["IPAM"]["Config"][0].get("Gateway")})
+    gateways = sorted(
+        {n["Gateway"] for n in [*app_networks.values(), *db_networks.values()] if n.get("Gateway")}
+        | {
+            n["IPAM"]["Config"][0]["Gateway"]
+            for n in [backend_info]
+            if n["IPAM"]["Config"] and n["IPAM"]["Config"][0].get("Gateway")
+        }
+    )
     for name, info in (("app", app), ("database", db)):
         for gateway in gateways:
             answers = {port: probe_from(info, gateway, port) for port in HOST_PORTS}
             reached = [str(port) for port, result in answers.items() if result == "open"]
             # A development computer often runs SSH without a firewall for containers.
-            record("PASS" if not reached else "REVIEW" if development else "FAIL", f"{name} cannot reach server ports {', '.join(map(str, HOST_PORTS))} on {gateway}", f"open: {', '.join(reached)}" if reached else "")
+            record(
+                "PASS" if not reached else "REVIEW" if development else "FAIL",
+                f"{name} cannot reach server ports {', '.join(map(str, HOST_PORTS))} on {gateway}",
+                f"open: {', '.join(reached)}" if reached else "",
+            )
         if not development:
             must_block(f"{name} cannot reach a cloud metadata service", probe_from(info, "169.254.169.254", 80))
         for host, port in lan:
             must_block(f"{name} cannot reach {host}:{port} on the home network", probe_from(info, host, port))
     must_block("database cannot reach the internet", probe_from(db, "1.1.1.1", 443))
-    record("INFO", "app to the internet over HTTPS", f"{probe_from(app, '1.1.1.1', 443)}. Only push notifications need this")
+    record(
+        "INFO",
+        "app to the internet over HTTPS",
+        f"{probe_from(app, '1.1.1.1', 443)}. Only push notifications need this",
+    )
     if not lan:
-        record("REVIEW", "home network isolation was not tested", "run again with --lan ADDRESS:PORT for a device that is on, such as the router's web page")
+        record(
+            "REVIEW",
+            "home network isolation was not tested",
+            "run again with --lan ADDRESS:PORT for a device that is on, such as the router's web page",
+        )
     for host, port in lan:
         # A device that is off would make the checks above pass for the wrong reason.
         try:
             socket.create_connection((host, port), 4).close()
         except OSError:
-            record("REVIEW", f"{host}:{port} does not answer this server either", "choose a device and port that are on, or the test proves nothing")
+            record(
+                "REVIEW",
+                f"{host}:{port} does not answer this server either",
+                "choose a device and port that are on, or the test proves nothing",
+            )
 
     must_block("an unrelated container cannot reach the database", probe_beside("bridge", image, db_address, 5432))
     for name, network in app_networks.items():
-        must_block(f"an unrelated container cannot reach the app on {name}", probe_beside("bridge", image, network["IPAddress"], 8080))
+        must_block(
+            f"an unrelated container cannot reach the app on {name}",
+            probe_beside("bridge", image, network["IPAddress"], 8080),
+        )
     for name in proxies:
         must_block(f"a container on {name} cannot reach the database", probe_beside(name, image, db_address, 5432))
-        must_open(f"a container on {name} reaches the app", probe_beside(name, image, app_networks[name]["IPAddress"], 8080))
+        must_open(
+            f"a container on {name} reaches the app", probe_beside(name, image, app_networks[name]["IPAddress"], 8080)
+        )
 
 
 def fetch(connection: http.client.HTTPConnection, path: str) -> tuple[int, dict[str, str], str]:
@@ -248,14 +382,18 @@ def check_public(host: str) -> None:
     try:
         status, headers, _ = fetch(http.client.HTTPConnection(host, 80, timeout=8), "/login")
         location = headers.get("location", "")
-        check("HTTP redirects to HTTPS", status in (301, 302, 307, 308) and location.startswith(f"https://{host}"), f"HTTP {status} {location}")
+        check(
+            "HTTP redirects to HTTPS",
+            status in (301, 302, 307, 308) and location.startswith(f"https://{host}"),
+            f"HTTP {status} {location}",
+        )
     except OSError:
         record("PASS", "HTTP is closed")
     context = ssl.create_default_context()
     try:
         with socket.create_connection((host, 443), 8) as raw, context.wrap_socket(raw, server_hostname=host) as secure:
-            expires = dt.datetime.fromtimestamp(ssl.cert_time_to_seconds(secure.getpeercert()["notAfter"]), dt.timezone.utc)
-            days = (expires - dt.datetime.now(dt.timezone.utc)).days
+            expires = dt.datetime.fromtimestamp(ssl.cert_time_to_seconds(secure.getpeercert()["notAfter"]), dt.UTC)
+            days = (expires - dt.datetime.now(dt.UTC)).days
             check("certificate is valid and not about to expire", days >= 7, f"{days} days left")
             record("INFO", "encryption", f"{secure.version()}, certificate has {days} days left")
     except ssl.SSLCertVerificationError as error:
@@ -279,13 +417,34 @@ def check_public(host: str) -> None:
     status, headers, body = get("/login")
     check("the address shows Household Hub", status == 200 and "Household Hub" in body, f"HTTP {status}")
     policy = headers.get("content-security-policy", "")
-    check("security headers arrive", "default-src 'none'" in policy and headers.get("x-content-type-options") == "nosniff" and headers.get("x-frame-options") == "DENY", policy or "Content-Security-Policy is missing")
-    check("browsers are told to use HTTPS only", "strict-transport-security" in headers, "missing, so the app may not know that visitors use HTTPS. Check TRUSTED_PROXY_IPS and X-Forwarded-Proto")
-    check("app server version is hidden", "x-powered-by" not in headers and "kestrel" not in headers.get("server", "").lower())
-    check("first-time setup is closed", get("/setup")[0] == 404, "create the first administrator before opening the site to the internet")
+    check(
+        "security headers arrive",
+        "default-src 'none'" in policy
+        and headers.get("x-content-type-options") == "nosniff"
+        and headers.get("x-frame-options") == "DENY",
+        policy or "Content-Security-Policy is missing",
+    )
+    check(
+        "browsers are told to use HTTPS only",
+        "strict-transport-security" in headers,
+        "missing, so the app may not know that visitors use HTTPS. Check TRUSTED_PROXY_IPS and X-Forwarded-Proto",
+    )
+    check(
+        "app server version is hidden",
+        "x-powered-by" not in headers and "kestrel" not in headers.get("server", "").lower(),
+    )
+    check(
+        "first-time setup is closed",
+        get("/setup")[0] == 404,
+        "create the first administrator before opening the site to the internet",
+    )
     for path in ("/dashboard", "/lists", "/pages", "/calendar", "/routines", "/account"):
         status, headers, _ = get(path)
-        check(f"{path} asks for sign-in", status in (302, 303) and headers.get("location", "").endswith("/login"), f"HTTP {status}")
+        check(
+            f"{path} asks for sign-in",
+            status in (302, 303) and headers.get("location", "").endswith("/login"),
+            f"HTTP {status}",
+        )
     check("administrator pages are hidden", get("/admin/accounts")[0] == 404)
     for port in CLOSED_PORTS:
         try:
@@ -308,11 +467,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     inside = commands.add_parser("deployment", help="check the running containers and their network, on the server")
-    inside.add_argument("--lan", type=target, action="append", default=[], metavar="ADDRESS:PORT", help="a home network device that is on, such as the router's web page. Repeat for more")
+    inside.add_argument(
+        "--lan",
+        type=target,
+        action="append",
+        default=[],
+        metavar="ADDRESS:PORT",
+        help="a home network device that is on, such as the router's web page. Repeat for more",
+    )
     outside = commands.add_parser("public", help="check the public address, from outside the home network")
     outside.add_argument("host", type=public_host, metavar="URL")
-    inside.add_argument("--development", action="store_true", help="for the development stack: allow its local port, skip the reverse proxy and metadata checks, "
-                        "and only report open server ports")
+    inside.add_argument(
+        "--development",
+        action="store_true",
+        help="for the development stack: allow its local port, skip the reverse proxy and metadata checks, "
+        "and only report open server ports",
+    )
     for command in (inside, outside):
         command.add_argument("--report", type=Path, help="also write the results to this Markdown file, as a record")
     args = parser.parse_args()
@@ -328,8 +498,11 @@ def main() -> int:
         now = dt.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
         rows = "\n".join(f"| {s} | {n.replace('|', '/')} | {d.replace('|', '/')} |" for s, n, d in results)
         args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(f"# Security check: {args.command}\n\n{now}. {summary}.\n\n"
-                               f"| Result | Check | Detail |\n|---|---|---|\n{rows}\n", encoding="utf-8")
+        args.report.write_text(
+            f"# Security check: {args.command}\n\n{now}. {summary}.\n\n"
+            f"| Result | Check | Detail |\n|---|---|---|\n{rows}\n",
+            encoding="utf-8",
+        )
         print(f"Report written to {args.report}")
     return 1 if totals["FAIL"] else 0
 

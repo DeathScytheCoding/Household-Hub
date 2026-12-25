@@ -22,7 +22,11 @@ public static class ReminderTiming
     /// <summary>The end time itself is not quiet. Quiet hours may run past midnight.</summary>
     public static bool IsQuiet(DateTimeOffset now, TimeOnly? start, TimeOnly? end, TimeZoneInfo zone)
     {
-        if (start is not { } from || end is not { } to) return false;
+        if (start is not { } from || end is not { } to)
+        {
+            return false;
+        }
+
         var time = TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
         return from < to ? time >= from && time < to : time >= from || time < to;
     }
@@ -37,16 +41,28 @@ public static class ReminderTiming
     public static bool TryTime(string value, out TimeOnly? time)
     {
         time = null;
-        if (value.Length == 0) return true;
-        if (!TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)) return false;
+        if (value.Length == 0)
+        {
+            return true;
+        }
+
+        if (!TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+        {
+            return false;
+        }
+
         time = parsed;
         return true;
     }
 
     public static string DescribeOffset(int minutes, bool timed) => minutes switch
     {
-        MinutesPerDay => "1 day before", 7 * MinutesPerDay => "1 week before",
-        _ when !timed => "on the day", 0 => "at the time", 60 => "1 hour before", _ => $"{minutes} minutes before"
+        MinutesPerDay => "1 day before",
+        7 * MinutesPerDay => "1 week before",
+        _ when !timed => "on the day",
+        0 => "at the time",
+        60 => "1 hour before",
+        _ => $"{minutes} minutes before"
     };
 
     /// <summary>A sentence for the item's page, such as "1 day before, at 9:00 AM".</summary>

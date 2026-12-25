@@ -12,7 +12,11 @@ public static class NotificationPages
         app.MapGet("/notifications", async (HttpContext ctx, AuthStore auth, ReminderStore store, WebPushSender sender, CancellationToken ct) =>
         {
             var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
-            if (session is null) return KnowledgePages.SignIn(ctx);
+            if (session is null)
+            {
+                return KnowledgePages.SignIn(ctx);
+            }
+
             var notice = ctx.Request.Query["test"].ToString() switch
             {
                 "sent" => "<p class='form-notice' role='status'>Test sent. It should appear on that device within a minute.</p>",
@@ -37,9 +41,21 @@ public static class NotificationPages
         app.MapPost("/notifications/settings", (HttpContext ctx, AuthStore auth, ReminderStore store, CancellationToken ct) =>
             ChangeAsync(ctx, auth, validCsrf, async (session, form) =>
             {
-                if (!ReminderTiming.TryTime(form["quietStart"].ToString(), out var start) || !ReminderTiming.TryTime(form["quietEnd"].ToString(), out var end)) return Results.BadRequest("Enter valid quiet hours.");
-                if (start.HasValue != end.HasValue) return Results.BadRequest("Enter both quiet hours, or clear both to turn them off.");
-                if (start is not null && start == end) return Results.BadRequest("Quiet hours must start and end at different times.");
+                if (!ReminderTiming.TryTime(form["quietStart"].ToString(), out var start) || !ReminderTiming.TryTime(form["quietEnd"].ToString(), out var end))
+                {
+                    return Results.BadRequest("Enter valid quiet hours.");
+                }
+
+                if (start.HasValue != end.HasValue)
+                {
+                    return Results.BadRequest("Enter both quiet hours, or clear both to turn them off.");
+                }
+
+                if (start is not null && start == end)
+                {
+                    return Results.BadRequest("Quiet hours must start and end at different times.");
+                }
+
                 await store.SaveSettingsAsync(session.UserId, new(form["tasks"] == "yes", form["calendar"] == "yes", form["routines"] == "yes", start, end), ct);
                 return Results.Redirect("/notifications");
             }, ct));
@@ -47,10 +63,22 @@ public static class NotificationPages
         app.MapPost("/notifications/devices", (HttpContext ctx, AuthStore auth, ReminderStore store, WebPushSender sender, CancellationToken ct) =>
             ChangeAsync(ctx, auth, validCsrf, async (session, form) =>
             {
-                if (sender.PublicKey is null) return Results.BadRequest("Push notifications are not set up on this server.");
+                if (sender.PublicKey is null)
+                {
+                    return Results.BadRequest("Push notifications are not set up on this server.");
+                }
+
                 var target = new PushTarget(form["endpoint"].ToString(), form["p256dh"].ToString(), form["auth"].ToString());
-                if (!WebPushSender.IsPushService(target.Endpoint)) return Results.BadRequest("This browser's push service is not supported.");
-                if (!WebPushSender.ValidKeys(target.PublicKey, target.AuthSecret)) return Results.BadRequest("This browser sent push keys that are not valid.");
+                if (!WebPushSender.IsPushService(target.Endpoint))
+                {
+                    return Results.BadRequest("This browser's push service is not supported.");
+                }
+
+                if (!WebPushSender.ValidKeys(target.PublicKey, target.AuthSecret))
+                {
+                    return Results.BadRequest("This browser sent push keys that are not valid.");
+                }
+
                 return await store.SaveDeviceAsync(session.UserId, DeviceName(ctx.Request.Headers.UserAgent.ToString()), target, ct)
                     ? Results.Redirect("/notifications") : Results.BadRequest($"You can turn on up to {ReminderStore.MaxDevices} devices. Remove one you no longer use first.");
             }, ct));
@@ -61,7 +89,11 @@ public static class NotificationPages
         app.MapPost("/notifications/devices/{id:guid}/test", (Guid id, HttpContext ctx, AuthStore auth, ReminderStore store, WebPushSender sender, CancellationToken ct) =>
             ChangeAsync(ctx, auth, validCsrf, async (session, _) =>
             {
-                if ((await store.DevicesAsync(session.UserId, ct)).All(d => d.Id != id)) return Results.NotFound();
+                if ((await store.DevicesAsync(session.UserId, ct)).All(d => d.Id != id))
+                {
+                    return Results.NotFound();
+                }
+
                 return Results.Redirect(await store.SendTestAsync(sender, session.UserId, id, DateTimeOffset.UtcNow, ct) is { Outcome: PushOutcome.Accepted } ? "/notifications?test=sent" : "/notifications?test=failed");
             }, ct));
     }
@@ -69,7 +101,11 @@ public static class NotificationPages
     private static async Task<IResult> ChangeAsync(HttpContext ctx, AuthStore auth, Func<IFormCollection, AuthSession, bool> validCsrf, Func<AuthSession, IFormCollection, Task<IResult>> change, CancellationToken ct)
     {
         var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
-        if (session is null) return KnowledgePages.SignIn(ctx);
+        if (session is null)
+        {
+            return KnowledgePages.SignIn(ctx);
+        }
+
         var form = await ctx.Request.ReadFormAsync(ct);
         return validCsrf(form, session) ? await change(session, form) : Results.BadRequest("Invalid request.");
     }
@@ -80,19 +116,33 @@ public static class NotificationPages
         var now = DateTimeOffset.UtcNow;
         var due = await store.UnreadAsync(session.UserId, now, ct);
         var upcoming = (await store.UpcomingAsync(session.UserId, now, now.AddDays(1), ct)).Take(5).ToList();
-        if (due.Count + upcoming.Count == 0) return "";
+        if (due.Count + upcoming.Count == 0)
+        {
+            return "";
+        }
+
         var body = "<section class='agenda reminders'><div class='agenda-head'><h2>Reminders</h2><a href='/notifications'>All reminders</a></div>";
         if (due.Count > 0)
+        {
             body += "<ul class='event-list'>" + string.Concat(due.Select(r => $"<li><div><a href='/notifications/{r.Id}/open'>{E(r.Title)}</a><p>{E(Describe(r, zone))}</p></div><form method='post' action='/notifications/{r.Id}/dismiss'>{Csrf(session)}<input type='hidden' name='returnTo' value='/dashboard'><button class='secondary' aria-label='Dismiss reminder for {E(r.Title)}'>Dismiss</button></form></li>")) + "</ul>";
+        }
+
         if (upcoming.Count > 0)
+        {
             body += "<h3>In the next 24 hours</h3><ul class='event-list'>" + string.Concat(upcoming.Select(r => $"<li><span class='event-time'>{E(Moment(r.RemindAt, zone, now))}</span><div><a href='{E(r.Url)}'>{E(r.Title)}</a><p>{E(Describe(r, zone))}</p></div></li>")) + "</ul>";
+        }
+
         return body + "</section>";
     }
 
     private static string Recent(AuthSession session, IReadOnlyList<Reminder> reminders, TimeZoneInfo zone)
     {
         var body = "<section class='agenda reminders'><h2>Recent reminders</h2>";
-        if (reminders.Count == 0) return body + "<p>No reminders yet. Turn one on when you add or edit a task, a calendar event, or a routine.</p></section>";
+        if (reminders.Count == 0)
+        {
+            return body + "<p>No reminders yet. Turn one on when you add or edit a task, a calendar event, or a routine.</p></section>";
+        }
+
         return body + "<ul class='event-list'>" + string.Concat(reminders.Select(r => $"<li{(r.Read ? " class='read'" : "")}><span class='event-time'>{E(Moment(r.RemindAt, zone, DateTimeOffset.UtcNow))}</span><div><a href='/notifications/{r.Id}/open'>{E(r.Title)}</a><p>{E(Describe(r, zone))}</p></div>{(r.Read ? "" : $"<form method='post' action='/notifications/{r.Id}/dismiss'>{Csrf(session)}<button class='secondary' aria-label='Dismiss reminder for {E(r.Title)}'>Dismiss</button></form>")}</li>")) + $"</ul><p class='field-hint'>Reminders are kept for {ReminderStore.Kept.Days} days.</p></section>";
     }
 
@@ -103,7 +153,10 @@ public static class NotificationPages
             ? "<p>Push notifications are not set up on this server, so reminders appear only in the app. The README explains how to turn them on.</p>"
             : $"<p id='push-state' role='status'>Checking this device…</p><form id='push-enable' method='post' action='/notifications/devices' data-key='{E(publicKey)}' hidden>{Csrf(session)}<input type='hidden' name='endpoint'><input type='hidden' name='p256dh'><input type='hidden' name='auth'><button>Turn on for this device</button></form><noscript><p>Turning on notifications needs JavaScript.</p></noscript>";
         if (devices.Count > 0)
+        {
             body += "<ul class='event-list'>" + string.Concat(devices.Select(d => $"<li data-device='{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(d.Endpoint)))}'><div><strong>{E(d.Name)}</strong> <span class='today-label' data-current hidden>This device</span><p>{E(DeviceStatus(d, zone))}</p></div>{(publicKey is null || d.Status == "expired" ? "" : $"<form method='post' action='/notifications/devices/{d.Id}/test'>{Csrf(session)}<button class='secondary' aria-label='Send a test to {E(d.Name)}'>Send a test</button></form>")}<form method='post' action='/notifications/devices/{d.Id}/remove' data-remove>{Csrf(session)}<button class='secondary' aria-label='Remove {E(d.Name)}'>Remove</button></form></li>")) + "</ul>";
+        }
+
         return body + "<p class='field-hint'>Notifications say only what kind of reminder is due, because anyone can read a lock screen.</p></section>";
     }
 
@@ -134,7 +187,11 @@ public static class NotificationPages
 
     private static string Describe(Reminder r, TimeZoneInfo zone)
     {
-        if (r.Kind == "routine") return "Routine";
+        if (r.Kind == "routine")
+        {
+            return "Routine";
+        }
+
         var kind = r.Kind == "task" ? "Task due" : "Event on";
         return $"{kind} {(r.ItemAt is { } at ? TimeZoneInfo.ConvertTime(at, zone).ToString("ddd, MMM d, h:mm tt", CultureInfo.InvariantCulture) : r.ItemDate.ToString("ddd, MMM d", CultureInfo.InvariantCulture))}";
     }

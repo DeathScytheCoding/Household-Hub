@@ -10,9 +10,9 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import db_backup
@@ -20,13 +20,24 @@ from scripts import db_backup
 PROJECT = "household-hub-drill"
 # Every Docker name the drill uses comes from these, so it cannot reach the real project's containers or volumes.
 SETTINGS = {
-    "COMPOSE_PROJECT_NAME": PROJECT, "PROXY_NETWORK": f"{PROJECT}-proxy", "PROXY_NETWORK_EXTERNAL": "false",
+    "COMPOSE_PROJECT_NAME": PROJECT,
+    "PROXY_NETWORK": f"{PROJECT}-proxy",
+    "PROXY_NETWORK_EXTERNAL": "false",
     # The app needs a trusted proxy to start. This address is reserved for documentation, so nothing can use it.
-    "REQUIRE_TRUSTED_PROXY": "true", "TRUSTED_PROXY_IPS": "192.0.2.1", "TRUSTED_PROXY_CIDRS": "", "ALLOW_INSECURE_HTTP": "false",
+    "REQUIRE_TRUSTED_PROXY": "true",
+    "TRUSTED_PROXY_IPS": "192.0.2.1",
+    "TRUSTED_PROXY_CIDRS": "",
+    "ALLOW_INSECURE_HTTP": "false",
 }
 COUNTS = {
-    "accounts": "users", "task lists": "task_lists", "tasks": "tasks", "pages": "knowledge_pages",
-    "page files": "page_files", "calendar events": "calendar_events", "routines": "routines", "activity entries": "audit_events",
+    "accounts": "users",
+    "task lists": "task_lists",
+    "tasks": "tasks",
+    "pages": "knowledge_pages",
+    "page files": "page_files",
+    "calendar events": "calendar_events",
+    "routines": "routines",
+    "activity entries": "audit_events",
 }
 
 
@@ -38,7 +49,21 @@ def compose(*command: str, capture: bool = False) -> str:
 
 def query(sql: str, role: str = "householdhub_app") -> str:
     """Run SQL in the temporary database and return the result as text."""
-    return compose("exec", "-T", "db", "psql", "-U", role, "-d", db_backup.DATABASE, "-v", "ON_ERROR_STOP=1", "-Atc", sql, capture=True)
+    return compose(
+        "exec",
+        "-T",
+        "db",
+        "psql",
+        "-U",
+        role,
+        "-d",
+        db_backup.DATABASE,
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-Atc",
+        sql,
+        capture=True,
+    )
 
 
 def drill(archive: Path, identity: Path) -> list[str]:
@@ -53,11 +78,19 @@ def drill(archive: Path, identity: Path) -> list[str]:
     """
     os.environ.update(SETTINGS)
     db_backup.COMPOSE += ["-f", str(db_backup.ROOT / "compose.drill.yaml")]
-    existing = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}"], check=True, capture_output=True, text=True).stdout.split()
+    existing = subprocess.run(
+        ["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
     if existing:
         raise SystemExit(f"An earlier drill is still here. Remove it with: docker compose -p {PROJECT} down -v")
     # Reuse the installed app image when there is one. Otherwise Compose builds it from this checkout.
-    if subprocess.run(["docker", "image", "inspect", "household-hub-app"], capture_output=True, check=False).returncode == 0:
+    if (
+        subprocess.run(["docker", "image", "inspect", "household-hub-app"], capture_output=True, check=False).returncode
+        == 0
+    ):
         subprocess.run(["docker", "tag", "household-hub-app", f"{PROJECT}-app"], check=True)
     problems = []
     try:
@@ -75,8 +108,19 @@ def drill(archive: Path, identity: Path) -> list[str]:
         if query("SELECT has_schema_privilege('householdhub_app','householdhub','CREATE')") != "f":
             problems.append("the app's database account has more rights than it should")
         # Every file named in the database must be there with the size recorded for it.
-        wanted = dict(row.split("|") for row in query("SELECT replace(id::text,'-',''),size FROM householdhub.page_files").splitlines())
-        listing = compose("exec", "-T", "app", "sh", "-c", f"find {db_backup.PAGE_FILES} -maxdepth 1 -type f -exec stat -c '%n %s' {{}} +", capture=True)
+        wanted = dict(
+            row.split("|")
+            for row in query("SELECT replace(id::text,'-',''),size FROM householdhub.page_files").splitlines()
+        )
+        listing = compose(
+            "exec",
+            "-T",
+            "app",
+            "sh",
+            "-c",
+            f"find {db_backup.PAGE_FILES} -maxdepth 1 -type f -exec stat -c '%n %s' {{}} +",
+            capture=True,
+        )
         stored = dict(line.rsplit("/", 1)[1].split(" ") for line in listing.splitlines())
         bad = [name for name, size in wanted.items() if stored.get(name) != size]
         if bad:

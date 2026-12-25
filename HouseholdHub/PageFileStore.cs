@@ -21,7 +21,11 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
 
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(connectionString)) throw new InvalidOperationException("Database is not configured.");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException("Database is not configured.");
+        }
+
         var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         return connection;
@@ -31,7 +35,11 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
     private static NpgsqlCommand Command(NpgsqlConnection c, string sql, NpgsqlTransaction? tx, params (string Name, object Value)[] parameters)
     {
         var command = new NpgsqlCommand(sql, c, tx);
-        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value);
+        }
+
         return command;
     }
 
@@ -43,7 +51,11 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
         await using var q = Command(c, $"SELECT f.id,f.name,f.content_type,f.size,f.created_at FROM householdhub.page_files f JOIN householdhub.knowledge_pages p ON p.id=f.page_id WHERE p.id=@page AND {KnowledgeStore.VisiblePage} ORDER BY f.created_at,f.id", null, ("page", page), ("user", s.UserId));
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<PageFile>();
-        while (await r.ReadAsync(ct)) rows.Add(Read(r));
+        while (await r.ReadAsync(ct))
+        {
+            rows.Add(Read(r));
+        }
+
         return rows;
     }
 
@@ -71,9 +83,17 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
             await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 var headerLength = await content.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, ct);
-                if (headerLength == 0) return PageFileResult.Empty;
+                if (headerLength == 0)
+                {
+                    return PageFileResult.Empty;
+                }
+
                 contentType = PageFileType.Detect(header.AsSpan(0, headerLength));
-                if (contentType is null) return PageFileResult.UnsupportedType;
+                if (contentType is null)
+                {
+                    return PageFileResult.UnsupportedType;
+                }
+
                 await output.WriteAsync(header.AsMemory(0, headerLength), ct);
                 size = headerLength;
                 var buffer = new byte[81920];
@@ -81,7 +101,11 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
                 while ((read = await content.ReadAsync(buffer, ct)) > 0)
                 {
                     size += read;
-                    if (size > MaxFile) return PageFileResult.TooLarge;
+                    if (size > MaxFile)
+                    {
+                        return PageFileResult.TooLarge;
+                    }
+
                     await output.WriteAsync(buffer.AsMemory(0, read), ct);
                 }
                 output.Flush(flushToDisk: true);
@@ -92,21 +116,44 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
                 // Photos can hold the place they were taken, which anyone who opens the page could read.
                 await using var input = new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.None, 81920);
                 await using var output = new FileStream(cleaned, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920);
-                if (!ImageMetadata.TryRemove(contentType, input, output)) return PageFileResult.Damaged;
+                if (!ImageMetadata.TryRemove(contentType, input, output))
+                {
+                    return PageFileResult.Damaged;
+                }
+
                 output.Flush(flushToDisk: true);
                 size = output.Length;
-                if (size > MaxFile) return PageFileResult.TooLarge;
+                if (size > MaxFile)
+                {
+                    return PageFileResult.TooLarge;
+                }
+
                 ready = cleaned;
             }
             await using var c = await OpenAsync(ct);
             await using var tx = await c.BeginTransactionAsync(ct);
             // One upload at a time is counted, so two cannot both take the last of the space.
-            await using (var gate = Command(c, "SELECT pg_advisory_xact_lock(@lock)", tx, ("lock", QuotaLock))) await gate.ExecuteNonQueryAsync(ct);
+            await using (var gate = Command(c, "SELECT pg_advisory_xact_lock(@lock)", tx, ("lock", QuotaLock)))
+            {
+                await gate.ExecuteNonQueryAsync(ct);
+            }
+
             await using (var total = Command(c, "SELECT coalesce(sum(size),0)::bigint FROM householdhub.page_files", tx))
-                if ((long)(await total.ExecuteScalarAsync(ct))! + size > MaxTotal) return PageFileResult.StorageFull;
+            {
+                if ((long)(await total.ExecuteScalarAsync(ct))! + size > MaxTotal)
+                {
+                    return PageFileResult.StorageFull;
+                }
+            }
+
             await using (var insert = Command(c, $"INSERT INTO householdhub.page_files(id,page_id,name,content_type,size,uploaded_by) SELECT @id,p.id,@name,@type,@size,@user FROM householdhub.knowledge_pages p WHERE p.id=@page AND {KnowledgeStore.VisiblePage}", tx,
                 ("id", id), ("page", page), ("name", PageFileType.CleanName(name, contentType)), ("type", contentType), ("size", size), ("user", s.UserId)))
-                if (await insert.ExecuteNonQueryAsync(ct) != 1) return PageFileResult.NotFound;
+            {
+                if (await insert.ExecuteNonQueryAsync(ct) != 1)
+                {
+                    return PageFileResult.NotFound;
+                }
+            }
             // The row becomes visible only after its file is in place.
             File.Move(ready, final);
             await tx.CommitAsync(CancellationToken.None);
@@ -117,7 +164,10 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
         {
             File.Delete(temporary);
             File.Delete(cleaned);
-            if (!committed) File.Delete(final);
+            if (!committed)
+            {
+                File.Delete(final);
+            }
         }
     }
 
@@ -137,21 +187,42 @@ public sealed class PageFileStore(string? connectionString, string folder, ILogg
             await using var tx = await c.BeginTransactionAsync(ct);
             // During a backup, leave files queued so the copy still has every file the database copy names.
             await using (var gate = Command(c, "SELECT pg_try_advisory_xact_lock_shared(@lock)", tx, ("lock", CleanupLock)))
-                if (await gate.ExecuteScalarAsync(ct) is not true) return;
+            {
+                if (await gate.ExecuteScalarAsync(ct) is not true)
+                {
+                    return;
+                }
+            }
+
             var ids = new List<Guid>();
             await using (var q = Command(c, "SELECT id FROM householdhub.page_file_deletions", tx))
             await using (var r = await q.ExecuteReaderAsync(ct))
-                while (await r.ReadAsync(ct)) ids.Add(r.GetGuid(0));
+            {
+                while (await r.ReadAsync(ct))
+                {
+                    ids.Add(r.GetGuid(0));
+                }
+            }
+
             foreach (var id in ids)
             {
-                if (Directory.Exists(folder)) File.Delete(PathFor(id));
+                if (Directory.Exists(folder))
+                {
+                    File.Delete(PathFor(id));
+                }
+
                 await using var done = Command(c, "DELETE FROM householdhub.page_file_deletions WHERE id=@id", tx, ("id", id));
                 await done.ExecuteNonQueryAsync(ct);
             }
             await tx.CommitAsync(ct);
             // An upload cut off by a restart leaves a partial file behind.
             if (Directory.Exists(Incoming))
-                foreach (var partial in Directory.EnumerateFiles(Incoming).Where(path => File.GetLastWriteTimeUtc(path) < DateTime.UtcNow.AddDays(-1))) File.Delete(partial);
+            {
+                foreach (var partial in Directory.EnumerateFiles(Incoming).Where(path => File.GetLastWriteTimeUtc(path) < DateTime.UtcNow.AddDays(-1)))
+                {
+                    File.Delete(partial);
+                }
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) { logger.LogError(ex, "Deleting removed page files failed. It will be retried."); }

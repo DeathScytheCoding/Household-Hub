@@ -8,7 +8,7 @@ export PGPASSWORD DB_APP_PASSWORD
 export PGHOST=db PGUSER=householdhub PGDATABASE=householdhub PGOPTIONS='-c client_min_messages=warning'
 
 run() {
-    psql --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --file="$1" > /dev/null
+    psql --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --file="$1" >/dev/null
 }
 
 run /usr/local/share/household-hub/runtime-role.sql

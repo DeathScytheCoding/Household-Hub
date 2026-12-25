@@ -20,7 +20,11 @@ public static class RequestGuards
 
     public static void ApplySecurityHeaders(HttpContext context)
     {
-        if (context.Items["CspNonce"] is not string nonce) context.Items["CspNonce"] = nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        if (context.Items["CspNonce"] is not string nonce)
+        {
+            context.Items["CspNonce"] = nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        }
+
         var headers = context.Response.Headers;
         headers["X-Content-Type-Options"] = "nosniff";
         headers["X-Frame-Options"] = "DENY";
@@ -31,7 +35,10 @@ public static class RequestGuards
         headers["Cross-Origin-Opener-Policy"] = "same-origin";
         headers["Cross-Origin-Resource-Policy"] = "same-origin";
         // Subdomains are left out because other household services may share the parent domain.
-        if (context.Request.IsHttps) headers["Strict-Transport-Security"] = "max-age=2592000";
+        if (context.Request.IsHttps)
+        {
+            headers["Strict-Transport-Security"] = "max-age=2592000";
+        }
     }
 
     /// <summary>Gives failures a plain page. Details of unexpected errors go only to the server log.</summary>
@@ -56,10 +63,18 @@ public static class RequestGuards
                 }
             }
             var response = context.Response;
-            if (response.HasStarted || response.StatusCode < 400 || response.ContentType is not null || response.ContentLength is not null) return;
+            if (response.HasStarted || response.StatusCode < 400 || response.ContentType is not null || response.ContentLength is not null)
+            {
+                return;
+            }
+
             var (title, message) = Describe(response.StatusCode);
             var body = $"<p>{WebUtility.HtmlEncode(context.Items[ErrorMessage] as string ?? message)}</p>";
-            if (reference is not null) body += $"<p>Reference for the server log: <code>{WebUtility.HtmlEncode(reference)}</code></p>";
+            if (reference is not null)
+            {
+                body += $"<p>Reference for the server log: <code>{WebUtility.HtmlEncode(reference)}</code></p>";
+            }
+
             await html(context, title, body + "<p><a href='/'>Go to Household Hub</a></p>", response.StatusCode).ExecuteAsync(context);
         });
     }
@@ -68,7 +83,11 @@ public static class RequestGuards
     public static async ValueTask<object?> KeepErrorMessage(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
     {
         var result = await next(invocation);
-        if (result is not BadRequest<string> { Value: { } message }) return result;
+        if (result is not BadRequest<string> { Value: { } message })
+        {
+            return result;
+        }
+
         invocation.HttpContext.Items[ErrorMessage] = message;
         return Results.StatusCode(StatusCodes.Status400BadRequest);
     }
@@ -127,9 +146,21 @@ public static class RequestGuards
     /// <summary>One IPv6 connection usually controls a whole /64, so its addresses share a limit.</summary>
     public static string ClientKey(IPAddress? address)
     {
-        if (address is null) return "unknown";
-        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-        if (address.AddressFamily != AddressFamily.InterNetworkV6) return address.ToString();
+        if (address is null)
+        {
+            return "unknown";
+        }
+
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        if (address.AddressFamily != AddressFamily.InterNetworkV6)
+        {
+            return address.ToString();
+        }
+
         var bytes = address.GetAddressBytes();
         Array.Clear(bytes, 8, 8);
         return new IPAddress(bytes) + "/64";

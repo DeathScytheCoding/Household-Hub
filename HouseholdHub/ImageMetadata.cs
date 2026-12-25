@@ -37,20 +37,40 @@ public static class ImageMetadata
         {
             var marker = NextJpegMarker(input, inScan ? output : null);
             // Browsers show a picture whose end is missing, so keep one that has at least started.
-            if (marker < 0 && sawScan) return;
-            if (marker is < 0 or 0xD8) throw new InvalidDataException();
+            if (marker < 0 && sawScan)
+            {
+                return;
+            }
+
+            if (marker is < 0 or 0xD8)
+            {
+                throw new InvalidDataException();
+            }
+
             if (marker == 0xD9)
             {
-                if (!sawScan) throw new InvalidDataException();
+                if (!sawScan)
+                {
+                    throw new InvalidDataException();
+                }
+
                 output.Write([0xFF, 0xD9]);
                 // Phones can put more pictures or a video after the end, each with its own location.
                 return;
             }
             inScan = false;
-            if (marker == 0x01) continue;
+            if (marker == 0x01)
+            {
+                continue;
+            }
+
             var size = Read(input, 2);
             var length = BinaryPrimitives.ReadUInt16BigEndian(size) - 2;
-            if (length < 0) throw new InvalidDataException();
+            if (length < 0)
+            {
+                throw new InvalidDataException();
+            }
+
             var data = Read(input, length);
             if (marker == 0xE1 && !sawOrientation && data.AsSpan().StartsWith("Exif\0\0"u8) && Orientation(data) is > 1 and var orientation)
             {
@@ -63,11 +83,18 @@ public static class ImageMetadata
                 || (marker == 0xE0 && data.AsSpan().StartsWith("JFIF\0"u8))
                 || (marker == 0xE2 && data.AsSpan().StartsWith("ICC_PROFILE\0"u8))
                 || (marker == 0xEE && data.AsSpan().StartsWith("Adobe"u8));
-            if (!keep) continue;
+            if (!keep)
+            {
+                continue;
+            }
+
             output.Write([0xFF, (byte)marker]);
             output.Write(size);
             output.Write(data);
-            if (marker == 0xDA) inScan = sawScan = true;
+            if (marker == 0xDA)
+            {
+                inScan = sawScan = true;
+            }
         }
     }
 
@@ -77,12 +104,27 @@ public static class ImageMetadata
         while (true)
         {
             var value = input.ReadByte();
-            if (value < 0) return -1;
+            if (value < 0)
+            {
+                return -1;
+            }
+
             if (value != 0xFF) { scan?.WriteByte((byte)value); continue; }
-            do value = input.ReadByte(); while (value == 0xFF);
-            if (value < 0) return -1;
+            do
+            {
+                value = input.ReadByte();
+            }
+            while (value == 0xFF);
+            if (value < 0)
+            {
+                return -1;
+            }
             // An escaped 0xFF or a restart marker belongs to the picture data.
-            if (value is not (0x00 or (>= 0xD0 and <= 0xD7))) return value;
+            if (value is not (0x00 or (>= 0xD0 and <= 0xD7)))
+            {
+                return value;
+            }
+
             scan?.Write([0xFF, (byte)value]);
         }
     }
@@ -100,12 +142,19 @@ public static class ImageMetadata
             {
                 output.Write(header);
                 Copy(input, output, length + 4L);
-                if (type == "IEND") return;
+                if (type == "IEND")
+                {
+                    return;
+                }
             }
             else if (type == "eXIf" && !sawOrientation)
             {
                 var orientation = ReadExif(input, length, 4);
-                if (orientation == 1) continue;
+                if (orientation == 1)
+                {
+                    continue;
+                }
+
                 byte[] chunk = [.. "eXIf"u8, .. OrientationOnly(orientation)];
                 var number = new byte[4];
                 BinaryPrimitives.WriteInt32BigEndian(number, chunk.Length - 4);
@@ -115,7 +164,10 @@ public static class ImageMetadata
                 output.Write(number);
                 sawOrientation = true;
             }
-            else Skip(input, length + 4L);
+            else
+            {
+                Skip(input, length + 4L);
+            }
         }
     }
 
@@ -133,8 +185,14 @@ public static class ImageMetadata
             var length = (long)BinaryPrimitives.ReadUInt32LittleEndian(chunk.AsSpan(4));
             // Chunks are padded to an even length, but some writers leave the last padding out.
             var padding = length % 2 == 1 && input.Position + length < input.Length ? 1 : 0;
-            if (type == "EXIF" && orientation == 1) orientation = ReadExif(input, length, padding);
-            else if (!WebpChunks.Contains(type)) Skip(input, length + padding);
+            if (type == "EXIF" && orientation == 1)
+            {
+                orientation = ReadExif(input, length, padding);
+            }
+            else if (!WebpChunks.Contains(type))
+            {
+                Skip(input, length + padding);
+            }
             else
             {
                 output.Write(chunk);
@@ -145,15 +203,30 @@ public static class ImageMetadata
                     output.WriteByte(flags);
                     Copy(input, output, length - 1);
                 }
-                else Copy(input, output, length);
-                if (length % 2 == 1) output.WriteByte(0);
+                else
+                {
+                    Copy(input, output, length);
+                }
+
+                if (length % 2 == 1)
+                {
+                    output.WriteByte(0);
+                }
+
                 Skip(input, padding);
                 sawPicture |= type is "VP8 " or "VP8L" or "ANMF";
             }
         }
-        if (!sawPicture) throw new InvalidDataException();
+        if (!sawPicture)
+        {
+            throw new InvalidDataException();
+        }
         // Only the extended format can hold an orientation.
-        if (flagsAt < 0) orientation = 1;
+        if (flagsAt < 0)
+        {
+            orientation = 1;
+        }
+
         if (orientation > 1)
         {
             var exif = OrientationOnly(orientation);
@@ -207,12 +280,19 @@ public static class ImageMetadata
                     if (keep) { output.Write([0x21, label, length[0]]); output.Write(application); }
                     GifBlocks(input, keep ? output : null);
                 }
-                else GifBlocks(input, null);
+                else
+                {
+                    GifBlocks(input, null);
+                }
             }
             else
             {
                 // Browsers stop at the end mark, at the end of the file, or at anything unknown.
-                if (!sawPicture) throw new InvalidDataException();
+                if (!sawPicture)
+                {
+                    throw new InvalidDataException();
+                }
+
                 output.WriteByte(0x3B);
                 return;
             }
@@ -227,8 +307,19 @@ public static class ImageMetadata
         {
             var length = Read(input, 1);
             output?.Write(length);
-            if (length[0] == 0) return;
-            if (output is null) Skip(input, length[0]); else Copy(input, output, length[0]);
+            if (length[0] == 0)
+            {
+                return;
+            }
+
+            if (output is null)
+            {
+                Skip(input, length[0]);
+            }
+            else
+            {
+                Copy(input, output, length[0]);
+            }
         }
     }
 
@@ -243,18 +334,38 @@ public static class ImageMetadata
     /// <summary>Returns 1 (upright) to 8, or 1 when the orientation is missing or unreadable.</summary>
     private static int Orientation(ReadOnlySpan<byte> exif)
     {
-        if (exif.StartsWith("Exif\0\0"u8)) exif = exif[6..];
-        if (exif.Length < 8) return 1;
+        if (exif.StartsWith("Exif\0\0"u8))
+        {
+            exif = exif[6..];
+        }
+
+        if (exif.Length < 8)
+        {
+            return 1;
+        }
+
         var little = exif.StartsWith("II*\0"u8);
-        if (!little && !exif.StartsWith("MM\0*"u8)) return 1;
+        if (!little && !exif.StartsWith("MM\0*"u8))
+        {
+            return 1;
+        }
+
         var directory = Number32(exif[4..], little);
-        if (directory > exif.Length - 2) return 1;
+        if (directory > exif.Length - 2)
+        {
+            return 1;
+        }
+
         var entries = exif[(int)directory..];
         var count = Number16(entries, little);
         entries = entries[2..];
         for (var i = 0; i < count && entries.Length >= 12; i++, entries = entries[12..])
         {
-            if (Number16(entries, little) != ExifOrientation) continue;
+            if (Number16(entries, little) != ExifOrientation)
+            {
+                continue;
+            }
+
             var value = Number16(entries[8..], little);
             return Number16(entries[2..], little) == 3 && value is >= 1 and <= 8 ? value : 1;
         }
@@ -274,7 +385,10 @@ public static class ImageMetadata
         foreach (var value in data)
         {
             crc ^= value;
-            for (var bit = 0; bit < 8; bit++) crc = (crc & 1) == 0 ? crc >> 1 : (crc >> 1) ^ 0xEDB88320;
+            for (var bit = 0; bit < 8; bit++)
+            {
+                crc = (crc & 1) == 0 ? crc >> 1 : (crc >> 1) ^ 0xEDB88320;
+            }
         }
         return ~crc;
     }
@@ -290,11 +404,19 @@ public static class ImageMetadata
 
     private static void Copy(Stream input, Stream output, long length)
     {
-        if (length < 0) throw new InvalidDataException();
+        if (length < 0)
+        {
+            throw new InvalidDataException();
+        }
+
         var buffer = new byte[(int)Math.Min(length, 81920)];
         for (; length > 0; length -= buffer.Length)
         {
-            if (length < buffer.Length) buffer = new byte[(int)length];
+            if (length < buffer.Length)
+            {
+                buffer = new byte[(int)length];
+            }
+
             input.ReadExactly(buffer);
             output.Write(buffer);
         }
@@ -302,7 +424,11 @@ public static class ImageMetadata
 
     private static void Skip(Stream input, long length)
     {
-        if (length > input.Length - input.Position) throw new EndOfStreamException();
+        if (length > input.Length - input.Position)
+        {
+            throw new EndOfStreamException();
+        }
+
         input.Seek(length, SeekOrigin.Current);
     }
 }

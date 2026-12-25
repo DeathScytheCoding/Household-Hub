@@ -24,6 +24,9 @@ public static class RoutineChecks
 
     private static void Require(bool condition, string check)
     {
-        if (!condition) throw new InvalidOperationException($"Routine check failed: {check}.");
+        if (!condition)
+        {
+            throw new InvalidOperationException($"Routine check failed: {check}.");
+        }
     }
 }
