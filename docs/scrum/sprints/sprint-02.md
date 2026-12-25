@@ -2,11 +2,11 @@
 
 | Field | Value |
 | --- | --- |
-| Status | In progress |
+| Status | Ready to merge |
 | Branch | `sprint/02-image-publishing`, cut from `main` at `873b346` |
 | Planned | 2026-12-25 |
 | Approved | 2026-12-25, asked for directly by the user (D-014, D-016), changed the same day (D-017, then D-019) |
-| Review passed | not yet |
+| Review passed | 2026-12-25 |
 | Version | no release |
 | Points | planned 2, changed to 3 (capacity 20); completed: 3 |
 | Sprint goal | Development builds become `nightly` images, and `latest` changes only when the user approves the merge into `main` |
@@ -38,7 +38,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
 | B-016 | Image publishing on request | ci | 2 | `ci/image-publishing-on-request` | actionlint and the workflow's conditions, read for each trigger; replaced by B-017 before the merge |
-| B-017 | Nightly and stable image trains | ci | 3 | `ci/nightly-and-stable-image-trains` | actionlint; the conditions read for each trigger; a `latest` and a `nightly` stack run side by side with separate volumes, passwords and databases. The first runs on `develop` and `main` are left |
+| B-017 | Nightly and stable image trains | ci | 3 | `ci/nightly-and-stable-image-trains`, `ci/nightly-from-sprint-branch` | actionlint; the conditions read for each trigger; a `latest` and a `nightly` stack run side by side with separate volumes, passwords and databases. The first runs on the sprint branch and `main` are left |
 
 ## Acceptance criteria
 
@@ -53,9 +53,9 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 - [ ] A push to a sprint branch publishes both images as `nightly`, after every check passes, and never changes `latest`
 - [ ] `latest` changes only after a push to `main`
-- [ ] Pull requests, the weekly run and pushes that change only documents publish nothing
+- [x] Pull requests, the weekly run and pushes that change only documents publish nothing
 - [x] A nightly stack runs beside the normal one with its own data, and the Portainer guide explains how
-- [ ] The project notes describe what each branch publishes
+- [x] The project notes describe what each branch publishes
 
 ## Risks and dependencies
 
@@ -88,6 +88,7 @@ One row per working session. Keep entries short and factual.
 | 2026-12-25 | Sprint planned and started | B-016 | none | High |
 | 2026-12-25 | B-016 built and reviewed | CI, then the user's approval to merge | Approval of the merge | High |
 | 2026-12-25 | The user changed the plan (D-017); B-017 built in its place and reviewed | CI, then the user's approval to merge into `develop` | Approval of the merge | High |
+| 2026-12-25 | The user dropped `develop` (D-019); B-017 changed to match and reviewed | CI and the first nightly, then the user's approval to merge into `main` | Approval of the merge | High |
 
 ## Review
 
@@ -96,7 +97,7 @@ One row per working session. Keep entries short and factual.
 
 | Check | Result | Notes |
 | --- | --- | --- |
-| Acceptance criteria, every item | Pass, two left | B-017: publishing can run only after the merge into `develop`, and after a release |
+| Acceptance criteria, every item | Pass, two left | B-017: `nightly` is checked in the run on this branch, and `latest` after the merge |
 | Test suite | Left to CI | No app, script or container file changed. The 11 Python tests passed; the rest runs on the pull request. The two stacks were started from locally built stand-in images |
 | Formatter | Pass, PowerShell left to CI | PSScriptAnalyzer could not be installed here; no PowerShell file changed |
 | Linter | Pass, PowerShell left to CI | `python scripts/code_style.py check`, and actionlint for the workflow |
@@ -113,7 +114,7 @@ One row per working session. Keep entries short and factual.
 
 ### Left for the user to verify
 
-- none; the agent checks B-017 in the run on `develop` after the merge, and at the first release
+- none; the agent checks B-017 in the run on the sprint branch, and in the run on `main` after the merge
 
 ### Carried over
 

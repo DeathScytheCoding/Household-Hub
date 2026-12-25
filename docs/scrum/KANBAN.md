@@ -45,7 +45,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-017 | Nightly and stable image trains | Reworked after D-019 |
+| — | Nothing here | |
 
 ## Blocked / needs decision
 
@@ -62,6 +62,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 
 | ID | Backlog item | Verification needed |
 | --- | --- | --- |
+| B-017 | Nightly and stable image trains | The run on the sprint branch publishes `nightly` and leaves `latest` alone; the run on `main` after the merge publishes `latest` |
 | SEC-01 | Hardened base deployment | **In progress** — repository controls and CI checks are implemented; off-host recovery exercise is deferred until after MVP |
 | SEC-02 | Target-host network checks | **In progress** — proxy, firewall, and egress checks reported verified; `scripts/security_check.py` now runs the network-isolation matrix and the public checks; running it on the real host is left |
 | SEC-03 | Off-host backup and restore exercise | **Ready for the operator** — off-site copy with checks and retention, restore drill, and key handling are scripted and tested in CI; setting them up and restoring a real off-site backup is left, after MVP at operator direction |
