@@ -37,7 +37,6 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-003 | Formatter and linter setup | 01 |
 | B-004 | Code formatting | 01 |
 | B-005 | README layout | 01 |
 | B-006 | Changelog | 01 |
@@ -48,7 +47,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-002 | Project documents | Sprint 01 |
+| B-003 | Formatter and linter setup | Sprint 01 |
 
 ## Blocked / needs decision
 
@@ -70,6 +69,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | SEC-02 | Target-host network checks | **In progress** — proxy, firewall, and egress checks reported verified; `scripts/security_check.py` now runs the network-isolation matrix and the public checks; running it on the real host is left |
 | SEC-03 | Off-host backup and restore exercise | **Ready for the operator** — off-site copy with checks and retention, restore drill, and key handling are scripted and tested in CI; setting them up and restoring a real off-site backup is left, after MVP at operator direction |
 | P1-10 | Notification platform support | **In progress** — push, per-member preferences, quiet hours, retries, and cleanup are implemented; the iPhone and Android device tests remain. See the [sprint record](../archive/sprints/reminders-and-notifications.md) |
+| B-002 | Project documents | Sprint 01: waiting for the sprint review |
 
 ## Done
 
