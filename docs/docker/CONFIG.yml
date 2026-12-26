@@ -1,0 +1,20 @@
+# Registry publishing for Household Hub. No secrets belong here.
+schema_version: 1
+stable_branch: main
+development_branch: development
+registry: ghcr.io
+image:
+    - ghcr.io/deathscythecoding/household-hub
+    - ghcr.io/deathscythecoding/household-hub-database
+visibility: unchanged # the packages keep the visibility they had before this profile
+prerelease_channel: nightly
+version_source: HouseholdHub/HouseholdHub.csproj <Version>
+version_tag_prefix: v
+build_context: .
+dockerfile:
+    - Dockerfile
+    - Dockerfile.postgres
+platforms:
+    - linux/amd64
+ci_workflow: .github/workflows/security.yml
+authentication: GITHUB_TOKEN with packages write, in the publish job only
