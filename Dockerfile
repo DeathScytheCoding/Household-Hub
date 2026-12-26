@@ -1,6 +1,6 @@
 # Build and publish the app without carrying the SDK into the runtime image.
 # Base images are pinned by digest. Dependabot proposes newer ones.
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:5545bf4f5f5188257bfb050ddc66001bb2307f92d198d637108ffd9e397ec644 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS build
 WORKDIR /src
 COPY HouseholdHub/HouseholdHub.csproj HouseholdHub/
 COPY HouseholdHub/packages.lock.json HouseholdHub/
@@ -8,7 +8,7 @@ RUN dotnet restore HouseholdHub/HouseholdHub.csproj --locked-mode
 COPY HouseholdHub/ HouseholdHub/
 RUN dotnet publish HouseholdHub/HouseholdHub.csproj -c Release -o /out --no-restore /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e83845da0084bbd5e7ec2caf16a003804bfe8758096e83bb6490e3b4081f432b AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:482bca7e7729e4a3231f67968b91a9ae167943e8d9f1c9b3e8f4ec0216c3afeb AS runtime
 # This MCR base tracks Ubuntu security updates; an exact package revision pin
 # becomes unavailable as the base advances, so install its current patched candidate.
 # hadolint ignore=DL3008

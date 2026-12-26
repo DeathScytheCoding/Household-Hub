@@ -4,6 +4,9 @@
 > keep entries short and factual. Never hide a failure or claim a check passed without evidence.
 > Report environment limits (a missing toolchain, no network, a check that cannot run here) as issues too.
 
+Product bugs, features and technical debt are tracked in Jira (project HH). Keep only environment limitations and technical
+evidence here. Old IDs in the Owner column map to Jira keys in [the migration record](jira/MIGRATION.md).
+
 ## How to use this log
 
 - One row per issue, with the next free `K-` number. Numbers are never reused.

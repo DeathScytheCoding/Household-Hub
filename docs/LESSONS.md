@@ -20,6 +20,8 @@ Things in this codebase that look wrong or harmless but break something if chang
 
 Problems that come up again, and the way around them.
 
+- A push to a sprint branch starts no checks. Start `security.yml` by hand on the branch (`workflow_dispatch`), or open the pull request.
+- `actionlint` 1.7 does not know `queue: max` under `concurrency` and reports it. GitHub accepts it.
 - Tests that run on the host need the time zone name `America/Indiana/Indianapolis`. The short name `America/Indianapolis`
   needs the `tzdata-legacy` package.
 - `tests/HouseholdHub.Integration.ps1` needs an empty database. Run `docker compose ... down -v` on the test stack between runs, never on a real one.

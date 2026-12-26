@@ -20,19 +20,19 @@ It needs a Docker standalone environment (not Swarm) on a 64-bit Intel or AMD se
 | `PUSH_CONTACT` | A contact address for the push services, such as `mailto:you@example.com`. Push notifications stay off without it. |
 | `TIME_ZONE` | The household's time zone. The default is `America/Indianapolis`. |
 | `TRUSTED_PROXY_IPS`, `TRUSTED_PROXY_CIDRS` | The reverse proxy's address or narrow network, as the app sees it. Without one, all visitors who come through the proxy share the same sign-in limits. |
-| `HUB_VERSION` | `latest`, the default, is the stable version. `nightly` is the newest development build; see [Nightly builds](#nightly-builds) before you use it. |
+| `HUB_VERSION` | `latest`, the default, is the stable version. `nightly` is the newest development build; see [Nightly builds](#nightly-builds) before you use it. A fixed version such as `v0.3.0` also works. |
 
 Phones allow push notifications only over HTTPS. Forward an HTTPS address from a reverse proxy to `BIND_IP` and `PORT`, and keep the original `Host` header. Allow requests of at least 11 MB for page files.
 
 ## Update
 
-New `latest` images are published when a sprint is merged into `main`. To install them, open the stack's **Editor** tab and choose **Update the stack**. It downloads the newest images, applies new database changes, and then starts the app. Two containers, `prepare-secrets` and `update-database`, are meant to exit after each deployment. If `update-database` fails, the app does not start, and that container's log says why.
+New `latest` images are published when `development` is merged into `main` with a new version number. Each one also has a fixed tag, such as `v0.3.0`. To install them, open the stack's **Editor** tab and choose **Update the stack**. It downloads the newest images, applies new database changes, and then starts the app. Two containers, `prepare-secrets` and `update-database`, are meant to exit after each deployment. If `update-database` fails, the app does not start, and that container's log says why.
 
 When `deploy/portainer.yaml` itself changes, paste in the new file first.
 
 ## Nightly builds
 
-Every merge into the current sprint branch that passes all checks publishes `nightly` images. Run them in a second stack with its own data. A nightly can change the database in ways that `latest` cannot undo, so never point it at your real data, and never switch a stack from `nightly` back to `latest`.
+Every merge into `development` that raises the version above the stable one, and passes all checks, publishes `nightly` images and a fixed tag such as `v0.3.0-nightly.123`. Run them in a second stack with its own data. A nightly can change the database in ways that `latest` cannot undo, so never point it at your real data, and never switch a stack from `nightly` back to `latest`.
 
 1. Add another stack from the same file and name it `household-hub-nightly`. The name keeps its volumes and passwords apart from the normal stack's.
 2. Use the same variables as the normal stack, with these two changed:

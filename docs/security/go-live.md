@@ -65,7 +65,7 @@ The app container needs firewall rules on the server, because it shares a networ
 ## 6. Approve
 
 - [ ] Read the newest security review, currently [24 December 2026](review-2026-12-24.md). Confirm that nothing critical or high is open, and that you accept the listed risks and the lack of an independent penetration test.
-- [ ] Record the results below, and update SEC-02, SEC-03, and SEC-08 in the [board](../scrum/KANBAN.md).
+- [ ] Record the results below, and update SEC-02, SEC-03, and SEC-08 in Jira (HH-5, HH-6 and HH-8).
 
 | Date | Version (commit) | Deployment check | Public check | Restore drill | Approved by |
 |---|---|---|---|---|---|

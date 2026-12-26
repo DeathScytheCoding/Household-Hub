@@ -1,14 +1,11 @@
 name: Security checks
 
 on:
+  # Sprint branches are checked by their pull request and never publish.
   push:
     branches:
       - main
-      - 'sprint/**'
-    # Sprint branches get many commits that only keep the planning documents current.
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
+      - development
   pull_request:
   schedule:
     # New vulnerabilities turn up in unchanged code and images, so check main every Monday too.
@@ -24,12 +21,39 @@ permissions:
   contents: read
   pull-requests: read
 
-# A newer push replaces the run of an older one. On main the newer run waits, so that images are published in order.
+# A newer push to a pull request replaces the older run. Every other run finishes.
 concurrency:
-  group: security-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: security-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
+  # Once development exists, main takes changes only from it, at a commit whose own checks passed.
+  promotion:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check where the pull request comes from
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          found=$(gh api "repos/$REPOSITORY/git/matching-refs/heads/development" --jq 'map(select(.ref == "refs/heads/development")) | length')
+          if [ "$found" = 0 ]; then
+            echo "There is no development branch yet."
+            exit 0
+          fi
+          test "$HEAD_REF" = development
+          test "$HEAD_REPOSITORY" = "$REPOSITORY"
+          passed=$(gh api "repos/$REPOSITORY/actions/workflows/security.yml/runs?head_sha=$HEAD_SHA&event=push&branch=development&status=success" --jq .total_count)
+          test "$passed" -gt 0
+
   code-style:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -244,31 +268,26 @@ jobs:
         run: python tests/PortainerStack.Integration.py
 
   publish:
-    # A merge into the sprint branch publishes nightly, and a merge into main publishes latest (D-019).
-    if: github.event_name == 'push'
+    # development publishes nightly images and main publishes latest (docs/docker/WORKFLOW.md, D-028, D-029).
+    # The repository variable is the switch: without it nothing is published.
+    if: github.event_name == 'push' && vars.CONTAINER_PUBLISH_ENABLED == 'true'
     needs: [code-style, static-analysis, checks]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    # Publications of one branch happen one after another, and none is dropped.
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       packages: write
-    env:
-      SOURCE_REVISION: ${{ github.sha }}
-      APP_IMAGE: ghcr.io/deathscythecoding/household-hub:${{ github.ref == 'refs/heads/main' && 'latest' || 'nightly' }}
-      DATABASE_IMAGE: ghcr.io/deathscythecoding/household-hub-database:${{ github.ref == 'refs/heads/main' && 'latest' || 'nightly' }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-
-      # Build records are left out: with them, an image is a list whose parts do not name this repository,
-      # so the registry creates a package that this workflow may not write to and denies the push.
-      - name: Build the application image
-        run: docker build --provenance=false --sbom=false --build-arg SOURCE_REVISION --tag "$APP_IMAGE" .
-
-      - name: Build the PostgreSQL image
-        run: docker build --provenance=false --sbom=false --build-arg SOURCE_REVISION --tag "$DATABASE_IMAGE" --file Dockerfile.postgres .
 
       - name: Sign in to the GitHub container registry
         env:
@@ -276,10 +295,14 @@ jobs:
           REGISTRY_USER: ${{ github.actor }}
         run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
 
-      - name: Publish both images
-        run: |
-          docker push "$DATABASE_IMAGE"
-          docker push "$APP_IMAGE"
+      - name: Publish the images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_BRANCH: ${{ github.ref_name }}
+          SOURCE_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          CI_RUN_ID: ${{ github.run_id }}
+        run: python3 scripts/publish_images.py
 
       - name: Sign out of the registry
         if: always()
