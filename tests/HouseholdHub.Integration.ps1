@@ -1426,7 +1426,15 @@ try
         $lasting = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/login' -Headers $formHeaders -Fields ($signIn + @{ remember = 'yes' })
         $lastingToken = [regex]::Match([string]$lasting.Headers['Set-Cookie'], 'householdhub_session=([0-9a-f]{64})').Groups[1].Value
         docker compose @composeArgs restart app
-        docker compose @composeArgs up -d --no-build --wait app
+        # "compose up" would replace the container, and later checks read this one's log.
+        foreach ($attempt in 1..60)
+        {
+            $health = docker inspect --format '{{.State.Health.Status}}' $appId; if ($health -eq 'healthy')
+            {
+                break
+            }
+            Start-Sleep -Seconds 1
+        }
         $afterRestart = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/account' -Headers @{ Cookie = "householdhub_session=$lastingToken" }
         if ($LASTEXITCODE -ne 0 -or $afterRestart.Content -notmatch 'Signed in as')
         {
