@@ -36,7 +36,7 @@ The user's development standards changed, and they asked for both new options: J
 
 ## Acceptance criteria
 
-See each item in [BACKLOG.md](../BACKLOG.md).
+See each item in BACKLOG.md.
 
 ## Risks
 

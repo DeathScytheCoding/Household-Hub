@@ -1,7 +1,7 @@
 # Sprint records from before dev-standards
 
 The first 11 sprints had no numbers. Their records are kept here as they were written; numbered sprints are in
-[docs/scrum/sprints](../../scrum/sprints).
+[docs/archive/scrum](../scrum) and, since Jira, [docs/jira/deliveries](../../jira/deliveries).
 
 ## Overview from the old backlog, 25 December 2026
 

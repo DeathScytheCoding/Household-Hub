@@ -19,7 +19,7 @@ and must follow it exactly. When a rule here conflicts with your own habits or d
 - **Languages and stack:** C# on ASP.NET Core 10 with PostgreSQL 18, run with Docker Compose; Python, PowerShell and shell scripts
 - **Version is stored in:** `HouseholdHub/HouseholdHub.csproj` (`<Version>`)
 - **Repository:** https://github.com/DeathScytheCoding/Personal-Tracker
-- **Planning backend:** markdown
+- **Planning backend:** jira
 - **Planning methodology:** scrum
 - **Container publishing:** registry
 
@@ -45,7 +45,7 @@ and must follow it exactly. When a rule here conflicts with your own habits or d
 | `scripts/` | Set-up, backup, restore and security scripts; `migrations/` holds the database changes, in order |
 | `tests/` | Unit checks and container tests |
 | `deploy/` | The Portainer stack |
-| `docs/` | Specification, decisions, planning (`scrum/`), security documents and old records (`archive/`) |
+| `docs/` | Specification, decisions, Jira settings and delivery records (`jira/`), security documents and old records (`archive/`) |
 | `compose*.yaml`, `Dockerfile*` | The containers and their optional overlays |
 <!-- END FILL: project -->
 
@@ -651,6 +651,9 @@ These notes win over the sections above where they differ.
 
 **This project**
 
+- Jira project `HH` on deathscythecoding.atlassian.net. Old IDs such as `B-021` map to keys in `docs/jira/MIGRATION.md`.
+  Sprint numbers continue: the next branch is `sprint/05-...`.
+- The agent cannot push tags or create releases here; give the user the commands.
 - Scopes for commits: `auth`, `lists`, `calendar`, `pages`, `routines`, `reminders`, `backup`, `deploy`.
 - Dependabot opens its own pull requests. Leave them open, and take their updates into a sprint.
 - Every route needs an entry in `tests/RouteAccess.Integration.py`, or CI fails.

@@ -1,0 +1,42 @@
+# Jira mapping for Household Hub. No secrets belong here.
+schema_version: 1
+site_url: https://deathscythecoding.atlassian.net
+cloud_id: f90bce8a-cce8-4ed2-a0ea-6d7fd3766403
+project_key: HH
+project_id: 10001
+board_id: 2
+statuses:
+    proposed: "10003"
+    ready: "10004"
+    sprint_planned: "10005"
+    in_progress: "3"
+    blocked: "10006"
+    verify: "10007"
+    ready_to_merge: "10008"
+    done: "10009"
+    deferred: "10010"
+    dropped: "10011"
+issue_types:
+    epic: "10008"
+    story: "10009"
+    task: "10011"
+    bug: "10010"
+    spike: null # use a task with a research label
+    subtask: "10007"
+fields:
+    story_points: customfield_10016
+    sprint: customfield_10020
+    fix_versions: fixVersions
+    priority: priority
+    legacy_id: null # the old ID is in the summary and in a migrated-<ID> label
+    spec_references: null # in the description
+priorities:
+    P1: "2" # High
+    P2: "3" # Medium
+    P3: "4" # Low
+kanban:
+    in_progress_limit: 1
+    verification_limit: 2
+scrum:
+    initial_capacity_points: 20
+    sprint_length_days: 14
