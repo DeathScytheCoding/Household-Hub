@@ -285,7 +285,7 @@ Examples:
 
 Pages should be easy to create without requiring rigid categorization.
 
-A page should look clean when it is opened. Files are added in a dialog, and images open inside the app with a way back.
+A page should look clean when it is opened: its text, its files, and its related pages, with nothing shown where there is none. Editing the page is where files are added and removed, pages are linked, and the page is deleted. Files are added in a dialog, and images open inside the app with a way back.
 
 #### Optional equipment information
 

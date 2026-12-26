@@ -58,6 +58,12 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 - [x] "Add images" opens a dialog that accepts images and PDFs and can be closed without adding anything
 - [x] Files that were already added stay visible on the page
 - [x] When a file is refused, the dialog is open again and says why
+
+_2026-12-26, after trying the nightly, the user asked for a cleaner page (D-025). "Add images" moved into Edit page, and these were added:_
+
+- [x] An opened page offers no adding, linking, removing or deleting, and shows no section for files or related pages it does not have
+- [x] Pages are linked only at the bottom of Edit page
+- [x] Text typed in the editor is kept when a file or link is added before saving
 - [x] Without JavaScript the same form can still be reached
 
 ### B-021 Image view with no way back
@@ -110,6 +116,7 @@ One row per working session. Keep entries short and factual.
 | --- | --- | --- | --- | --- |
 | 2026-12-25 | Sprint planned and started | B-018 | none | High |
 | 2026-12-25 | B-018 to B-022 built and tested; nightly build started | The user tries the nightly build | Fixes the user asks for, then approval to merge | High |
+| 2026-12-26 | Cleaned up knowledge pages after the user tried the nightly | The user tries the new nightly | Approval to merge | High |
 
 ## Review
 

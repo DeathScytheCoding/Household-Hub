@@ -64,7 +64,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | --- | --- | --- |
 | B-018 | Back navigation and breadcrumbs | In the nightly build: the back buttons on a computer, and that the phone app feels right |
 | B-019 | Settings save feedback | In the nightly build: save the notification settings and see the button and "Saved" |
-| B-020 | Image upload dialog | In the nightly build: add an image and a PDF from the dialog |
+| B-020 | Image upload dialog | In the nightly build: an opened page is clean, and under Edit page add an image and a PDF, link a page, and save |
 | B-021 | Image view with no way back | On an iPhone, in the installed app: open an image and a PDF from a page and come back (K-007) |
 | B-022 | ntfy notifications | In the nightly build: set the user's own ntfy server and a topic, and send a test |
 | SEC-01 | Hardened base deployment | **In progress** — repository controls and CI checks are implemented; off-host recovery exercise is deferred until after MVP |

@@ -66,14 +66,15 @@ public static class KnowledgePages
             return id is null ? Results.NotFound() : Results.Redirect($"/pages/{id}");
         }).WithMetadata(new RequestSizeLimitAttribute(MaxPageRequest));
 
+        // The page itself shows only what it holds. Adding files, linking pages, and deleting are part of editing it.
         app.MapGet("/pages/{id:guid}", async (Guid id, HttpContext ctx, AuthStore auth, KnowledgeStore store, PageFileStore files, CancellationToken ct) =>
         {
             var session = await SessionAsync(ctx, auth, ct);
-            return session is null ? SignIn(ctx) : await ViewAsync(ctx, session, id, store, files, null, 200, ct);
-        });
+            if (session is null)
+            {
+                return SignIn(ctx);
+            }
 
-        async Task<IResult> ViewAsync(HttpContext ctx, AuthSession session, Guid id, KnowledgeStore store, PageFileStore files, string? fileProblem, int status, CancellationToken ct)
-        {
             var page = await store.PageAsync(session, id, ct);
             if (page is null)
             {
@@ -81,19 +82,41 @@ public static class KnowledgePages
             }
 
             var attached = await files.ForPageAsync(session, id, ct);
-            var body = $"<div class='page-meta'><p>{Visibility(page.IsShared)}{(page.Category.Length == 0 ? "" : $" · <a href='{CategoryUrl(page.Category)}'>{E(page.Category)}</a>")} · Updated {E(Local(page.UpdatedAt, zone))}{(page.UpdatedBy is null ? "" : $" by {E(page.UpdatedBy)}")}</p><div class='page-actions'><a class='button-link secondary' href='/pages/{id}?add=file' id='add-file-open'>Add images</a><a class='button-link' href='/pages/{id}/edit'>Edit page</a></div></div>";
+            var body = $"<div class='page-meta'><p>{Visibility(page.IsShared)}{(page.Category.Length == 0 ? "" : $" · <a href='{CategoryUrl(page.Category)}'>{E(page.Category)}</a>")} · Updated {E(Local(page.UpdatedAt, zone))}{(page.UpdatedBy is null ? "" : $" by {E(page.UpdatedBy)}")}</p><a class='button-link' href='/pages/{id}/edit'>Edit page</a></div>";
             body += page.Body.Length == 0 ? "<p>This page is empty. Edit it to add details.</p>" : $"<article class='page-body'>{PageMarkup.ToHtml(page.Body, ImageUrl(id, attached))}</article>";
-            body += FileSection(session, id, attached) + AddFileDialog(ctx, session, id, fileProblem);
-            body += LinkSection("Related pages", $"/pages/{id}/links", session, page.IsShared, await store.LinkedFromPageAsync(session, id, ct), await store.PickerPagesAsync(session, id, ct));
+            if (attached.Count > 0)
+            {
+                body += FileSection(session, id, attached, editable: false) + $"<script nonce='{ctx.Items["CspNonce"]}'>{PdfLinkScript}</script>";
+            }
+
+            body += RelatedSection(page.IsShared, await store.LinkedFromPageAsync(session, id, ct));
             var backlinks = await store.LinkingToPageAsync(session, id, ct); var tasks = await store.TasksForPageAsync(session, id, ct);
             if (backlinks.Count + tasks.Count > 0)
             {
                 body += "<section class='page-links'><h2>Used in</h2><ul>" + string.Concat(tasks.Select(t => $"<li><a href='/lists/{t.ListId}/tasks/{t.Id}'>{E(t.Title)}</a> <span>Task in {E(t.ListName)}</span></li>")) + string.Concat(backlinks.Select(p => $"<li><a href='/pages/{p.Id}'>{E(p.Title)}</a> <span>Page</span></li>")) + "</ul></section>";
             }
+
+            return html(ctx, page.Title, body, 200, "pages", session, []);
+        });
+
+        // The editor and, below it, everything else that changes the page.
+        async Task<IResult> EditViewAsync(HttpContext ctx, AuthSession session, KnowledgePage page, Draft draft, KnowledgeStore store, PageFileStore files, int status, CancellationToken ct, string? problem = null, bool preview = false, string? fileProblem = null)
+        {
+            var id = page.Id;
+            var attached = await files.ForPageAsync(session, id, ct);
+            var body = Editor(ctx, session, id, draft, page.OwnerId == session.UserId, await store.CategoriesAsync(session, ct), problem, preview, attached);
+            body += "<div class='page-tools'>" + FileSection(session, id, attached, editable: true) + AddFileDialog(ctx, session, id, fileProblem);
+            body += LinkSection("Related pages", $"/pages/{id}/links", session, page.IsShared, await store.LinkedFromPageAsync(session, id, ct), await store.PickerPagesAsync(session, id, ct));
             // The content security policy blocks inline confirm() handlers, so deletion uses a required checkbox.
-            body += $"<details class='list-settings'><summary>Delete this page</summary><form method='post' action='/pages/{id}/delete'><input type='hidden' name='csrf' value='{session.Csrf}'><p>{(page.IsShared ? "This removes the page and its files for everyone in the household." : "This removes your personal page and its files.")} It cannot be undone.</p><label class='check-label'><input type='checkbox' name='confirm' value='yes' required><span>Yes, delete this page</span></label><button class='danger'>Delete page</button></form></details>";
-            return html(ctx, page.Title, body, status, "pages", session, []);
+            body += $"<details class='list-settings'><summary>Delete this page</summary><form method='post' action='/pages/{id}/delete'><input type='hidden' name='csrf' value='{session.Csrf}'><p>{(page.IsShared ? "This removes the page and its files for everyone in the household." : "This removes your personal page and its files.")} It cannot be undone.</p><label class='check-label'><input type='checkbox' name='confirm' value='yes' required><span>Yes, delete this page</span></label><button class='danger'>Delete page</button></form></details></div>";
+            body += $"<script nonce='{ctx.Items["CspNonce"]}'>{KeepDraftScript}</script>";
+            return html(ctx, "Edit page", body, status, "pages", session, [new(page.Title, $"/pages/{id}")]);
         }
+
+        async Task<IResult> RefusedFileAsync(HttpContext ctx, AuthSession session, Guid id, KnowledgeStore store, PageFileStore files, string problem, int status, CancellationToken ct) =>
+            await store.PageAsync(session, id, ct) is { } page
+                ? await EditViewAsync(ctx, session, page, new(page.Title, page.Category, page.Body, page.IsShared, page.Version), store, files, status, ct, fileProblem: problem)
+                : Results.NotFound();
 
         app.MapPost("/pages/{id:guid}/files", async (Guid id, HttpContext ctx, AuthStore auth, KnowledgeStore store, PageFileStore files, CancellationToken ct) =>
         {
@@ -143,13 +166,13 @@ public static class KnowledgePages
             catch (InvalidDataException) { return Results.BadRequest("Invalid request."); }
             return result switch
             {
-                PageFileResult.Saved => Results.Redirect($"/pages/{id}#files"),
+                PageFileResult.Saved => Results.Redirect($"/pages/{id}/edit#files"),
                 PageFileResult.NotFound => Results.NotFound(),
-                PageFileResult.TooLarge => await ViewAsync(ctx, session, id, store, files, "That file is larger than 10 MB. Choose a smaller one.", 413, ct),
-                PageFileResult.StorageFull => await ViewAsync(ctx, session, id, store, files, "The household's 2 GB of file space is full. Remove files you no longer need, then try again.", 507, ct),
-                PageFileResult.Empty => await ViewAsync(ctx, session, id, store, files, "Choose a file that is not empty.", 400, ct),
-                PageFileResult.Damaged => await ViewAsync(ctx, session, id, store, files, "That image looks damaged, so it was not saved. Open it on your device, save a new copy, then upload the copy.", 400, ct),
-                _ => await ViewAsync(ctx, session, id, store, files, "Choose a JPEG, PNG, WebP, or GIF image, or a PDF. Other types are not accepted, even if they are renamed.", 415, ct)
+                PageFileResult.TooLarge => await RefusedFileAsync(ctx, session, id, store, files, "That file is larger than 10 MB. Choose a smaller one.", 413, ct),
+                PageFileResult.StorageFull => await RefusedFileAsync(ctx, session, id, store, files, "The household's 2 GB of file space is full. Remove files you no longer need, then try again.", 507, ct),
+                PageFileResult.Empty => await RefusedFileAsync(ctx, session, id, store, files, "Choose a file that is not empty.", 400, ct),
+                PageFileResult.Damaged => await RefusedFileAsync(ctx, session, id, store, files, "That image looks damaged, so it was not saved. Open it on your device, save a new copy, then upload the copy.", 400, ct),
+                _ => await RefusedFileAsync(ctx, session, id, store, files, "Choose a JPEG, PNG, WebP, or GIF image, or a PDF. Other types are not accepted, even if they are renamed.", 415, ct)
             };
         }).WithMetadata(new RequestSizeLimitAttribute(MaxFileRequest), new FileUploadAttribute()).RequireRateLimiting(RequestGuards.UploadPolicy);
 
@@ -213,7 +236,7 @@ public static class KnowledgePages
             }
 
             await files.DeleteQueuedAsync(ct);
-            return Results.Redirect($"/pages/{id}#files");
+            return Results.Redirect($"/pages/{id}/edit#files");
         });
 
         app.MapGet("/pages/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore auth, KnowledgeStore store, PageFileStore files, CancellationToken ct) =>
@@ -230,7 +253,7 @@ public static class KnowledgePages
                 return Results.NotFound();
             }
 
-            return html(ctx, "Edit page", Editor(ctx, session, id, new(page.Title, page.Category, page.Body, page.IsShared, page.Version), page.OwnerId == session.UserId, await store.CategoriesAsync(session, ct), files: await files.ForPageAsync(session, id, ct)), nav: "pages", session: session, parents: [new(page.Title, $"/pages/{id}")]);
+            return await EditViewAsync(ctx, session, page, new(page.Title, page.Category, page.Body, page.IsShared, page.Version), store, files, 200, ct);
         });
 
         app.MapPost("/pages/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore auth, KnowledgeStore store, PageFileStore files, CancellationToken ct) =>
@@ -253,7 +276,6 @@ public static class KnowledgePages
                 return Results.NotFound();
             }
 
-            var isOwner = page.OwnerId == session.UserId;
             var draft = ReadDraft(form) with { Version = version }; var problem = Problem(draft); var preview = form["action"] == "preview"; var status = problem is null ? 200 : 400;
             if (!preview && problem is null)
             {
@@ -271,7 +293,7 @@ public static class KnowledgePages
                 problem = "This page changed while you were editing, so your version below is not saved yet. Open the page in another tab to compare. Saving again replaces the newer version.";
                 draft = draft with { Version = latest.Version }; status = 409;
             }
-            return html(ctx, "Edit page", Editor(ctx, session, id, draft, isOwner, await store.CategoriesAsync(session, ct), problem, preview, await files.ForPageAsync(session, id, ct)), status, "pages", session, [new(page.Title, $"/pages/{id}")]);
+            return await EditViewAsync(ctx, session, page, draft, store, files, status, ct, problem, preview);
         }).WithMetadata(new RequestSizeLimitAttribute(MaxPageRequest));
 
         app.MapPost("/pages/{id:guid}/delete", async (Guid id, HttpContext ctx, AuthStore auth, KnowledgeStore store, PageFileStore files, CancellationToken ct) =>
@@ -298,9 +320,9 @@ public static class KnowledgePages
         });
 
         app.MapPost("/pages/{id:guid}/links", (Guid id, HttpContext ctx, AuthStore auth, KnowledgeStore store, CancellationToken ct) =>
-            AddLinkAsync(ctx, auth, store, html, validCsrf, $"/pages/{id}", $"/pages/{id}/links", (s, target, share) => store.LinkPageAsync(s, id, target, share, ct), ct));
+            AddLinkAsync(ctx, auth, store, html, validCsrf, $"/pages/{id}/edit#links", $"/pages/{id}/links", (s, target, share) => store.LinkPageAsync(s, id, target, share, ct), ct));
         app.MapPost("/pages/{id:guid}/links/remove", (Guid id, HttpContext ctx, AuthStore auth, KnowledgeStore store, CancellationToken ct) =>
-            RemoveLinkAsync(ctx, auth, validCsrf, $"/pages/{id}", (s, target) => store.UnlinkPageAsync(s, id, target, ct), ct));
+            RemoveLinkAsync(ctx, auth, validCsrf, $"/pages/{id}/edit#links", (s, target) => store.UnlinkPageAsync(s, id, target, ct), ct));
         app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/pages", (Guid listId, Guid taskId, HttpContext ctx, AuthStore auth, KnowledgeStore store, CancellationToken ct) =>
             AddLinkAsync(ctx, auth, store, html, validCsrf, $"/lists/{listId}/tasks/{taskId}", $"/lists/{listId}/tasks/{taskId}/pages", (s, target, share) => store.LinkTaskAsync(s, listId, taskId, target, share, ct), ct));
         app.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/pages/remove", (Guid listId, Guid taskId, HttpContext ctx, AuthStore auth, KnowledgeStore store, CancellationToken ct) =>
@@ -312,7 +334,7 @@ public static class KnowledgePages
     {
         var linkedIds = linked.Select(p => p.Id).ToHashSet(); var choices = available.Where(p => !linkedIds.Contains(p.Id)).ToList();
         var csrf = $"<input type='hidden' name='csrf' value='{session.Csrf}'>";
-        var body = $"<section class='page-links'><h2>{E(heading)}</h2>";
+        var body = $"<section class='page-links' id='links'><h2>{E(heading)}</h2>";
         if (linked.Count > 0)
         {
             body += "<ul>" + string.Concat(linked.Select(p => $"<li><a href='/pages/{p.Id}'>{E(p.Title)}</a>{(sourceShared && !p.IsShared ? " <span class='private-note'>Private page. Other members cannot see this link.</span>" : "")}<form method='post' action='{action}/remove'>{csrf}<input type='hidden' name='page' value='{p.Id}'><button class='secondary' aria-label='Remove link to {E(p.Title)}'>Remove</button></form></li>")) + "</ul>";
@@ -329,6 +351,11 @@ public static class KnowledgePages
 
         return body + "</section>";
     }
+
+    /// <summary>The pages that a page links to, or nothing, so that a page without links stays clean.</summary>
+    private static string RelatedSection(bool sourceShared, IReadOnlyList<LinkedPage> linked) => linked.Count == 0 ? "" :
+        "<section class='page-links'><h2>Related pages</h2><ul>" + string.Concat(linked.Select(p =>
+            $"<li><a href='/pages/{p.Id}'>{E(p.Title)}</a>{(sourceShared && !p.IsShared ? " <span class='private-note'>Private page. Other members cannot see this link.</span>" : "")}</li>")) + "</ul></section>";
 
     private static async Task<IResult> AddLinkAsync(HttpContext ctx, AuthStore auth, KnowledgeStore store, PageRenderer html, Func<IFormCollection, AuthSession, bool> validCsrf, string returnTo, string action, Func<AuthSession, Guid, bool, Task<PageLinkResult>> link, CancellationToken ct)
     {
@@ -412,11 +439,11 @@ public static class KnowledgePages
         body += "<label for='page-text'>Page text</label><div class='format-bar' role='toolbar' aria-label='Formatting' aria-controls='page-text' hidden><button type='button' data-wrap='**'>Bold</button><button type='button' data-wrap='*'>Italic</button><button type='button' data-line='## '>Heading</button><button type='button' data-line='- '>Bullets</button><button type='button' data-line='1. '>Numbers</button><button type='button' data-link>Web link</button>" + ImagePicker(files ?? []) + "</div>";
         if (id is null)
         {
-            body += "<p class='field-hint'>Save the page first, then add images and files to it.</p>";
+            body += "<p class='field-hint'>Save the page first, then add images and links to it.</p>";
         }
         // The HTML parser drops one newline straight after the opening tag, so write one to keep the page's own.
         body += $"<textarea id='page-text' name='body' maxlength='{MaxBody}' rows='16'>\n{E(draft.Body)}</textarea>";
-        body += "<details class='format-help'><summary>Formatting help</summary><p><code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, <code>[label](https://example.com)</code>. Start a line with <code># </code> for a heading, <code>- </code> for a bullet, <code>1. </code> for a number, or <code>&gt; </code> for a quote. Put <code>```</code> on the lines before and after a block of code. To place an image, add it to the saved page, then choose it from <strong>Insert image</strong> while editing.</p></details>";
+        body += "<details class='format-help'><summary>Formatting help</summary><p><code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, <code>[label](https://example.com)</code>. Start a line with <code># </code> for a heading, <code>- </code> for a bullet, <code>1. </code> for a number, or <code>&gt; </code> for a quote. Put <code>```</code> on the lines before and after a block of code. To place an image, add it with <strong>Add images</strong> below, then choose it from <strong>Insert image</strong>.</p></details>";
         body += isOwner ? $"<label class='check-label'><input type='checkbox' name='shared' value='yes'{(draft.Shared ? " checked" : "")}><span>Share with household (everyone can read and edit)</span></label>" : "<p>Shared with household. Only the member who created this page can make it personal.</p>";
         body += $"<div class='form-actions'><button>Save page</button><button class='secondary' name='action' value='preview'>Preview</button><a class='button-link secondary' href='{cancel}'>Cancel</a></div></form>";
         return body + $"<script nonce='{ctx.Items["CspNonce"]}'>{EditorScript}</script>";
@@ -431,20 +458,20 @@ public static class KnowledgePages
         return images.Count == 0 ? "" : $"<select aria-label='Insert image'><option value=''>Insert image</option>{string.Concat(images.Select(f => $"<option value='{f.Id}' data-alt='{E(Path.GetFileNameWithoutExtension(f.Name).Replace('[', '(').Replace(']', ')'))}'>{E(f.Name)}</option>"))}</select>";
     }
 
-    /// <summary>The files that the page already has, or nothing, so that a page without files stays clean.</summary>
-    private static string FileSection(AuthSession session, Guid page, IReadOnlyList<PageFile> files)
+    /// <summary>
+    /// The page's files. While editing, each one can be removed and more can be added. Otherwise the list is only
+    /// for opening them.
+    /// </summary>
+    private static string FileSection(AuthSession session, Guid page, IReadOnlyList<PageFile> files, bool editable)
     {
-        if (files.Count == 0)
-        {
-            return "";
-        }
-
+        var add = editable ? $"<p><a class='button-link secondary' href='/pages/{page}/edit?add=file' id='add-file-open'>Add images</a></p>" : "";
         var csrf = $"<input type='hidden' name='csrf' value='{session.Csrf}'>";
-        return "<section class='page-links page-files' id='files'><h2>Images and files</h2><ul>" + string.Concat(files.Select(f =>
+        return "<section class='page-links page-files' id='files'><h2>Images and files</h2>" + add + "<ul>" + string.Concat(files.Select(f =>
             {
                 var url = $"/pages/{page}/files/{f.Id}";
                 var open = f.IsImage ? $"<a class='file-thumb' href='{url}/view' tabindex='-1' aria-hidden='true'><img src='{url}' alt='' loading='lazy'></a><a href='{url}/view'>{E(f.Name)}</a>" : $"<span class='file-thumb' aria-hidden='true'>PDF</span><a href='{url}' data-pdf>{E(f.Name)}</a>";
-                return $"<li>{open} <span>{E(FileSize(f.Size))}</span><details class='file-remove'><summary aria-label='Remove {E(f.Name)}'>Remove</summary><form method='post' action='{url}/remove'>{csrf}<input type='hidden' name='confirm' value='yes'><p>This deletes the file for good.</p><button class='danger'>Delete file</button></form></details></li>";
+                var remove = editable ? $"<details class='file-remove'><summary aria-label='Remove {E(f.Name)}'>Remove</summary><form method='post' action='{url}/remove'>{csrf}<input type='hidden' name='confirm' value='yes'><p>This deletes the file for good.</p><button class='danger'>Delete file</button></form></details>" : "";
+                return $"<li>{open} <span>{E(FileSize(f.Size))}</span>{remove}</li>";
             })) + "</ul></section>";
     }
 
@@ -471,8 +498,8 @@ public static class KnowledgePages
             + $"<form class='file-upload' method='post' action='/pages/{page}/files' enctype='multipart/form-data'>"
             + $"<input type='hidden' name='csrf' value='{session.Csrf}'><label>Choose an image or PDF, up to 10&nbsp;MB"
             + $"<input type='file' name='file' accept='{PageFileType.Accept}' required></label>"
-            + $"<div class='form-actions'><button>Upload</button><a class='button-link secondary' href='/pages/{page}'>Cancel</a></div>"
-            + $"</form></div></dialog><script nonce='{ctx.Items["CspNonce"]}'>{UploadScript}</script>";
+            + $"<div class='form-actions'><button>Upload</button><a class='button-link secondary' href='/pages/{page}/edit'>Cancel</a></div>"
+            + $"</form></div></dialog><script nonce='{ctx.Items["CspNonce"]}'>{PdfLinkScript}{UploadScript}</script>";
     }
 
     private static string FileSize(long bytes) => bytes >= 1024 * 1024 ? (bytes / 1048576d).ToString("0.0", CultureInfo.InvariantCulture) + " MB" : Math.Max(1, bytes / 1024) + " KB";
@@ -501,9 +528,45 @@ public static class KnowledgePages
         })();
         """;
 
+    // The installed iPhone app opens a PDF on its own page, so that a download cannot replace the app.
+    private const string PdfLinkScript = """
+        if(navigator.standalone===true)document.querySelectorAll('[data-pdf]').forEach(function(link){link.href+='/view';});
+
+        """;
+
+    // Adding a file or a link, or opening one, leaves the editor. What was typed is kept for the way back. The version
+    // is kept with it, so saving still warns when someone else changed the page in the meantime.
+    private const string KeepDraftScript = """
+        (function(){
+          const form=document.querySelector('.page-editor'),key='draft:'+form.getAttribute('action');
+          const names=['version','title','category','body','shared'];
+          const kept=JSON.parse(sessionStorage.getItem(key)||'null');
+          sessionStorage.removeItem(key);
+          // An old copy would be from an earlier visit that was abandoned.
+          if(kept&&Date.now()-kept.at<600000)names.forEach(function(name){
+            const field=form.elements[name];
+            if(!field||!(name in kept))return;
+            if(field.type==='checkbox')field.checked=kept[name];else field.value=kept[name];
+          });
+          function keep(){
+            const values={at:Date.now()};
+            names.forEach(function(name){
+              const field=form.elements[name];
+              if(field)values[name]=field.type==='checkbox'?field.checked:field.value;
+            });
+            sessionStorage.setItem(key,JSON.stringify(values));
+          }
+          const tools=document.querySelector('.page-tools');
+          tools.addEventListener('submit',keep);
+          tools.addEventListener('click',function(e){
+            const link=e.target.closest('a[href]');
+            if(link&&link.id!=='add-file-open'&&!link.closest('dialog'))keep();
+          });
+        })();
+        """;
+
     private const string UploadScript = """
         (function(){
-          if(navigator.standalone===true)document.querySelectorAll('[data-pdf]').forEach(function(link){link.href+='/view';});
           const dialog=document.getElementById('add-file');
           // A dialog that the server already opened has no backdrop until it is opened again as a modal one.
           if(dialog.open){dialog.close();dialog.showModal();}

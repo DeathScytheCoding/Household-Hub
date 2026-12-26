@@ -42,6 +42,7 @@
 | D-022 | 2026-12-25 | On phones, pages directly below a section in the bottom bar have no back button. Every deeper page has one | The user finds the bottom bar enough there, but an installed app has no back button of its own | User | Accepted | B-018, SPEC §7 |
 | D-023 | 2026-12-25 | An administrator sets one ntfy server for the household, which may be on the home network. Members choose only a topic | The user runs their own server, and members must not be able to point the app at other addresses | User | Accepted | B-022, SPEC §8 |
 | D-024 | 2026-12-25 | The ntfy access token is stored in the database, is never shown again, and is dropped when the server address changes. Links in ntfy messages open the address that the administrator enters, or else the one they saved the settings from | A secret file cannot be set from the app or easily in Portainer. The app does not know its own public address any other way | Agent | Accepted | B-022 |
+| D-025 | 2026-12-26 | An opened knowledge page shows only its content, files and links. Adding and removing files, linking pages, and deleting the page are all under Edit page. This replaces the "Add images" button next to "Edit page". Tasks keep their own page picker | The user wants pages clean, with one way into the other options | User | Accepted | B-020, SPEC §3.3 |
 
 ## Decision records
 

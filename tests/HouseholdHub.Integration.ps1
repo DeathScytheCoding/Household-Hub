@@ -670,7 +670,7 @@ try
         $selfLink = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/links" -Headers $adminHeaders -Fields @{ csrf = $adminPageCsrf; page = $sharedPage }
         $adminBacklinks = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$sessionToken" }
         $memberBacklinks = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$memberToken" }
-        if ($pageLinkWarning.StatusCode -ne 409 -or $pageLink.StatusCode -ne 302 -or $selfLink.StatusCode -ne 404 -or $adminBacklinks.Content -notmatch 'Safe combination' -or $memberBacklinks.Content -match 'Safe combination' -or $memberBacklinks.Content -notmatch 'Feed the cat')
+        if ($pageLinkWarning.StatusCode -ne 409 -or $pageLink.StatusCode -ne 302 -or $pageLink.Headers['Location'] -ne "/pages/$adminPrivatePage/edit#links" -or $selfLink.StatusCode -ne 404 -or $adminBacklinks.Content -notmatch 'Safe combination' -or $memberBacklinks.Content -match 'Safe combination' -or $memberBacklinks.Content -notmatch 'Feed the cat')
         {
             throw 'Page links or backlinks did not follow page visibility.'
         }
@@ -714,10 +714,11 @@ try
         $pdf = [System.Text.Encoding]::ASCII.GetBytes("%PDF-1.4`n%%EOF")
         # A page without files stays clean, and the form waits in a closed dialog.
         $withoutFiles = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$memberToken" }
-        $withForm = Invoke-WebRequest -Uri "$base/pages/$sharedPage`?add=file" -Headers @{ Cookie = "householdhub_session=$memberToken" }
-        if ($withoutFiles.Content -match 'Images and files' -or $withoutFiles.Content -notmatch "<dialog id='add-file' aria-labelledby='add-file-title'>" -or $withForm.Content -notmatch "aria-labelledby='add-file-title' open>")
+        $editing = Invoke-WebRequest -Uri "$base/pages/$sharedPage/edit" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        $withForm = Invoke-WebRequest -Uri "$base/pages/$sharedPage/edit?add=file" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        if ($withoutFiles.Content -match 'Images and files|Add images|Link a page|No other pages|Related pages|Delete this page' -or $editing.Content -notmatch 'Add images' -or $editing.Content -notmatch "id=.links.>.h2>Related pages" -or $editing.Content -notmatch 'Delete this page' -or $editing.Content -notmatch "<dialog id='add-file' aria-labelledby='add-file-title'>" -or $withForm.Content -notmatch "aria-labelledby='add-file-title' open>")
         {
-            throw 'The form for adding files was missing or not in a dialog.'
+            throw 'The page was not clean, or editing it lacked files, links or deletion.'
         }
         $sharedPng = Send-PageFile $sharedPage $memberHeaders $memberPageCsrf 'panel.png' $png
         $privatePdf = Send-PageFile $adminPrivatePage $adminHeaders $adminPageCsrf 'safe.html' $pdf
