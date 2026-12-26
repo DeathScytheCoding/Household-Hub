@@ -27,10 +27,27 @@ Jira is authoritative for issue details, status and membership. This file record
 | Date | Issue keys | Evidence / commit | Next action | Blocker or pending Jira operation |
 | --- | --- | --- | --- | --- |
 | 2026-12-26 | all | plan approved | build HH-57 | None |
+| 2026-12-26 | HH-57, HH-58, HH-22, HH-19 | 606f12e, 146cf25, d3501c5, abe5eaa; review below | pull request into `development` | None |
 
 ## Review
 
-Not yet.
+2026-12-26, in the agent's cloud environment. All passed:
+
+- Unit checks: authorization checks, 100 xUnit tests, 22 Python tests.
+- `tests/HouseholdHub.Integration.ps1` on an empty database, including the new checks for the stylesheet address,
+  cache headers, sign-out, common passwords, the confirmation of invitations, how long sign-ins last, and a restart.
+- `tests/RouteAccess.Integration.py` (91 routes) and `tests/Reminders.Integration.py` (28 checks).
+- `scripts/code_style.py check`, the security rules build, the vulnerable package list and `scripts/validate-compose.py`.
+- HH-58 in Chromium: before the fix, Back after signing out showed the account page. After it, every Back shows sign-in.
+- Sign-in page and household accounts page looked at at phone width.
+
+Not run here, left to CI: the production image builds (the local run used stand-in images), the backup and restore test,
+the Portainer stack test, the ZAP page scan and Semgrep.
+
+For the user to check: the installed iPhone app stays signed in after it is closed and after a day (HH-19), and shows
+the new styles after the update (HH-57).
+
+One change in behaviour: because the browser keeps no copy of pages, a form left with Back may be empty on return.
 
 ## Retrospective / flow review
 
