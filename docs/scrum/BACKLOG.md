@@ -49,6 +49,7 @@ An item may move from Proposed to Ready only when:
 | B-021 | Image view with no way back | fix | P1 | 2 | SPEC §3.3 |
 | B-022 | ntfy notifications | feat | P1 | 8 | SPEC §8 |
 | B-023 | Demo-like dashboard | fix | P1 | 3 | SPEC §3.1 |
+| B-024 | Due tasks missing from dashboard | fix | P1 | 3 | SPEC §3.1, §3.2 |
 | SEC-01 | Hardened base deployment | feat | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
 | SEC-02 | Target-host network checks | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
 | SEC-03 | Off-host backup and restore exercise | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
@@ -322,6 +323,21 @@ An item may move from Proposed to Ready only when:
   - Tasks due come first, and empty sections are not shown
   - A task, event, page or routine can be started from the dashboard with one tap, plus choosing a list when there are several
 - **Notes:** 2026-12-26: asked for by the user after trying the nightly
+
+### B-024 Due tasks missing from dashboard
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** SPEC §3.1, §3.2
+- **From idea:** Due tasks should always show, and a task with only a date should simply say it is due today
+- **Depends on:** B-023
+- **Description:** Tasks without a reminder are hidden from the dashboard, and date-only tasks show "12:00 AM" and read as overdue on their due day.
+- **Acceptance criteria:**
+  - Every due or overdue task is on the dashboard, with or without a reminder
+  - A task with a date and no time shows no time, says "Due today" on its day, and is overdue only afterward
+  - Editing such a task does not give it a time
+- **Notes:** 2026-12-26: asked for by the user before the merge
 
 ### SEC-01 Hardened base deployment
 

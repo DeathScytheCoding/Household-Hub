@@ -60,6 +60,8 @@ Members use `/calendar` for personal and shared events, as a month or a 30-day l
 
 ### Reminders
 
+The dashboard lists every due and overdue task, with or without a reminder. A task with a date and no time is due all that day.
+
 Tasks, events, and routines can each have a reminder. Tasks and events are reminded at their time, 15 minutes, 1 hour, or 1 day before (events also 1 week before), or at a chosen time when they have only a date. Routines are reminded on chosen weekdays while unfinished. Shared events remind everyone; shared tasks remind the assignee, or whoever added the task. Due reminders appear on the dashboard and under `/notifications`, where each member chooses what to be reminded about, sets quiet hours, and manages devices. See the [sprint record](docs/archive/sprints/reminders-and-notifications.md) for the exact rules.
 
 ## Configuration

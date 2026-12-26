@@ -358,6 +358,14 @@ try
         {
             throw 'Dashboard omitted a due notification-enabled task.'
         }
+        # A due task shows without a reminder, and one with only a date says so instead of naming midnight.
+        $quietTask = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks" -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $taskCsrf.Groups[1].Value; title = 'Water plants today'; dueDate = $todayLocal; priority = '2' }
+        $quietDue = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/dashboard' -Headers @{ Cookie = "householdhub_session=$sessionToken" }
+        $quietCard = [regex]::Match($quietDue.Content, "<li class='task-row[^>]*>(?:(?!</li>).)*Water plants today(?:(?!</li>).)*</li>").Value
+        if ($quietTask.StatusCode -ne 302 -or $quietCard -notmatch 'Due today' -or $quietCard -match '12:00 AM|overdue|missed')
+        {
+            throw "A task due today without a reminder or a time was missing or shown wrongly: $quietCard"
+        }
         $editTaskCsrf = [regex]::Match($sharedDetail.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/edit'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         if (-not $editTaskCsrf.Success)
         {

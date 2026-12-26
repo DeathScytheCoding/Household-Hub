@@ -238,7 +238,7 @@ When notifications are enabled:
 When notifications are disabled:
 
 * No notifications should be sent for that task.
-* The task must not appear in the dashboard’s Tasks Due section, whether currently due or overdue.
+* The task still appears in the dashboard’s Tasks Due section when it is due or overdue.
 * The task remains in its todo list.
 * Its due dates and recurrence continue functioning normally.
 * Completion tracking and history remain intact.
@@ -701,7 +701,7 @@ Notifications are a foundational application feature, not an afterthought.
 * Every scheduled task occurrence triggers its configured notification when notifications are enabled.
 * This happens regardless of whether the previous occurrence was completed.
 * Notifications disabled means no notifications for that task.
-* Tasks with notifications disabled are excluded from the dashboard’s Tasks Due section.
+* Tasks with notifications disabled still appear in the dashboard’s Tasks Due section.
 * Disabling notifications does not change the task’s schedule, recurrence, due dates, or completion history.
 
 #### Remaining notification decisions
@@ -943,7 +943,7 @@ These are decisions that still need to be made before or during detailed technic
 10. Monthly recurrence on a nonexistent date uses the final day of that month.
 11. Every scheduled task occurrence generates its configured notification when notifications are enabled, regardless of prior completion.
 12. Disabling task notifications does not disable recurrence, due dates, or completion tracking.
-13. Tasks with notifications disabled do not appear in the dashboard’s Tasks Due section.
+13. Every due or overdue task appears in the dashboard’s Tasks Due section, whether or not its notifications are on. A task with a date and no time is due all that day.
 14. Missed recurring occurrences are consolidated into one visible task representation while retaining occurrence history.
 15. Task completion history is preserved independently of activity-log retention.
 16. The knowledge base should be flexible and easy to use.

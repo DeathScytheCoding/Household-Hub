@@ -44,6 +44,7 @@
 | D-024 | 2026-12-25 | The ntfy access token is stored in the database, is never shown again, and is dropped when the server address changes. Links in ntfy messages open the address that the administrator enters, or else the one they saved the settings from | A secret file cannot be set from the app or easily in Portainer. The app does not know its own public address any other way | Agent | Accepted | B-022 |
 | D-025 | 2026-12-26 | An opened knowledge page shows only its content, files and links. Adding and removing files, linking pages, and deleting the page are all under Edit page. This replaces the "Add images" button next to "Edit page". Tasks keep their own page picker | The user wants pages clean, with one way into the other options | User | Accepted | B-020, SPEC §3.3 |
 | D-026 | 2026-12-26 | The dashboard drops its large welcome card. It shows the date, four quick add buttons, then tasks due, reminders, calendar and routines | The user finds the card looks like a demo and wants to see what needs doing and add things easily | User | Accepted | B-023, SPEC §3.1 |
+| D-027 | 2026-12-26 | The dashboard shows every due task, with or without a reminder. A task with a date and no time is due all day and is late only afterward. This replaces the rule that hid tasks with notifications off | The user wants to see what needs doing, and asked for both fixes | User | Accepted | B-024, SPEC §3.2, §8 |
 
 ## Decision records
 
