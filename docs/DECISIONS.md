@@ -51,6 +51,10 @@
 | D-031 | 2026-12-26 | The merge exception of D-003 also covers pull requests into `development` and from `development` into `main` | The user keeps their rule under the new profile | User | Accepted | `AGENTS.md` |
 | D-032 | 2026-12-26 | Sprint 04 starts from the approved upgrade plan, without a separate sprint plan approval | The user asked for the migration to start once sprint 03 merged | Agent | Accepted | Sprint 04 |
 | D-033 | 2026-12-26 | A push to `development` without a new version publishes nothing, and fails when files that go into the images changed | A forgotten version bump should not silently skip a nightly | Agent | Accepted | B-026 |
+| D-034 | 2026-12-26 | Sprint 05 plan approved: HH-57, HH-58, HH-22 and HH-19, 12 points, v0.3.0 | The next patch, with staying signed in because it bothers the user most | User | Accepted | Sprint 05 |
+| D-035 | 2026-12-26 | "Keep me signed in on this device" is ticked by default. Ticked, a session ends after 90 days without use or 1 year after sign-in. Unticked, it ends after 30 idle minutes and 12 hours at most, as before | An installed app should rarely ask for sign-in, and a borrowed computer still can | User | Accepted | HH-19 |
+| D-036 | 2026-12-26 | Administrators enter their password to invite or restore an account, as they already do to remove one | A phone that stays signed in should not be enough to change who is in the household | User | Accepted | HH-19 |
+| D-037 | 2026-12-26 | The shortest password is 12 characters. Common passwords are refused, using the entries of 12 characters or more from the SecLists common-password list (MIT), stored in the repository. The account's email address and a single repeated character are refused too | 15 was too long for the user; a block list keeps the shorter minimum safe without complexity rules | User | Accepted | HH-22 |
 
 ## Decision records
 

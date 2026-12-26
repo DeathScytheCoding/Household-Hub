@@ -5,8 +5,8 @@ using Microsoft.Extensions.Logging;
 
 var ownerId = Guid.NewGuid();
 var strangerId = Guid.NewGuid();
-var administrator = new AuthSession("a", "a", "a", "admin@example.test", "administrator", ownerId);
-var standardUser = new AuthSession("b", "b", "b", "user@example.test", "standard", strangerId);
+var administrator = new AuthSession("a", "a", "a", "admin@example.test", "administrator", ownerId, false);
+var standardUser = new AuthSession("b", "b", "b", "user@example.test", "standard", strangerId, false);
 
 Require(HouseholdAuthorization.CanManageHousehold(administrator), "administrator can manage household");
 Require(!HouseholdAuthorization.CanManageHousehold(standardUser), "standard user cannot manage household");

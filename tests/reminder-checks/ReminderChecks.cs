@@ -36,7 +36,7 @@ void Equal<T>(T expected, T actual) { if (!EqualityComparer<T>.Default.Equals(ex
 async Task<AuthSession> Member(string email)
 {
     var id = (Guid)(await Sql("INSERT INTO householdhub.users(id,email,email_normalized,password_hash,role,reminders_from) VALUES(gen_random_uuid(),$1,upper($1),'x','standard','2026-01-01') RETURNING id", email))!;
-    return new("", "", "", email, "standard", id);
+    return new("", "", "", email, "standard", id, false);
 }
 async Task<Guid> List(AuthSession s, bool shared) => (Guid)(await Sql("INSERT INTO householdhub.task_lists(id,owner_id,name,is_shared) VALUES(gen_random_uuid(),$1,'List',$2) RETURNING id", s.UserId, shared))!;
 async Task<Guid> Task_(AuthSession s, Guid list, DateTimeOffset due, bool timed = true, int offset = 0, Guid? assignee = null, TimeOnly? time = null)

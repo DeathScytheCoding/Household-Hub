@@ -41,6 +41,7 @@ if (string.IsNullOrWhiteSpace(pageFilesPath))
 builder.Services.AddSingleton(services => new PageFileStore(configuredConnection, pageFilesPath, services.GetRequiredService<ILogger<PageFileStore>>()));
 builder.Services.AddSingleton(services => new AuditLog(configuredConnection, services.GetRequiredService<ILogger<AuditLog>>()));
 builder.Services.AddSingleton<SetupCode>();
+builder.Services.AddSingleton(new Stylesheet(Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "app.css")));
 builder.Services.AddHostedService<AccountPurgeService>();
 builder.Services.AddHostedService<AuditCleanupService>();
 builder.Services.AddHostedService<OccurrenceGenerationService>();
@@ -92,14 +93,20 @@ app.MapGet("/health/ready", async (AuthStore store, CancellationToken ct) =>
     catch { return Results.Json(new { status = "degraded", database = "unavailable" }, statusCode: 503); }
 }).DisableRateLimiting();
 
+const string RememberBox = "<label class='check-label'><input type='checkbox' name='remember' value='yes' checked><span>Keep me signed in on this device</span></label>";
+
 var routes = app.MapGroup("").AddEndpointFilter(RequestGuards.KeepErrorMessage);
-routes.MapGet("/app.css", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "app.css"), "text/css; charset=utf-8"));
-routes.MapGet("/manifest.webmanifest", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "manifest.webmanifest"), "application/manifest+json"));
+routes.MapGet("/app.css", (HttpContext ctx, Stylesheet stylesheet) =>
+{
+    ctx.Response.Headers.CacheControl = stylesheet.CacheControlFor(ctx.Request.Query["v"]);
+    return Results.File(stylesheet.FilePath, "text/css; charset=utf-8");
+});
+routes.MapGet("/manifest.webmanifest", (HttpContext ctx) => StaticFile(ctx, app.Environment.ContentRootPath, "manifest.webmanifest", "application/manifest+json"));
 var serviceWorker = ServiceWorkerScript(app.Environment.ContentRootPath);
 routes.MapGet("/sw.js", (HttpContext ctx) => { ctx.Response.Headers.CacheControl = "no-cache"; return Results.Text(serviceWorker, "text/javascript; charset=utf-8"); });
-routes.MapGet("/icon.svg", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon.svg"), "image/svg+xml"));
-routes.MapGet("/icon-192.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-192.png"), "image/png"));
-routes.MapGet("/icon-512.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-512.png"), "image/png"));
+routes.MapGet("/icon.svg", (HttpContext ctx) => StaticFile(ctx, app.Environment.ContentRootPath, "icon.svg", "image/svg+xml"));
+routes.MapGet("/icon-192.png", (HttpContext ctx) => StaticFile(ctx, app.Environment.ContentRootPath, "icon-192.png", "image/png"));
+routes.MapGet("/icon-512.png", (HttpContext ctx) => StaticFile(ctx, app.Environment.ContentRootPath, "icon-512.png", "image/png"));
 
 routes.MapGet("/", async (HttpContext ctx, AuthStore store, SetupCode setupCode, CancellationToken ct) =>
 {
@@ -120,7 +127,7 @@ routes.MapGet("/", async (HttpContext ctx, AuthStore store, SetupCode setupCode,
         setupCode.Announce();
     }
 
-    return setup ? Html(ctx, "Welcome to Household Hub", "<p>Sign in to continue.</p><p><a href='/login'>Sign in</a></p>") : Html(ctx, "Set up Household Hub", "<p>Create the first administrator account. Setup closes permanently after this account is created.</p><p>The setup code is in the server log. On the server, run <code>docker compose logs app</code> and look for the newest <strong>Setup code</strong>.</p><form method='post' action='/setup'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Setup code <input name='code' maxlength='40' required autocomplete='off' autocapitalize='characters' spellcheck='false'></label><label>Email <input name='email' type='email' maxlength='254' required></label><label>Password <input name='password' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Create administrator</button></form>");
+    return setup ? Html(ctx, "Welcome to Household Hub", "<p>Sign in to continue.</p><p><a href='/login'>Sign in</a></p>") : Html(ctx, "Set up Household Hub", "<p>Create the first administrator account. Setup closes permanently after this account is created.</p><p>The setup code is in the server log. On the server, run <code>docker compose logs app</code> and look for the newest <strong>Setup code</strong>.</p><form method='post' action='/setup'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Setup code <input name='code' maxlength='40' required autocomplete='off' autocapitalize='characters' spellcheck='false'></label><label>Email <input name='email' type='email' maxlength='254' required></label><label>Password <input name='password' type='password' minlength='12' maxlength='256' required autocomplete='new-password'></label>" + RememberBox + "<button>Create administrator</button></form>");
 });
 
 routes.MapGet("/setup", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
@@ -157,9 +164,10 @@ routes.MapPost("/setup", async (HttpContext ctx, AuthStore store, SetupCode setu
         return Html(ctx, "Setup needs attention", "<p>That setup code was not accepted. Copy the newest one from the server log. It changes when the app restarts.</p><p><a href='/'>Try again</a></p>", 400);
     }
     var email = form["email"].ToString().Trim(); var password = form["password"].ToString();
-    if (!ValidEmail(email) || password.Length is < 15 or > 256)
+    var problem = ValidEmail(email) ? PasswordPolicy.Problem(password, email) : "Enter a valid email address.";
+    if (problem is not null)
     {
-        return Html(ctx, "Setup needs attention", "<p>Enter a valid email and a password with at least 15 characters.</p><p><a href='/'>Try again</a></p>", 400);
+        return Html(ctx, "Setup needs attention", $"<p>{E(problem)}</p><p><a href='/'>Try again</a></p>", 400);
     }
 
     var user = new AppUser(Guid.NewGuid(), email, email.ToUpperInvariant(), "administrator");
@@ -171,12 +179,13 @@ routes.MapPost("/setup", async (HttpContext ctx, AuthStore store, SetupCode setu
 
     setupCode.Replace();
     await audit.WriteAsync(ctx, AuditLog.SetupCompleted, user.Id);
-    var session = await store.CreateSessionAsync(user.Id, ct);
-    AuthStore.SetCookie(ctx, session.Token);
+    var remember = Remember(form);
+    var session = await store.CreateSessionAsync(user.Id, remember, ct);
+    AuthStore.SetCookie(ctx, session.Token, remember);
     return Results.Redirect("/dashboard");
 }).RequireRateLimiting(RequestGuards.SignInPolicy);
 
-routes.MapGet("/login", (HttpContext ctx) => Html(ctx, "Sign in", "<form method='post' action='/login'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'>" + (Guid.TryParse(ctx.Request.Query["reminder"], out var reminder) ? $"<input type='hidden' name='reminder' value='{reminder}'>" : "") + "<label>Email <input name='email' type='email' maxlength='254' required autocomplete='username'></label><label>Password <input name='password' type='password' maxlength='256' required autocomplete='current-password'></label><button>Sign in</button></form>"));
+routes.MapGet("/login", (HttpContext ctx) => Html(ctx, "Sign in", "<form method='post' action='/login'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'>" + (Guid.TryParse(ctx.Request.Query["reminder"], out var reminder) ? $"<input type='hidden' name='reminder' value='{reminder}'>" : "") + "<label>Email <input name='email' type='email' maxlength='254' required autocomplete='username'></label><label>Password <input name='password' type='password' maxlength='256' required autocomplete='current-password'></label>" + RememberBox + "<button>Sign in</button></form>"));
 routes.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, CalendarStore calendar, RoutineStore routines, ReminderStore reminders, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
@@ -651,9 +660,10 @@ routes.MapPost("/login", async (HttpContext ctx, AuthStore store, AuditLog audit
         await audit.WriteAsync(ctx, AuditLog.SignInFailed, user?.Id);
         return Html(ctx, "Sign in", "<p>Sign in failed. Check your details and try again.</p><p><a href='/login" + (Guid.TryParse(form["reminder"], out var pending) ? $"?reminder={pending}" : "") + "'>Try again</a></p>", 401);
     }
-    var session = await store.CreateSessionAsync(user.Id, ct);
+    var remember = Remember(form);
+    var session = await store.CreateSessionAsync(user.Id, remember, ct);
     await audit.WriteAsync(ctx, AuditLog.SignedIn, user.Id);
-    AuthStore.SetCookie(ctx, session.Token);
+    AuthStore.SetCookie(ctx, session.Token, remember);
     // A tapped notification continues to its item after signing in.
     return Results.Redirect(Guid.TryParse(form["reminder"], out var reminder) ? $"/notifications/{reminder}/open" : "/dashboard");
 }).RequireRateLimiting(RequestGuards.SignInPolicy);
@@ -663,7 +673,7 @@ routes.MapGet("/account", async (HttpContext ctx, AuthStore store, CancellationT
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
     var message = $"<p>Signed in as {System.Net.WebUtility.HtmlEncode(session.Email)} ({System.Net.WebUtility.HtmlEncode(session.Role)}).</p><p><a href='/notifications'>Notifications and quiet hours</a></p>";
-    var forms = "<form method='post' action='/account/password'><input type='hidden' name='csrf' value='" + session.Csrf + "'><h2>Change password</h2><label>Current password <input name='currentPassword' type='password' maxlength='256' required autocomplete='current-password'></label><label>New password <input name='newPassword' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Change password and sign out other sessions</button></form><form method='post' action='/logout'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out</button></form>";
+    var forms = "<form method='post' action='/account/password'><input type='hidden' name='csrf' value='" + session.Csrf + "'><h2>Change password</h2><label>Current password <input name='currentPassword' type='password' maxlength='256' required autocomplete='current-password'></label><label>New password <input name='newPassword' type='password' minlength='12' maxlength='256' required autocomplete='new-password'></label><button>Change password and sign out other sessions</button></form><form method='post' action='/logout'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out</button></form>";
     if (!HouseholdAuthorization.CanManageHousehold(session))
     {
         return Html(ctx, "Account", message + "<p>Standard user access.</p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out all devices</button></form>", nav: "account", session: session);
@@ -680,14 +690,14 @@ routes.MapGet("/admin/accounts", async (HttpContext ctx, AuthStore store, AuditL
     }
 
     await store.PurgeExpiredAccountsAsync(ct);
-    var rows = await store.AccountsAsync(ct); var html = "<p><a href='/admin/activity'>View sign-in and administrator activity</a></p><p><a href='/admin/ntfy'>Set up notifications through ntfy</a></p><h2>Invite standard member</h2><form method='post' action='/admin/invite'><input type='hidden' name='csrf' value='" + s!.Csrf + "'><label>Email<input name='email' type='email' required maxlength='254'></label><button>Create seven-day invitation</button></form><h2>Pending invitations</h2><ul>";
+    var rows = await store.AccountsAsync(ct); var html = "<p><a href='/admin/activity'>View sign-in and administrator activity</a></p><p><a href='/admin/ntfy'>Set up notifications through ntfy</a></p><h2>Invite standard member</h2><form method='post' action='/admin/invite'><input type='hidden' name='csrf' value='" + s!.Csrf + "'><label>Email<input name='email' type='email' required maxlength='254'></label><label>Your password<input name='password' type='password' maxlength='256' required autocomplete='current-password'></label><button>Create seven-day invitation</button></form><h2>Pending invitations</h2><ul>";
     foreach (var i in await store.PendingInvitesAsync(ct))
     {
         html += "<li>" + System.Net.WebUtility.HtmlEncode(i.Email) + " expires " + i.Expires + " <form style='display:inline' method='post' action='/admin/invites/revoke'><input type='hidden' name='csrf' value='" + s.Csrf + "'><input type='hidden' name='hash' value='" + i.Hash + "'><button>Revoke</button></form></li>";
     }
 
     html += "</ul><h2>Accounts</h2><ul>";
-    foreach (var u in rows) { html += "<li>" + System.Net.WebUtility.HtmlEncode(u.Email) + " — " + u.Role + (u.Removed is null ? " <form style='display:inline' method='post' action='/admin/remove'><input type='hidden' name='csrf' value='" + s.Csrf + "'><input type='hidden' name='id' value='" + u.Id + "'><input name='password' type='password' placeholder='Confirm password' required><label class='check-label'><input type='checkbox' name='confirm' value='yes' required> <span>Remove account</span></label><button>Remove</button></form>" : " removed " + u.Removed.Value.UtcDateTime.ToString("u") + "; recovery until " + u.Purge!.Value.UtcDateTime.ToString("u") + " <form style='display:inline' method='post' action='/admin/restore'><input type='hidden' name='csrf' value='" + s.Csrf + "'><input type='hidden' name='id' value='" + u.Id + "'><button>Restore</button></form>") + "</li>"; }
+    foreach (var u in rows) { html += "<li>" + System.Net.WebUtility.HtmlEncode(u.Email) + " — " + u.Role + (u.Removed is null ? " <form style='display:inline' method='post' action='/admin/remove'><input type='hidden' name='csrf' value='" + s.Csrf + "'><input type='hidden' name='id' value='" + u.Id + "'><input name='password' type='password' placeholder='Confirm password' required><label class='check-label'><input type='checkbox' name='confirm' value='yes' required> <span>Remove account</span></label><button>Remove</button></form>" : " removed " + u.Removed.Value.UtcDateTime.ToString("u") + "; recovery until " + u.Purge!.Value.UtcDateTime.ToString("u") + " <form style='display:inline' method='post' action='/admin/restore'><input type='hidden' name='csrf' value='" + s.Csrf + "'><input type='hidden' name='id' value='" + u.Id + "'><input name='password' type='password' placeholder='Confirm password' maxlength='256' required autocomplete='current-password'><button>Restore</button></form>") + "</li>"; }
     var recoveryDays = await store.RecoveryDaysAsync(ct);
     return Html(ctx, "Household accounts", html + "</ul><p>Recovery window: " + recoveryDays + (recoveryDays == 1 ? " day." : " days.") + "</p><form data-settings id='recovery' method='post' action='/admin/recovery-window'><input type='hidden' name='csrf' value='" + s.Csrf + "'><label>Recovery days<input type='number' min='1' max='3650' name='days' value='" + recoveryDays + "' required></label>" + SettingsForms.SaveRow("Save recovery window", SettingsForms.WasSaved(ctx, "recovery")) + "</form>", nav: "admin", session: s);
 });
@@ -732,12 +742,12 @@ routes.MapPost("/admin/activity/retention", async (HttpContext ctx, AuthStore st
 });
 routes.MapPost("/admin/recovery-window", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (!HouseholdAuthorization.CanManageHousehold(s)) { return await audit.DenyAdminAsync(ctx, s); } var f = await ctx.Request.ReadFormAsync(ct); if (!ValidCsrf(f, s!) || !int.TryParse(f["days"], out var days) || days is < 1 or > 3650) { return Results.BadRequest("Enter a recovery window from 1 to 3650 days."); } var previous = await store.RecoveryDaysAsync(ct); await store.SetRecoveryDaysAsync(days, ct); if (days != previous) { await audit.WriteAsync(ctx, AuditLog.RecoveryChanged, s!.UserId, detail: $"{previous} to {days} days"); } return Results.Redirect(SettingsForms.SavedAddress("/admin/accounts", "recovery")); });
 routes.MapPost("/admin/invites/revoke", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (!HouseholdAuthorization.CanManageHousehold(s)) { return await audit.DenyAdminAsync(ctx, s); } var f = await ctx.Request.ReadFormAsync(ct); var hash = f["hash"].ToString(); if (!ValidCsrf(f, s!) || hash.Length != 64 || !hash.All(Uri.IsHexDigit)) { return Results.BadRequest(); } if (await store.RevokeInviteAsync(hash, ct)) { await audit.WriteAsync(ctx, AuditLog.InviteRevoked, s!.UserId); } return Results.Redirect("/admin/accounts"); });
-routes.MapPost("/admin/invite", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (!HouseholdAuthorization.CanManageHousehold(s)) { return await audit.DenyAdminAsync(ctx, s); } var f = await ctx.Request.ReadFormAsync(ct); if (!ValidCsrf(f, s!)) { return Results.BadRequest(); } var email = f["email"].ToString().Trim(); if (!ValidEmail(email)) { return Results.BadRequest("Invalid email."); } var token = await store.InviteAsync(s!.UserId, email, ct); if (token is not null) { await audit.WriteAsync(ctx, AuditLog.InviteCreated, s.UserId); } return token is null ? Html(ctx, "Invitation unavailable", "<p>This address already has an account or invitation.</p><a href='/admin/accounts'>Back</a>", 409) : Html(ctx, "Invitation created", "<p>Share this one-time code out of band. It expires in seven days:</p><code>" + token + "</code><p>Enrollment page: <a href='/invite/claim'>/invite/claim</a></p><a href='/admin/accounts'>Back</a>"); }).RequireRateLimiting(RequestGuards.SignInPolicy);
-routes.MapGet("/invite/claim", (HttpContext ctx) => Html(ctx, "Join household", "<form method='post'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Invitation code<input name='code' maxlength='64' required autocomplete='off'></label><label>Password<input name='password' type='password' minlength='15' maxlength='256' required autocomplete='new-password'></label><button>Join</button></form>"));
-routes.MapPost("/invite/claim", async (HttpContext ctx, AuthStore store, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) => { var f = await ctx.Request.ReadFormAsync(ct); var password = f["password"].ToString(); if (f["csrf"] != AuthStore.SetupCsrf || password.Length is < 15 or > 256) { return Results.BadRequest("Invalid invitation."); } var code = f["code"].ToString().Trim(); if (code.Length != 64 || !code.All(Uri.IsHexDigit)) { return Results.BadRequest("Invitation is invalid or expired."); } var hash = hasher.HashPassword(AuthStore.DummyUser, password); var id = await store.ClaimInviteAsync(code, hash, ct); if (id is null) { await audit.WriteAsync(ctx, AuditLog.InviteFailed, null); return Results.BadRequest("Invitation is invalid or expired."); } await audit.WriteAsync(ctx, AuditLog.InviteClaimed, id); var session = await store.CreateSessionAsync(id.Value, ct); AuthStore.SetCookie(ctx, session.Token); return Results.Redirect("/dashboard"); }).RequireRateLimiting(RequestGuards.SignInPolicy);
+routes.MapPost("/admin/invite", async (HttpContext ctx, AuthStore store, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (!HouseholdAuthorization.CanManageHousehold(s)) { return await audit.DenyAdminAsync(ctx, s); } var f = await ctx.Request.ReadFormAsync(ct); if (!ValidCsrf(f, s!)) { return Results.BadRequest(); } if (!await ConfirmedPasswordAsync(store, hasher, s!, f["password"].ToString(), ct)) { await audit.WriteAsync(ctx, AuditLog.AdminConfirmFailed, s!.UserId); return Results.BadRequest("Confirmation failed."); } var email = f["email"].ToString().Trim(); if (!ValidEmail(email)) { return Results.BadRequest("Invalid email."); } var token = await store.InviteAsync(s!.UserId, email, ct); if (token is not null) { await audit.WriteAsync(ctx, AuditLog.InviteCreated, s.UserId); } return token is null ? Html(ctx, "Invitation unavailable", "<p>This address already has an account or invitation.</p><a href='/admin/accounts'>Back</a>", 409) : Html(ctx, "Invitation created", "<p>Share this one-time code out of band. It expires in seven days:</p><code>" + token + "</code><p>Enrollment page: <a href='/invite/claim'>/invite/claim</a></p><a href='/admin/accounts'>Back</a>"); }).RequireRateLimiting(RequestGuards.SignInPolicy);
+routes.MapGet("/invite/claim", (HttpContext ctx) => Html(ctx, "Join household", "<form method='post'><input type='hidden' name='csrf' value='" + AuthStore.SetupCsrf + "'><label>Invitation code<input name='code' maxlength='64' required autocomplete='off'></label><label>Password<input name='password' type='password' minlength='12' maxlength='256' required autocomplete='new-password'></label>" + RememberBox + "<button>Join</button></form>"));
+routes.MapPost("/invite/claim", async (HttpContext ctx, AuthStore store, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) => { var f = await ctx.Request.ReadFormAsync(ct); var password = f["password"].ToString(); if (f["csrf"] != AuthStore.SetupCsrf) { return Results.BadRequest("Invalid invitation."); } var code = f["code"].ToString().Trim(); if (code.Length != 64 || !code.All(Uri.IsHexDigit)) { return Results.BadRequest("Invitation is invalid or expired."); } if (PasswordPolicy.Problem(password, await store.InviteEmailAsync(code, ct)) is { } problem) { return Results.BadRequest(problem); } var hash = hasher.HashPassword(AuthStore.DummyUser, password); var id = await store.ClaimInviteAsync(code, hash, ct); if (id is null) { await audit.WriteAsync(ctx, AuditLog.InviteFailed, null); return Results.BadRequest("Invitation is invalid or expired."); } await audit.WriteAsync(ctx, AuditLog.InviteClaimed, id); var remember = Remember(f); var session = await store.CreateSessionAsync(id.Value, remember, ct); AuthStore.SetCookie(ctx, session.Token, remember); return Results.Redirect("/dashboard"); }).RequireRateLimiting(RequestGuards.SignInPolicy);
 routes.MapPost("/admin/remove", async (HttpContext ctx, AuthStore store, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (!HouseholdAuthorization.CanManageHousehold(s)) { return await audit.DenyAdminAsync(ctx, s); } var f = await ctx.Request.ReadFormAsync(ct); if (!ValidCsrf(f, s!) || f["confirm"] != "yes") { return Results.BadRequest(); } var admin = await store.FindUserAsync(s!.Email.ToUpperInvariant(), ct); if (admin is null || hasher.VerifyHashedPassword(admin, admin.PasswordHash, f["password"]!) == Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed) { await audit.WriteAsync(ctx, AuditLog.AccountRemoveFailed, s!.UserId); return Results.BadRequest("Confirmation failed."); } if (!Guid.TryParse(f["id"], out var id) || !await store.RemoveAccountAsync(id, ct)) { return Results.BadRequest("Account could not be removed."); } await audit.WriteAsync(ctx, AuditLog.AccountRemoved, s!.UserId, id); return Results.Redirect("/admin/accounts"); }).RequireRateLimiting(RequestGuards.SignInPolicy);
-routes.MapPost("/admin/restore", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (!HouseholdAuthorization.CanManageHousehold(s)) { return await audit.DenyAdminAsync(ctx, s); } var f = await ctx.Request.ReadFormAsync(ct); if (!ValidCsrf(f, s!) || !Guid.TryParse(f["id"], out var id) || !await store.RestoreAccountAsync(id, ct)) { return Results.BadRequest("Account could not be restored."); } await audit.WriteAsync(ctx, AuditLog.AccountRestored, s!.UserId, id); return Results.Redirect("/admin/accounts"); });
-routes.MapPost("/account/revoke-sessions", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (s is null) { return Results.Redirect("/login"); } var f = await ctx.Request.ReadFormAsync(ct); if (!ValidCsrf(f, s)) { return Results.BadRequest(); } await store.RevokeAllSessionsAsync(s.UserId, ct); await audit.WriteAsync(ctx, AuditLog.SessionsRevoked, s.UserId); AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); });
+routes.MapPost("/admin/restore", async (HttpContext ctx, AuthStore store, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (!HouseholdAuthorization.CanManageHousehold(s)) { return await audit.DenyAdminAsync(ctx, s); } var f = await ctx.Request.ReadFormAsync(ct); if (!ValidCsrf(f, s!)) { return Results.BadRequest(); } if (!await ConfirmedPasswordAsync(store, hasher, s!, f["password"].ToString(), ct)) { await audit.WriteAsync(ctx, AuditLog.AdminConfirmFailed, s!.UserId); return Results.BadRequest("Confirmation failed."); } if (!Guid.TryParse(f["id"], out var id) || !await store.RestoreAccountAsync(id, ct)) { return Results.BadRequest("Account could not be restored."); } await audit.WriteAsync(ctx, AuditLog.AccountRestored, s!.UserId, id); return Results.Redirect("/admin/accounts"); }).RequireRateLimiting(RequestGuards.SignInPolicy);
+routes.MapPost("/account/revoke-sessions", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) => { var s = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct); if (s is null) { return Results.Redirect("/login"); } var f = await ctx.Request.ReadFormAsync(ct); if (!ValidCsrf(f, s)) { return Results.BadRequest(); } await store.RevokeAllSessionsAsync(s.UserId, ct); await audit.WriteAsync(ctx, AuditLog.SessionsRevoked, s.UserId); AuthStore.SignOut(ctx); return Results.Redirect("/login"); });
 
 routes.MapPost("/account/password", async (HttpContext ctx, AuthStore store, AuditLog audit, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, CancellationToken ct) =>
 {
@@ -757,16 +767,17 @@ routes.MapPost("/account/password", async (HttpContext ctx, AuthStore store, Aud
         await audit.WriteAsync(ctx, AuditLog.PasswordChangeFailed, session.UserId);
         return Html(ctx, "Password not changed", "<p>Current password was not accepted.</p><p><a href='/account'>Return to account</a></p>", 400);
     }
-    if (newPassword.Length is < 15 or > 256 || newPassword == currentPassword)
+    var problem = newPassword == currentPassword ? "Choose a password that differs from the current one." : PasswordPolicy.Problem(newPassword, user.Email);
+    if (problem is not null)
     {
-        return Html(ctx, "Password not changed", "<p>Choose a different password with at least 15 characters.</p><p><a href='/account'>Return to account</a></p>", 400);
+        return Html(ctx, "Password not changed", $"<p>{E(problem)}</p><p><a href='/account'>Return to account</a></p>", 400);
     }
 
     var newHash = hasher.HashPassword(user, newPassword);
     await store.UpdatePasswordAndRevokeSessionsAsync(user.Id, newHash, ct);
     await audit.WriteAsync(ctx, AuditLog.PasswordChanged, user.Id);
-    var renewed = await store.CreateSessionAsync(user.Id, ct);
-    AuthStore.SetCookie(ctx, renewed.Token);
+    var renewed = await store.CreateSessionAsync(user.Id, session.Remembered, ct);
+    AuthStore.SetCookie(ctx, renewed.Token, session.Remembered);
     return Results.Redirect("/account");
 }).RequireRateLimiting(RequestGuards.SignInPolicy);
 
@@ -782,7 +793,7 @@ routes.MapPost("/logout", async (HttpContext ctx, AuthStore store, AuditLog audi
 
     await store.RevokeSessionAsync(session.TokenHash, ct);
     await audit.WriteAsync(ctx, AuditLog.SignedOut, session.UserId);
-    AuthStore.ClearCookie(ctx);
+    AuthStore.SignOut(ctx);
     return Results.Redirect("/login");
 });
 
@@ -797,8 +808,6 @@ static IResult Html(HttpContext context, string title, string body, int status =
 {
     var safeTitle = System.Net.WebUtility.HtmlEncode(title);
     var nonce = context.Items["CspNonce"];
-    // Pages hold private data. Browsers may keep a copy for the Back button but must ask again otherwise.
-    context.Response.Headers.CacheControl = "private, no-cache";
     var shell = session is null ? "" : $"<a class='skip' href='#main'>Skip to content</a><aside class='sidebar'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><nav aria-label='Main navigation'>{NavLink("/dashboard", "Dashboard", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/calendar", "Calendar", nav == "calendar")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/routines", "Routines", nav == "routines")}{NavLink("/notifications", "Notifications", nav == "notifications")}{NavLink("/account", "Account", nav == "account")}{(HouseholdAuthorization.CanManageHousehold(session) ? NavLink("/admin/accounts", "Household accounts", nav == "admin") : "")}</nav><div class='side-foot'>A little more in order.</div></aside><header class='mobile-head'><a class='brand' href='/dashboard'>HOUSEHOLD<span>HUB</span></a><a href='/account'>Your account</a></header>";
     // The phone bar holds five items at most. Account is in the phone header, and the account page links to household accounts.
     var mobileNav = session is null ? "" : $"<nav class='mobile-nav' aria-label='Main navigation'>{NavLink("/dashboard", "Home", nav == "dashboard")}{NavLink("/lists", "Lists", nav == "lists")}{NavLink("/calendar", "Calendar", nav == "calendar")}{NavLink("/pages", "Pages", nav == "pages")}{NavLink("/routines", "Routines", nav == "routines")}</nav>";
@@ -809,8 +818,26 @@ static IResult Html(HttpContext context, string title, string body, int status =
     // A new version waits until the member asks for it, so a half-filled form is never reloaded.
     var updateBanner = session is null ? "" : "<div id='app-update' class='app-update' role='status' hidden><span>Update available</span><button type='button'>Reload</button></div>";
     var updateScript = session is null ? "" : $"<script nonce='{nonce}'>{UpdateScript}</script><script nonce='{nonce}'>{SettingsForms.Script}</script>";
-    var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='/app.css'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateBanner}<div class='{mainClass}'><header class='topbar'>{breadcrumbs}{logout}</header><main id='main' tabindex='-1'>{back}<h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]'))e.target.closest('fieldset').querySelector('[data-reminder-fields]').hidden=!e.target.checked;}});</script>{updateScript}</body></html>";
+    var stylesheet = context.RequestServices.GetRequiredService<Stylesheet>().Href;
+    var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='{stylesheet}'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateBanner}<div class='{mainClass}'><header class='topbar'>{breadcrumbs}{logout}</header><main id='main' tabindex='-1'>{back}<h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]'))e.target.closest('fieldset').querySelector('[data-reminder-fields]').hidden=!e.target.checked;}});</script>{updateScript}</body></html>";
     return Results.Content(page, "text/html; charset=utf-8", statusCode: status);
+}
+
+// An icon or the manifest changes rarely, but a browser must still ask whether it did.
+static IResult StaticFile(HttpContext context, string contentRoot, string name, string contentType)
+{
+    context.Response.Headers.CacheControl = "no-cache";
+    return Results.File(Path.Combine(contentRoot, "wwwroot", name), contentType);
+}
+
+// Ticked by default, so that an installed app rarely asks again. Untick it on a borrowed computer.
+static bool Remember(IFormCollection form) => form["remember"] == "yes";
+
+static async Task<bool> ConfirmedPasswordAsync(AuthStore store, Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser> hasher, AuthSession session, string password, CancellationToken ct)
+{
+    var user = await store.FindUserAsync(session.Email.ToUpperInvariant(), ct);
+    return user is not null && password.Length is > 0 and <= PasswordPolicy.MaxLength
+        && hasher.VerifyHashedPassword(user, user.PasswordHash, password) != Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed;
 }
 
 static string NavLink(string href, string label, bool active) => $"<a href='{href}'{(active ? " aria-current='page'" : "")}>{label}</a>";

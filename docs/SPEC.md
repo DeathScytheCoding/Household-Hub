@@ -89,6 +89,14 @@ If a shared item links to a personal knowledge page that other household members
 
 Never silently expose personal information.
 
+#### Passwords and sign-in
+
+* A password has 12 to 256 characters. There are no rules about kinds of characters. Common passwords, the account's email address and a single repeated character are refused.
+* The member chooses whether a device keeps them signed in. The box is ticked by default. A kept sign-in ends after 90 days without use or one year, and any other after 30 idle minutes or 12 hours.
+* Changing the password, or signing out all devices, ends the other sign-ins at once.
+* Inviting, restoring and removing an account each ask the administrator for their password again.
+* The browser keeps no copy of pages or files, so nothing private stays behind after signing out.
+
 #### Account removal and recovery
 
 * Removing a user immediately blocks login and invalidates their sessions.
