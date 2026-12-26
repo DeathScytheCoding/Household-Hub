@@ -19,6 +19,28 @@ Each release gets a section like this. Leave out empty subsections.
 ### Removed
 -->
 
+## [0.2.0] - 2026-12-26
+
+### Added
+
+- Reminders through your own ntfy server, alongside push notifications
+- A back button and clickable breadcrumbs on pages below a section
+- A "Saved" confirmation after saving settings
+- Quick add buttons for a task, event, page or routine on the dashboard
+- A view inside the app for images, with a way back
+
+### Changed
+
+- The dashboard starts with what is due, without the large welcome card
+- The dashboard shows every due task, with or without a reminder
+- A knowledge page shows only its text, files and related pages. Adding files, linking pages and deleting are under Edit page
+- The save button on settings is grey until something changes
+
+### Fixed
+
+- A task with a date and no time no longer shows midnight or counts as late on its own day
+- Opening an image in the installed iPhone app no longer traps you
+
 ## Before versioning
 
 Household Hub had no version numbers until December 2026. Earlier changes were not recorded by version.
