@@ -2,13 +2,13 @@
 
 | Field | Value |
 | --- | --- |
-| Status | In progress |
+| Status | In review |
 | Branch | `sprint/03-first-patch`, cut from `main` at `24b0466` |
 | Planned | 2026-12-25 |
 | Approved | 2026-12-25, asked for directly by the user (D-021) |
-| Review passed | not yet |
+| Review passed | 2026-12-26 |
 | Version | v0.1.0 → v0.2.0 |
-| Points | planned 20 (capacity 20), 26 with B-023 and B-024; completed: filled in at the review |
+| Points | planned 20 (capacity 20), 26 with B-023 and B-024; completed: 26 |
 | Sprint goal | The problems that the user found in the first days of use are fixed, and reminders can also arrive through ntfy |
 | Traceability | SPEC §3.3, §7, §8; D-021 to D-024 |
 | Carried in | Retro action: suggest the constant naming rules and a PowerShell section for dev-standards (User, still open) |
@@ -138,29 +138,29 @@ One row per working session. Keep entries short and factual.
 
 ## Review
 
-- **Date:** YYYY-MM-DD
-- **Outcome:** Accepted / Accepted with items left to verify / Not accepted
+- **Date:** 2026-12-26
+- **Outcome:** Accepted with items left to verify
 
 | Check | Result | Notes |
 | --- | --- | --- |
-| Acceptance criteria, every item | | |
-| Test suite | | |
-| Formatter | | |
-| Linter | | |
-| Full diff read (style, debug code, secrets) | | |
-| Security audit | | |
-| Branch and commit rules | | |
-| README and docs up to date | | |
-| KANBAN.md matches reality | | |
-| Checks that could not run here | | listed as known issues |
+| Acceptance criteria, every item | Pass, one left | B-021: opening files in the installed iPhone app was only imitated (K-007) |
+| Test suite | Pass | Unit, container, route access, reminder and Portainer tests here; CI runs all of them again |
+| Formatter | Pass | |
+| Linter | Pass | |
+| Full diff read (style, debug code, secrets) | Pass | |
+| Security audit | Pass | No vulnerable packages |
+| Branch and commit rules | Pass | Every commit message passes the hook |
+| README and docs up to date | Pass | |
+| KANBAN.md matches reality | Pass | |
+| Checks that could not run here | Left to CI | Semgrep, the page scan and the image scans (K-001) |
 
 ### Problems found and fixed
 
-- none
+- After trying the nightly, the user asked for cleaner pages, a plain dashboard and due tasks that always show: built as changes to B-020 and as B-023 and B-024
 
 ### Left for the user to verify
 
-- none
+- B-021, B-022 and B-023, with the steps on `KANBAN.md`
 
 ### Carried over
 
@@ -170,11 +170,12 @@ One row per working session. Keep entries short and factual.
 
 ### What worked
 
-- 
+- A nightly build let the user try each change and correct it before anything reached `latest`
 
 ### What did not work
 
-- 
+- The first version of the clean page still showed options that the user wanted out of the way
+- Old behaviour that hid due tasks was only noticed after the dashboard was redesigned
 
 ### Improvement actions
 
@@ -182,8 +183,8 @@ Carried into the next sprint's plan.
 
 | Action | Owner | Due | Status |
 | --- | --- | --- | --- |
-| none | | | |
+| Suggest the constant naming rules and a PowerShell section for dev-standards | User | When convenient | Open |
 
 ### Added to LESSONS.md
 
-- none
+- Forms outside the editor reload the edit page; typed text must be kept

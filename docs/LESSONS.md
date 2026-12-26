@@ -9,6 +9,8 @@
 Things in this codebase that look wrong or harmless but break something if changed.
 
 - `scripts/migrations/` has no `006`. An unreleased draft used that number, so a new file must not take it.
+- The edit page of a knowledge page has forms beside the editor. Each reload would lose typed text without `KeepDraftScript`.
+- A task time of midnight means that the task has a date and no time. Use `LateAfter`, not `DueAt`, to decide whether it is late.
 - `HouseholdHub/packages.lock.json` is checked with `--locked-mode`. After changing a package, run `dotnet restore` and commit the lock file.
 - `.gitleaksignore` names findings by commit, file and line. The published example push keys in the tests are reported again
   when their lines change; add the new commit and line, and keep the old entries for the weekly scan of the whole history.
