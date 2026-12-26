@@ -37,7 +37,11 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-025 | Dev standards v1.4.0 | Sprint 04 |
+| B-026 | Development branch and versioned images | Sprint 04 |
+| B-027 | Dependency updates | Sprint 04 |
+| B-028 | Planning moved to Jira | Sprint 04 |
+| B-029 | Merged sprint branch cleanup | Sprint 04 |
 
 ## In progress
 

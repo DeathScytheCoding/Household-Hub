@@ -710,3 +710,86 @@ the dependency and the criteria changed. Later that day the user dropped `develo
 - [ ] Pull requests, the weekly run and pushes that change only documents publish nothing
 - [ ] A nightly stack runs beside the normal one with its own data, and the Portainer guide explains how
 - [ ] The project notes describe what each branch publishes
+
+### B-025 Dev standards v1.4.0
+
+- **Type:** chore
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** none (D-028)
+- **From idea:** asked for by the user on 2026-12-26
+- **Depends on:** none
+
+**Description:** `AGENTS.md`, the commit hook and the copied templates follow dev-standards 1.4.0, and the project's exceptions are kept.
+
+**Acceptance criteria:**
+
+- [ ] The fixed sections of `AGENTS.md` match the 1.4.0 template
+- [ ] The hook requires a body on `development` and still accepts Claude credit lines
+
+### B-026 Development branch and versioned images
+
+- **Type:** ci
+- **Priority:** P1
+- **Estimate:** 8
+- **Requirements:** none (D-028)
+- **From idea:** asked for by the user on 2026-12-26
+- **Depends on:** none
+
+**Description:** `development` publishes versioned nightly images and `main` publishes versioned stable ones.
+
+**Acceptance criteria:**
+
+- [ ] A sprint branch never publishes
+- [ ] Nothing is published until `CONTAINER_PUBLISH_ENABLED` is `true`
+- [ ] A push to `development` with a raised version publishes `vX.Y.Z-nightly.N` and `nightly`
+- [ ] A merge into `main` publishes `vX.Y.Z` and `latest` only when it raises the version (D-029)
+- [ ] A version tag is never overwritten with other source
+- [ ] A pull request into `main` must come from a checked `development`, once that branch exists
+
+### B-027 Dependency updates
+
+- **Type:** build
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** none (D-028)
+- **From idea:** asked for by the user on 2026-12-26
+- **Depends on:** none
+
+**Description:** The updates of pull requests 19 and 20 are taken in, and Dependabot targets `development`.
+
+**Acceptance criteria:**
+
+- [ ] The full checks pass with the new versions
+
+### B-028 Planning moved to Jira
+
+- **Type:** chore
+- **Priority:** P1
+- **Estimate:** 5
+- **Requirements:** none (D-028)
+- **From idea:** asked for by the user on 2026-12-26
+- **Depends on:** none
+
+**Description:** Jira project HH becomes the only live plan.
+
+**Acceptance criteria:**
+
+- [ ] The user approves the list of what is imported before anything is created
+- [ ] Every live item is in Jira once, with its old ID
+- [ ] The live planning files are removed and old sprint records are archived
+
+### B-029 Merged sprint branch cleanup
+
+- **Type:** ci
+- **Priority:** P1
+- **Estimate:** 1
+- **Requirements:** none (D-028)
+- **From idea:** asked for by the user on 2026-12-26
+- **Depends on:** none
+
+**Description:** A workflow deletes a sprint or delivery branch after its pull request merges.
+
+**Acceptance criteria:**
+
+- [ ] It never deletes `main`, `development` or a branch of another kind
