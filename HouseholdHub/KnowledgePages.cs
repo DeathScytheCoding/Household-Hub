@@ -194,8 +194,7 @@ public static class KnowledgePages
             disposition.SetHttpFileName(file.Name);
             ctx.Response.Headers.ContentDisposition = disposition.ToString();
             ctx.Response.Headers.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'; sandbox";
-            // Browsers may keep a copy but must ask again each time, so access is checked on every view.
-            ctx.Response.Headers.CacheControl = "private, no-cache";
+            // Nothing is kept by the browser (no-store), so access is checked on every view and none survives sign-out.
             return Results.File(files.PathFor(file.Id), file.ContentType, entityTag: new EntityTagHeaderValue($"\"{file.Id:N}\""), enableRangeProcessing: true);
         });
 

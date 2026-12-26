@@ -486,6 +486,15 @@ public sealed class AuthStore(string? connectionString)
 
     private static bool SecureCookie(HttpContext context) => context.Request.IsHttps || !context.RequestServices.GetRequiredService<IConfiguration>().GetValue("AllowInsecureHttp", false);
     public static void SetCookie(HttpContext context, string token) => context.Response.Cookies.Append(CookieName, token, new CookieOptions { HttpOnly = true, Secure = SecureCookie(context), SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true, MaxAge = TimeSpan.FromHours(12) });
+    /// <summary>Ends a sign-in in the browser: removes the cookie and drops anything the browser kept.</summary>
+    /// <param name="context">The request that signs out.</param>
+    public static void SignOut(HttpContext context)
+    {
+        ClearCookie(context);
+        // Browsers honor this over HTTPS only. It drops copies that an earlier version let them keep.
+        context.Response.Headers["Clear-Site-Data"] = "\"cache\"";
+    }
+
     public static void ClearCookie(HttpContext context) => context.Response.Cookies.Delete(CookieName, new CookieOptions { HttpOnly = true, Secure = SecureCookie(context), SameSite = SameSiteMode.Strict, Path = "/" });
 }
 

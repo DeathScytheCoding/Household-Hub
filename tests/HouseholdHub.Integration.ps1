@@ -763,6 +763,10 @@ try
             throw "File upload limits returned $uploadCodes."
         }
         $memberImage = Invoke-WebRequest -Uri "$base/pages/$sharedPage/files/$sharedPngId" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        if ("$($memberImage.Headers['Cache-Control'])" -ne 'no-store')
+        {
+            throw 'A browser was allowed to keep a private page file.'
+        }
         $adminPdf = Invoke-WebRequest -Uri "$base/pages/$adminPrivatePage/files/$privatePdfId" -Headers @{ Cookie = "householdhub_session=$sessionToken" }
         $memberPdf = Invoke-WebRequest -Uri "$base/pages/$adminPrivatePage/files/$privatePdfId" -Headers @{ Cookie = "householdhub_session=$memberToken" } -SkipHttpErrorCheck
         # Naming a readable page must not open a file that belongs to another page.
@@ -1374,6 +1378,10 @@ try
         {
             throw "Logout failed (HTTP $($logout.StatusCode))."
         }
+        if ("$($logout.Headers['Clear-Site-Data'])" -ne '"cache"')
+        {
+            throw 'Sign-out did not ask the browser to drop what it kept.'
+        }
         $authStage = 'successful login'
         $login = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/login' -Headers $formHeaders -Fields @{ csrf = 'first-run-form-token-v1'; email = 'admin@example.test'; password = 'a-secure-test-passphrase-with-15-chars' }
         $loginCookieMatch = [regex]::Match([string]$login.Headers['Set-Cookie'], 'householdhub_session=([0-9a-f]{64})')
@@ -1460,7 +1468,7 @@ try
         $guardHeaders = $formHeaders + @{ Cookie = "householdhub_session=$guardToken" }
         $guardForm = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/lists/new' -Headers @{ Cookie = "householdhub_session=$guardToken" }
         $guardCsrf = [regex]::Match($guardForm.Content, "action='/lists'><input type='hidden' name='csrf' value='([0-9a-f]{64})'").Groups[1].Value
-        if ($guardForm.Headers['Permissions-Policy'] -notmatch 'camera=\(\)' -or $guardForm.Headers['Cache-Control'] -notmatch 'private')
+        if ($guardForm.Headers['Permissions-Policy'] -notmatch 'camera=\(\)' -or $guardForm.Headers['Cache-Control'] -notmatch 'no-store')
         {
             throw 'Pages omitted a security or caching header.'
         }
