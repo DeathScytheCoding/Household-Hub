@@ -36,4 +36,8 @@
     <GlobalAnalyzerConfigFiles Include="../security.globalconfig" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="CommonPasswords.txt" LogicalName="CommonPasswords.txt" />
+  </ItemGroup>
+
 </Project>

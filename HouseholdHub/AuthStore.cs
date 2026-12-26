@@ -464,6 +464,19 @@ public sealed class AuthStore(string? connectionString)
     { await using var c = await OpenAsync(ct); await using var q = new NpgsqlCommand("SELECT token_hash,email,expires_at FROM householdhub.invitations WHERE claimed_at IS NULL AND expires_at>now() ORDER BY created_at DESC", c); await using var r = await q.ExecuteReaderAsync(ct); var rows = new List<(string, string, DateTimeOffset)>(); while (await r.ReadAsync(ct)) { rows.Add((r.GetString(0), r.GetString(1), r.GetFieldValue<DateTimeOffset>(2))); } return rows; }
     public async Task<bool> RevokeInviteAsync(string hash, CancellationToken ct)
     { await using var c = await OpenAsync(ct); await using var q = new NpgsqlCommand("DELETE FROM householdhub.invitations WHERE token_hash=@h AND claimed_at IS NULL", c); q.Parameters.AddWithValue("h", hash); return await q.ExecuteNonQueryAsync(ct) == 1; }
+    /// <summary>The address an open invitation was made for.</summary>
+    /// <param name="token">The invitation code.</param>
+    /// <param name="ct">Stops the query.</param>
+    /// <returns>The address, or <c>null</c> when the code opens no invitation.</returns>
+    public async Task<string?> InviteEmailAsync(string token, CancellationToken ct)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
+        await using var c = await OpenAsync(ct);
+        await using var q = new NpgsqlCommand("SELECT email FROM householdhub.invitations WHERE token_hash=@h AND claimed_at IS NULL AND expires_at>now()", c);
+        q.Parameters.AddWithValue("h", hash);
+        return (string?)await q.ExecuteScalarAsync(ct);
+    }
+
     public async Task<Guid?> ClaimInviteAsync(string token, string passwordHash, CancellationToken ct)
     {
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant(); await using var c = await OpenAsync(ct); await using var tx = await c.BeginTransactionAsync(ct);

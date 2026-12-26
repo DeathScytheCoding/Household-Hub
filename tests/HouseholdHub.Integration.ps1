@@ -1407,6 +1407,11 @@ try
         {
             throw 'Password-change form did not include a session-bound CSRF token.'
         }
+        $commonPassword = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/account/password' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$loginToken" }) -Fields @{ csrf = $passwordCsrf.Groups[1].Value; currentPassword = 'a-secure-test-passphrase-with-15-chars'; newPassword = '123456789012' }
+        if ($commonPassword.StatusCode -ne 400 -or $commonPassword.Content -notmatch 'too common')
+        {
+            throw 'A common password was not refused.'
+        }
         $changePassword = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/account/password' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$loginToken" }) -Fields @{ csrf = $passwordCsrf.Groups[1].Value; currentPassword = 'a-secure-test-passphrase-with-15-chars'; newPassword = 'a-different-secure-passphrase-for-this-test' }
         $rotatedCookieMatch = [regex]::Match([string]$changePassword.Headers['Set-Cookie'], 'householdhub_session=([0-9a-f]{64})')
         if ($changePassword.StatusCode -ne 302 -or -not $rotatedCookieMatch.Success)
