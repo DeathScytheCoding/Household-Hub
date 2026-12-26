@@ -123,6 +123,8 @@ Potential sections:
 
 The dashboard should avoid displaying irrelevant or empty sections.
 
+It stays plain: today's date, buttons to add a task, event, page or routine, and then what needs attention, starting with tasks. It holds no promotional content.
+
 #### Alert severity
 
 #### Yellow warnings
@@ -236,7 +238,7 @@ When notifications are enabled:
 When notifications are disabled:
 
 * No notifications should be sent for that task.
-* The task must not appear in the dashboard’s Tasks Due section, whether currently due or overdue.
+* The task still appears in the dashboard’s Tasks Due section when it is due or overdue.
 * The task remains in its todo list.
 * Its due dates and recurrence continue functioning normally.
 * Completion tracking and history remain intact.
@@ -284,6 +286,8 @@ Examples:
 * Links from tasks to relevant pages.
 
 Pages should be easy to create without requiring rigid categorization.
+
+A page should look clean when it is opened: its text, its files, and its related pages, with nothing shown where there is none. Editing the page is where files are added and removed, pages are linked, and the page is deleted. Files are added in a dialog, and images open inside the app with a way back.
 
 #### Optional equipment information
 
@@ -638,6 +642,16 @@ Use a bottom navigation bar.
 
 Use a conventional sidebar.
 
+#### Finding the way back
+
+* On wide screens, a line at the top shows where the page is, such as Home / Pages / page name. Every part except the last is a link.
+* On wide screens, every page below a section has a back button at the top left that opens its parent page.
+* On phones, the bottom bar is enough for pages directly below a section. Every deeper page has a back button, because an installed app has none of its own.
+
+#### Saving settings
+
+* Saving confirms that it worked, and the save button is available only when something has changed.
+
 #### Dashboard priority
 
 The dashboard should be the primary daily destination.
@@ -680,13 +694,14 @@ Notifications are a foundational application feature, not an afterthought.
 * Per-user notification preferences.
 * Quiet hours.
 * Push notifications through the PWA.
+* Notifications through the household's own ntfy server, as an option alongside push. An administrator sets the server, and each member chooses a topic. They follow the same reminders, quiet hours, and privacy rules as push.
 
 #### Task-specific finalized behavior
 
 * Every scheduled task occurrence triggers its configured notification when notifications are enabled.
 * This happens regardless of whether the previous occurrence was completed.
 * Notifications disabled means no notifications for that task.
-* Tasks with notifications disabled are excluded from the dashboard’s Tasks Due section.
+* Tasks with notifications disabled still appear in the dashboard’s Tasks Due section.
 * Disabling notifications does not change the task’s schedule, recurrence, due dates, or completion history.
 
 #### Remaining notification decisions
@@ -928,7 +943,7 @@ These are decisions that still need to be made before or during detailed technic
 10. Monthly recurrence on a nonexistent date uses the final day of that month.
 11. Every scheduled task occurrence generates its configured notification when notifications are enabled, regardless of prior completion.
 12. Disabling task notifications does not disable recurrence, due dates, or completion tracking.
-13. Tasks with notifications disabled do not appear in the dashboard’s Tasks Due section.
+13. Every due or overdue task appears in the dashboard’s Tasks Due section, whether or not its notifications are on. A task with a date and no time is due all that day.
 14. Missed recurring occurrences are consolidated into one visible task representation while retaining occurrence history.
 15. Task completion history is preserved independently of activity-log retention.
 16. The knowledge base should be flexible and easy to use.

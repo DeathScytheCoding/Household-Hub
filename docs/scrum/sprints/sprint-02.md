@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Ready to merge |
+| Status | Merged |
 | Branch | `sprint/02-image-publishing`, cut from `main` at `873b346` |
 | Planned | 2026-12-25 |
 | Approved | 2026-12-25, asked for directly by the user (D-014, D-016), changed the same day (D-017, then D-019) |

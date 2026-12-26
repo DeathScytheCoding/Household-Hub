@@ -56,6 +56,7 @@ To go back, check out the noted version and restore the backup made in step 1, b
 | Everyone's sign-in | `docker compose exec db psql -U householdhub -d householdhub -c "DELETE FROM householdhub.sessions"` | Everyone signs in again |
 | Backup key | Make a new key, use its public key in the daily job, and keep the old private file as long as you keep backups made with it | New backups only |
 | Push notification key | `./scripts/New-PushKey.ps1 -Contact mailto:YOU -Force`, then start the app again with `compose.push.yaml` | Every device has to be turned on again |
+| ntfy access token | Revoke it in ntfy, then enter a new one under **Household accounts → Set up notifications through ntfy** | ntfy messages fail until the new one is saved. The token is stored in the database and its backups |
 
 Sessions are random codes, and the database holds only their hashes.
 

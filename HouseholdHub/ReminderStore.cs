@@ -2,7 +2,7 @@ using Npgsql;
 using NpgsqlTypes;
 
 public sealed record ReminderSettings(bool Tasks, bool Calendar, bool Routines, TimeOnly? QuietStart, TimeOnly? QuietEnd);
-public sealed record NotificationDevice(Guid Id, string Name, string Endpoint, string Status, DateTimeOffset? RetryAt, DateTimeOffset? LastSentAt, string? LastError);
+public sealed record NotificationDevice(Guid Id, string Name, string Endpoint, string Status, DateTimeOffset? RetryAt, DateTimeOffset? LastSentAt, string? LastError, string? Topic);
 
 /// <summary>One reminder for one member. <see cref="ItemAt"/> is empty for items that have a date but no time.</summary>
 public sealed record Reminder(Guid Id, string Kind, Guid ItemId, Guid? ListId, string Title, DateOnly ItemDate, DateTimeOffset? ItemAt, DateTimeOffset RemindAt, bool Read)
@@ -48,6 +48,12 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
 
     /// <summary>A reminder time worked out from an item. It is stored only once the time has come.</summary>
     private sealed record Planned(Guid Recipient, Guid? Task, Guid? Occurrence, Guid? Event, Guid? Routine, Guid? List, string Title, DateOnly Date, DateTimeOffset? ItemAt, DateTimeOffset RemindAt, DateTimeOffset StaleAt);
+
+    /// <summary>What a notification says and opens. It names no task, event, or person.</summary>
+    private sealed record Message(string Title, string Body, string Url);
+
+    /// <summary>Where a notification goes: to the ntfy topic when there is one, or else to the browser.</summary>
+    private sealed record Destination(PushTarget Push, string? Topic);
 
     private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
     {
@@ -279,12 +285,12 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
     public async Task<IReadOnlyList<NotificationDevice>> DevicesAsync(Guid member, CancellationToken ct)
     {
         await using var c = await OpenAsync(ct);
-        await using var q = Command(c, "SELECT id,name,endpoint,status,retry_at,last_sent_at,last_error FROM householdhub.notification_devices WHERE user_id=@member ORDER BY enabled_at DESC,id", ("member", member));
+        await using var q = Command(c, "SELECT id,name,endpoint,status,retry_at,last_sent_at,last_error,topic FROM householdhub.notification_devices WHERE user_id=@member ORDER BY enabled_at DESC,id", ("member", member));
         await using var r = await q.ExecuteReaderAsync(ct);
         var rows = new List<NotificationDevice>();
         while (await r.ReadAsync(ct))
         {
-            rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Optional<DateTimeOffset>(r, 4), Optional<DateTimeOffset>(r, 5), r.IsDBNull(6) ? null : r.GetString(6)));
+            rows.Add(new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), Optional<DateTimeOffset>(r, 4), Optional<DateTimeOffset>(r, 5), r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7)));
         }
 
         return rows;
@@ -299,11 +305,74 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
         await using var c = await OpenAsync(ct);
         await using var q = Command(c, """
             INSERT INTO householdhub.notification_devices AS d(user_id,name,endpoint,p256dh,auth_secret)
-            SELECT @member,@name,@endpoint,@key,@auth WHERE (SELECT count(*) FROM householdhub.notification_devices x WHERE x.user_id=@member AND x.endpoint<>@endpoint)<@max
+            SELECT @member,@name,@endpoint,@key,@auth WHERE (SELECT count(*) FROM householdhub.notification_devices x WHERE x.user_id=@member AND x.topic IS NULL AND x.endpoint<>@endpoint)<@max
             ON CONFLICT(endpoint) DO UPDATE SET user_id=EXCLUDED.user_id,name=EXCLUDED.name,p256dh=EXCLUDED.p256dh,auth_secret=EXCLUDED.auth_secret,
                 enabled_at=CASE WHEN d.user_id=EXCLUDED.user_id AND d.status<>'expired' THEN d.enabled_at ELSE now() END,status='ready',failures=0,retry_at=NULL,last_error=NULL
             """, ("member", member), ("name", name), ("endpoint", target.Endpoint), ("key", target.PublicKey), ("auth", target.AuthSecret), ("max", MaxDevices));
         return await q.ExecuteNonQueryAsync(ct) == 1;
+    }
+
+    /// <summary>
+    /// Turns ntfy on for a member, or changes their topic. It is kept like a device, so quiet hours, retries, and
+    /// tests work the same way. Reminders from before it was turned on are not sent.
+    /// </summary>
+    /// <param name="member">The member.</param>
+    /// <param name="topic">A topic that <see cref="NtfySender.IsTopic"/> accepts.</param>
+    /// <param name="ct">Cancels the change.</param>
+    /// <returns>A task that ends when the topic is saved.</returns>
+    public async Task SaveTopicAsync(Guid member, string topic, CancellationToken ct)
+    {
+        await using var c = await OpenAsync(ct);
+        await using var q = Command(c, """
+            INSERT INTO householdhub.notification_devices(user_id,name,endpoint,p256dh,auth_secret,topic)
+            VALUES(@member,'ntfy','ntfy:'||@member,'','',@topic)
+            ON CONFLICT(endpoint) DO UPDATE SET topic=EXCLUDED.topic,status='ready',failures=0,retry_at=NULL,last_error=NULL
+            """, ("member", member), ("topic", topic));
+        await q.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>Reads the household's ntfy server.</summary>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>The server, or null when an administrator has not set one.</returns>
+    public async Task<NtfyServer?> NtfyServerAsync(CancellationToken ct)
+    {
+        await using var c = await OpenAsync(ct);
+        return await NtfyServerAsync(c, ct);
+    }
+
+    private static async Task<NtfyServer?> NtfyServerAsync(NpgsqlConnection c, CancellationToken ct)
+    {
+        await using var q = Command(c, "SELECT key,value FROM householdhub.settings WHERE key IN ('ntfy_address','ntfy_token','ntfy_app_address')");
+        await using var r = await q.ExecuteReaderAsync(ct);
+        var values = new Dictionary<string, string>();
+        while (await r.ReadAsync(ct))
+        {
+            values[r.GetString(0)] = r.GetString(1);
+        }
+
+        return values.TryGetValue("ntfy_address", out var address)
+            ? new(address, values.GetValueOrDefault("ntfy_token"), values.GetValueOrDefault("ntfy_app_address", ""))
+            : null;
+    }
+
+    /// <summary>
+    /// Replaces the household's ntfy server. Members keep their topics, and failed sends are tried again at once.
+    /// </summary>
+    /// <param name="server">The new server, or null to turn ntfy off for everyone.</param>
+    /// <param name="ct">Cancels the change.</param>
+    /// <returns>A task that ends when the server is saved.</returns>
+    public async Task SaveNtfyServerAsync(NtfyServer? server, CancellationToken ct)
+    {
+        await using var c = await OpenAsync(ct);
+        await using var tx = await c.BeginTransactionAsync(ct);
+        await using var q = Command(c, """
+            DELETE FROM householdhub.settings WHERE key IN ('ntfy_address','ntfy_token','ntfy_app_address');
+            INSERT INTO householdhub.settings(key,value) SELECT v.key,v.value
+                FROM (VALUES('ntfy_address',@address::text),('ntfy_token',@token::text),('ntfy_app_address',@app::text)) v(key,value) WHERE v.value IS NOT NULL;
+            UPDATE householdhub.notification_devices SET status='ready',failures=0,retry_at=NULL,last_error=NULL WHERE topic IS NOT NULL
+            """, ("address", server?.Address), ("token", server?.Token), ("app", server?.AppAddress));
+        await q.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);
     }
 
     public async Task<bool> RemoveDeviceAsync(Guid member, Guid device, CancellationToken ct)
@@ -317,16 +386,17 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
     /// Sends each device one notification for everything it has not been told about yet. A failed or unfinished send is
     /// tried again later with whatever still applies then, so nothing can stay stuck and finished items drop out.
     /// </summary>
-    public async Task<int> SendDueAsync(WebPushSender sender, DateTimeOffset now, CancellationToken ct)
+    public async Task<int> SendDueAsync(WebPushSender sender, NtfySender ntfy, DateTimeOffset now, CancellationToken ct)
     {
-        if (sender.PublicKey is null)
+        await using var c = await OpenAsync(ct);
+        var server = await NtfyServerAsync(c, ct);
+        if (sender.PublicKey is null && server is null)
         {
             return 0;
         }
 
-        await using var c = await OpenAsync(ct);
         var devices = new List<Guid>();
-        await using (var q = Command(c, $"SELECT d.id,u.quiet_hours_start,u.quiet_hours_end FROM householdhub.notification_devices d JOIN householdhub.users u ON u.id=d.user_id AND u.removed_at IS NULL WHERE {Ready} ORDER BY d.last_attempt_at NULLS FIRST,d.id", ("now", now)))
+        await using (var q = Command(c, $"SELECT d.id,u.quiet_hours_start,u.quiet_hours_end FROM householdhub.notification_devices d JOIN householdhub.users u ON u.id=d.user_id AND u.removed_at IS NULL WHERE {Ready} AND CASE WHEN d.topic IS NULL THEN @push ELSE @ntfy END ORDER BY d.last_attempt_at NULLS FIRST,d.id", ("now", now), ("push", sender.PublicKey is not null), ("ntfy", server is not null)))
         await using (var r = await q.ExecuteReaderAsync(ct))
         {
             while (await r.ReadAsync(ct))
@@ -356,9 +426,9 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
             var first = waiting[0];
             // The text names no task, event, or person, because a lock screen can be read by anyone.
             var message = waiting.Count > 1
-                ? new { title = "Household Hub", body = $"You have {waiting.Count} reminders.", tag = first.Id.ToString("N"), url = "/dashboard" }
-                : new { title = first.Kind switch { "task" => "Task reminder", "event" => "Calendar reminder", _ => "Routine reminder" }, body = "Open Household Hub to see it.", tag = first.Id.ToString("N"), url = $"/notifications/{first.Id}/open" };
-            var result = await sender.SendAsync(target, message, first.Id, waiting.Max(w => w.StaleAt) - now, ct);
+                ? new Message("Household Hub", $"You have {waiting.Count} reminders.", "/dashboard")
+                : new Message(first.Kind switch { "task" => "Task reminder", "event" => "Calendar reminder", _ => "Routine reminder" }, "Open Household Hub to see it.", $"/notifications/{first.Id}/open");
+            var result = await DeliverAsync(sender, ntfy, server, target, message, first.Id, waiting.Max(w => w.StaleAt) - now, ct);
             await FinishAsync(c, device, result, waiting.Select(w => w.Id).ToArray(), now, ct);
             if (result.Outcome == PushOutcome.Accepted)
             {
@@ -368,8 +438,14 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
         return sent;
     }
 
-    /// <summary>Sends a test message to one of the member's devices. Null when there is no such device or it is busy.</summary>
-    public async Task<PushResult?> SendTestAsync(WebPushSender sender, Guid member, Guid device, DateTimeOffset now, CancellationToken ct)
+    private static Task<PushResult> DeliverAsync(
+        WebPushSender sender, NtfySender ntfy, NtfyServer? server, Destination target, Message message, Guid id, TimeSpan keepFor, CancellationToken ct) =>
+        target.Topic is { } topic
+            ? ntfy.SendAsync(server, topic, message.Title, message.Body, message.Url, id, ct)
+            : sender.SendAsync(target.Push, new { title = message.Title, body = message.Body, tag = id.ToString("N"), url = message.Url }, id, keepFor, ct);
+
+    /// <summary>Sends a test message to one of the member's devices or their ntfy topic. Null when there is no such device or it is busy.</summary>
+    public async Task<PushResult?> SendTestAsync(WebPushSender sender, NtfySender ntfy, Guid member, Guid device, DateTimeOffset now, CancellationToken ct)
     {
         await using var c = await OpenAsync(ct);
         await using (var q = Command(c, "SELECT 1 FROM householdhub.notification_devices WHERE id=@device AND user_id=@member", ("device", device), ("member", member)))
@@ -391,7 +467,8 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
         }
 
         var id = Guid.NewGuid();
-        var result = await sender.SendAsync(target, new { title = "Household Hub", body = "Notifications work on this device.", tag = id.ToString("N"), url = "/notifications" }, id, TimeSpan.FromMinutes(5), ct);
+        var message = new Message("Household Hub", target.Topic is null ? "Notifications work on this device." : "Notifications through ntfy work.", "/notifications");
+        var result = await DeliverAsync(sender, ntfy, await NtfyServerAsync(c, ct), target, message, id, TimeSpan.FromMinutes(5), ct);
         await FinishAsync(c, device, result, [], now, ct);
         return result;
     }
@@ -415,11 +492,11 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
         return rows;
     }
 
-    private static async Task<PushTarget?> ClaimAsync(NpgsqlConnection c, Guid device, DateTimeOffset now, CancellationToken ct)
+    private static async Task<Destination?> ClaimAsync(NpgsqlConnection c, Guid device, DateTimeOffset now, CancellationToken ct)
     {
-        await using var q = Command(c, $"UPDATE householdhub.notification_devices d SET sending_until=@until,last_attempt_at=@now WHERE d.id=@device AND {Ready} RETURNING d.endpoint,d.p256dh,d.auth_secret", ("device", device), ("now", now), ("until", now + SendLease));
+        await using var q = Command(c, $"UPDATE householdhub.notification_devices d SET sending_until=@until,last_attempt_at=@now WHERE d.id=@device AND {Ready} RETURNING d.endpoint,d.p256dh,d.auth_secret,d.topic", ("device", device), ("now", now), ("until", now + SendLease));
         await using var r = await q.ExecuteReaderAsync(ct);
-        return await r.ReadAsync(ct) ? new(r.GetString(0), r.GetString(1), r.GetString(2)) : null;
+        return await r.ReadAsync(ct) ? new(new(r.GetString(0), r.GetString(1), r.GetString(2)), r.IsDBNull(3) ? null : r.GetString(3)) : null;
     }
 
     private static async Task ReleaseAsync(NpgsqlConnection c, Guid device, CancellationToken ct)
@@ -456,7 +533,7 @@ public sealed class ReminderStore(string? connectionString, TimeZoneInfo zone)
     }
 }
 
-public sealed class ReminderService(AuthStore auth, ReminderStore store, WebPushSender sender, ILogger<ReminderService> logger) : BackgroundService
+public sealed class ReminderService(AuthStore auth, ReminderStore store, WebPushSender sender, NtfySender ntfy, ILogger<ReminderService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -471,7 +548,7 @@ public sealed class ReminderService(AuthStore auth, ReminderStore store, WebPush
                 }
 
                 await store.RecordDueAsync(DateTimeOffset.UtcNow, stoppingToken);
-                await store.SendDueAsync(sender, DateTimeOffset.UtcNow, stoppingToken);
+                await store.SendDueAsync(sender, ntfy, DateTimeOffset.UtcNow, stoppingToken);
                 await store.DeleteOldAsync(DateTimeOffset.UtcNow, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }

@@ -14,7 +14,7 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
     public const string SessionsRevoked = "sessions.revoked", PasswordChanged = "password.changed", PasswordChangeFailed = "password.change_failed";
     public const string InviteCreated = "invite.created", InviteRevoked = "invite.revoked", InviteClaimed = "invite.claimed", InviteFailed = "invite.claim_failed";
     public const string AccountRemoved = "account.removed", AccountRemoveFailed = "account.remove_failed", AccountRestored = "account.restored", AccountPurged = "account.purged";
-    public const string RecoveryChanged = "settings.recovery_days", RetentionChanged = "settings.audit_retention_days", AdminDenied = "admin.denied";
+    public const string RecoveryChanged = "settings.recovery_days", RetentionChanged = "settings.audit_retention_days", AdminDenied = "admin.denied", NtfyChanged = "settings.ntfy";
     // The database cleanup function keeps at least this many days, whatever the setting says.
     public const int MinRetentionDays = 30, MaxRetentionDays = 3650, PageSize = 50;
 
@@ -39,6 +39,7 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
         [AccountPurged] = "Removed account deleted after its recovery window",
         [RecoveryChanged] = "Recovery window changed",
         [RetentionChanged] = "Activity log retention changed",
+        [NtfyChanged] = "ntfy server changed",
         [AdminDenied] = "Standard member tried an administrator page"
     };
 
@@ -123,10 +124,10 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
         await q.ExecuteNonQueryAsync(ct);
     }
 
-    public static string Page(IReadOnlyList<AuditEntry> rows, int retentionDays, AuthSession session, TimeZoneInfo zone)
+    public static string Page(IReadOnlyList<AuditEntry> rows, int retentionDays, AuthSession session, TimeZoneInfo zone, bool saved)
     {
         static string E(string value) => WebUtility.HtmlEncode(value);
-        var body = "<p><a href='/admin/accounts'>Back to household accounts</a></p><p>Sign-ins and administrator actions, newest first.</p>";
+        var body = "<p>Sign-ins and administrator actions, newest first.</p>";
         body += rows.Count == 0 ? "<p>No activity to show.</p>" : "<ol class='audit-log'>" + string.Concat(rows.Take(PageSize).Select(row =>
         {
             var who = row.Actor is not null ? E(row.Actor) : row.Event is SignInFailed ? "Unknown address" : row.Event is InviteFailed or SetupCodeFailed ? "Not signed in" : row.Event is AccountPurged or "setup.reopened" ? "System" : "Deleted account";
@@ -138,7 +139,7 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
             body += $"<p><a class='button-link secondary' href='/admin/activity?before={rows[PageSize - 1].Id}'>Older activity</a></p>";
         }
 
-        return body + $"<form method='post' action='/admin/activity/retention'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Days to keep activity<input type='number' min='{MinRetentionDays}' max='{MaxRetentionDays}' name='days' value='{retentionDays}' required></label><button>Save</button></form>";
+        return body + $"<form data-settings id='retention' method='post' action='/admin/activity/retention'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Days to keep activity<input type='number' min='{MinRetentionDays}' max='{MaxRetentionDays}' name='days' value='{retentionDays}' required></label>{SettingsForms.SaveRow("Save", saved)}</form>";
     }
 }
 

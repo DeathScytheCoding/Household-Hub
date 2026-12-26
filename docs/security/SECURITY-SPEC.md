@@ -729,6 +729,8 @@ If future features retrieve external URLs, import remote images, or contact exte
 
 External URL retrieval should be disabled unless a feature explicitly requires it.
 
+Exception (D-023): an administrator may set one ntfy server, which may be on the home network. The app only publishes messages to it, does not follow redirects, and never shows its answers. Members choose a topic, not an address.
+
 ⸻
 
 9. Reverse Proxy and HTTPS

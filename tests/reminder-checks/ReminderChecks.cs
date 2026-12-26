@@ -14,6 +14,9 @@ var auth = new AuthStore(runtime); var store = new ReminderStore(runtime, zone);
 using var signing = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 var service = new PushService();
 var sender = new WebPushSender(PushKey.Create("mailto:owner@example.test", Convert.ToBase64String(signing.ExportPkcs8PrivateKey())), new HttpClient(service) { Timeout = TimeSpan.FromMilliseconds(300) });
+var ntfyService = new NtfyService();
+var ntfy = new NtfySender(new HttpClient(ntfyService) { Timeout = TimeSpan.FromMilliseconds(300) });
+var ntfyServer = new NtfyServer("http://ntfy.example.test:8080", "tk_secret", "https://hub.example.test");
 var ct = CancellationToken.None; var passed = 0; var name = "";
 // June 2026 is UTC-4 in Indianapolis. This is Tuesday, 9:00 AM.
 DateTimeOffset At(int day, int hour, int minute = 0) => new(2026, 6, day, hour, minute, 0, TimeSpan.FromHours(-4));
@@ -66,12 +69,12 @@ async Task<Guid> Device(AuthSession s, string address, DateTimeOffset enabled)
     Equal(true, await store.SaveDeviceAsync(s.UserId, "Phone", target, ct));
     return (Guid)(await Sql("UPDATE householdhub.notification_devices SET enabled_at=$2 WHERE endpoint=$1 RETURNING id", target.Endpoint, enabled.UtcDateTime))!;
 }
-async Task Pass(DateTimeOffset now) { await store.RecordDueAsync(now.ToUniversalTime(), ct); await store.SendDueAsync(sender, now.ToUniversalTime(), ct); }
+async Task Pass(DateTimeOffset now) { await store.RecordDueAsync(now.ToUniversalTime(), ct); await store.SendDueAsync(sender, ntfy, now.ToUniversalTime(), ct); }
 async Task<int> Unread(AuthSession s, DateTimeOffset now) => (await store.UnreadAsync(s.UserId, now.ToUniversalTime(), ct)).Count;
 Task<long> Recorded(AuthSession s) => Count("SELECT count(*) FROM householdhub.reminders WHERE recipient_id=$1", s.UserId);
 async Task Check(string title, Func<Task> body)
 {
-    name = title; service.Reset();
+    name = title; service.Reset(); ntfyService.Reset(); await store.SaveNtfyServerAsync(null, ct);
     await Sql("TRUNCATE householdhub.users,householdhub.task_lists,householdhub.calendar_events CASCADE");
     await body();
     passed++; Console.WriteLine($"PASS: {title}");
@@ -119,7 +122,7 @@ await Check("finishing, turning off, deleting, or moving a task stops its waitin
     await auth.SetTaskCompletedAsync(a, list, done, true, ct); await Edit(a, list, off, At(2, 9), on: false); await auth.DeleteTaskAsync(a, list, deleted, ct); await Edit(a, list, moved, At(4, 9));
     // Changing only the text keeps the reminder.
     await Edit(a, list, kept, At(2, 9), title: "Reworded");
-    await store.SendDueAsync(sender, At(2, 9, 1).ToUniversalTime(), ct);
+    await store.SendDueAsync(sender, ntfy, At(2, 9, 1).ToUniversalTime(), ct);
     Equal(1, await Unread(a, At(2, 9, 1))); Equal(1, service.Sent.Count); Equal(true, service.Sent[0].Url.StartsWith("/notifications/", StringComparison.Ordinal));
     // The moved task is reminded about again at its new time.
     await Sql("UPDATE householdhub.tasks SET reminders_from=$2 WHERE id=$1", moved, At(2, 10).UtcDateTime);
@@ -292,7 +295,7 @@ await Check("turning a kind of reminder off dismisses the ones still waiting and
     var a = await Member("a@example.test"); await Device(a, "a", At(1, 0)); await Task_(a, await List(a, false), At(2, 9)); await SaveEvent(a, Event(false, new(2026, 6, 2), new(9, 0), new(12, 0)));
     await store.RecordDueAsync(At(2, 9).ToUniversalTime(), ct); Equal(2, await Unread(a, At(2, 9)));
     await store.SaveSettingsAsync(a.UserId, new(false, true, true, null, null), ct); await store.SaveSettingsAsync(a.UserId, new(true, true, true, null, null), ct);
-    await store.SendDueAsync(sender, At(2, 9, 1).ToUniversalTime(), ct); Equal(1, service.Sent.Count); Equal("Calendar reminder", service.Sent[0].Title); Equal(1, await Unread(a, At(2, 9, 1)));
+    await store.SendDueAsync(sender, ntfy, At(2, 9, 1).ToUniversalTime(), ct); Equal(1, service.Sent.Count); Equal("Calendar reminder", service.Sent[0].Title); Equal(1, await Unread(a, At(2, 9, 1)));
 });
 
 await Check("ending a repeating event earlier drops the waiting reminder for a removed date", async () =>
@@ -315,9 +318,64 @@ await Check("pushes hold no private details, and a test reports its result", asy
 {
     var a = await Member("a@example.test"); var b = await Member("b@example.test"); await Task_(a, await List(a, false), At(2, 9)); await SaveEvent(a, Event(false, new(2026, 6, 2), new(9, 0))); var device = await Device(a, "a", At(1, 0));
     await Pass(At(2, 9)); Equal(1, service.Sent.Count); Equal(false, service.Sent[0].Raw.Contains("Secret", StringComparison.Ordinal));
-    Equal(null, await store.SendTestAsync(sender, b.UserId, device, At(2, 10).ToUniversalTime(), ct));
-    Equal(PushOutcome.Accepted, (await store.SendTestAsync(sender, a.UserId, device, At(2, 10).ToUniversalTime(), ct))!.Outcome);
-    service.Mode = "503"; Equal(PushOutcome.Retry, (await store.SendTestAsync(sender, a.UserId, device, At(2, 10).ToUniversalTime(), ct))!.Outcome);
+    Equal(null, await store.SendTestAsync(sender, ntfy, b.UserId, device, At(2, 10).ToUniversalTime(), ct));
+    Equal(PushOutcome.Accepted, (await store.SendTestAsync(sender, ntfy, a.UserId, device, At(2, 10).ToUniversalTime(), ct))!.Outcome);
+    service.Mode = "503"; Equal(PushOutcome.Retry, (await store.SendTestAsync(sender, ntfy, a.UserId, device, At(2, 10).ToUniversalTime(), ct))!.Outcome);
+});
+
+async Task Topic(AuthSession s, string topic, DateTimeOffset enabled)
+{
+    await store.SaveTopicAsync(s.UserId, topic, ct);
+    await Sql("UPDATE householdhub.notification_devices SET enabled_at=$2 WHERE user_id=$1 AND topic IS NOT NULL", s.UserId, enabled.UtcDateTime);
+}
+
+await Check("ntfy gets each reminder once, without private details, next to push", async () =>
+{
+    var a = await Member("a@example.test"); await store.SaveNtfyServerAsync(ntfyServer, ct); await Device(a, "a", At(1, 0)); await Topic(a, "topic_a", At(1, 0));
+    await Task_(a, await List(a, false), At(2, 9));
+    await Task.WhenAll(Pass(At(2, 9)), Pass(At(2, 9))); await Pass(At(2, 9, 1));
+    Equal(1, service.Sent.Count); Equal(1, ntfyService.Sent.Count);
+    var sent = ntfyService.Sent[0];
+    Equal("http://ntfy.example.test:8080/", sent.Address); Equal("Bearer tk_secret", sent.Authorization); Equal("topic_a", sent.Text("topic")); Equal("Task reminder", sent.Text("title"));
+    Equal(true, sent.Text("click").StartsWith("https://hub.example.test/notifications/", StringComparison.Ordinal)); Equal(false, sent.Raw.Contains("Secret", StringComparison.Ordinal));
+});
+
+await Check("ntfy works without a push key and follows quiet hours", async () =>
+{
+    var a = await Member("a@example.test"); var list = await List(a, false); await store.SaveNtfyServerAsync(ntfyServer, ct); await Device(a, "a", At(1, 0)); await Topic(a, "topic_a", At(1, 0));
+    await store.SaveSettingsAsync(a.UserId, new(true, true, true, new(22, 0), new(7, 0)), ct); await Task_(a, list, At(2, 22)); await Task_(a, list, At(3, 1));
+    var withoutKey = new WebPushSender(null, new HttpClient(service));
+    foreach (var now in new[] { At(2, 22), At(3, 6, 59), At(3, 7), At(3, 7, 1) })
+    {
+        await store.RecordDueAsync(now.ToUniversalTime(), ct); await store.SendDueAsync(withoutKey, ntfy, now.ToUniversalTime(), ct);
+        Equal(now < At(3, 7) ? 0 : 1, ntfyService.Sent.Count);
+    }
+    Equal("You have 2 reminders.", ntfyService.Sent[0].Text("message")); Equal(0, service.Tried.Count);
+    // The browser without a key was left alone, not marked as failed.
+    Equal(1L, await Count("SELECT count(*) FROM householdhub.notification_devices WHERE topic IS NULL AND status='ready'"));
+});
+
+await Check("a failed ntfy message is tried again with the same id, and a changed server at once", async () =>
+{
+    var a = await Member("a@example.test"); await store.SaveNtfyServerAsync(ntfyServer, ct); await Topic(a, "topic_a", At(1, 0)); await Task_(a, await List(a, false), At(2, 9));
+    ntfyService.Status = HttpStatusCode.Forbidden; await Pass(At(2, 9)); await Pass(At(2, 9)); Equal(1, ntfyService.Sent.Count);
+    Equal(true, (await store.DevicesAsync(a.UserId, ct)).Single().LastError!.Contains("refused access", StringComparison.Ordinal));
+    await Pass(At(2, 9, 1)); Equal(2, ntfyService.Sent.Count);
+    ntfyService.Status = HttpStatusCode.OK; await store.SaveNtfyServerAsync(ntfyServer with { Token = null }, ct); await Pass(At(2, 9, 1)); await Pass(At(2, 9, 5));
+    Equal(3, ntfyService.Sent.Count); Equal(null, ntfyService.Sent[2].Authorization); Equal(1, ntfyService.Sent.Select(m => m.Text("sequence_id")).Distinct().Count());
+});
+
+await Check("ntfy sends nothing old, keeps to one topic, and stops without a server", async () =>
+{
+    var a = await Member("a@example.test"); var b = await Member("b@example.test"); var list = await List(a, false); await store.SaveNtfyServerAsync(ntfyServer, ct);
+    await Task_(a, list, At(2, 9)); await Task_(a, list, At(2, 10)); await Task_(a, list, At(2, 11)); await Pass(At(2, 9));
+    // Two members may share a topic, such as one on a family tablet.
+    await Topic(a, "old", At(2, 9, 30)); await Topic(a, "family", At(2, 9, 30)); await Topic(b, "family", At(2, 9, 30));
+    await Pass(At(2, 9, 31)); Equal(0, ntfyService.Sent.Count); await Pass(At(2, 10)); Equal("family", ntfyService.Sent.Single().Text("topic"));
+    var device = (await store.DevicesAsync(a.UserId, ct)).Single().Id;
+    Equal(null, await store.SendTestAsync(sender, ntfy, b.UserId, device, At(2, 10).ToUniversalTime(), ct));
+    Equal(PushOutcome.Accepted, (await store.SendTestAsync(sender, ntfy, a.UserId, device, At(2, 10).ToUniversalTime(), ct))!.Outcome); Equal(2, ntfyService.Sent.Count);
+    await store.SaveNtfyServerAsync(null, ct); Equal(null, await store.NtfyServerAsync(ct)); await Pass(At(2, 11)); Equal(2, ntfyService.Sent.Count); Equal(3, await Unread(a, At(2, 11)));
 });
 
 Console.WriteLine($"PASS: {passed} reminder checks.");
@@ -373,5 +431,30 @@ internal sealed class PushService : HttpMessageHandler
         var plain = new byte[cipher.Length];
         aes.Decrypt(HKDF.DeriveKey(HashAlgorithmName.SHA256, shared, 12, salt, "Content-Encoding: nonce\0"u8.ToArray()), cipher, body[^16..], plain);
         return Encoding.UTF8.GetString(plain[..^1]);
+    }
+}
+
+internal sealed record SentNtfy(string Address, string? Authorization, string Raw)
+{
+    public string Text(string name) { using var json = JsonDocument.Parse(Raw); return json.RootElement.GetProperty(name).GetString()!; }
+}
+
+/// <summary>Answers like an ntfy server and keeps every request, including the ones it refuses.</summary>
+internal sealed class NtfyService : HttpMessageHandler
+{
+    private readonly Lock _gate = new();
+    public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+    public List<SentNtfy> Sent { get; } = [];
+    public void Reset() { Status = HttpStatusCode.OK; Sent.Clear(); }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        var raw = await request.Content!.ReadAsStringAsync(ct);
+        lock (_gate)
+        {
+            Sent.Add(new(request.RequestUri!.AbsoluteUri, request.Headers.Authorization?.ToString(), raw));
+        }
+
+        return new(Status);
     }
 }

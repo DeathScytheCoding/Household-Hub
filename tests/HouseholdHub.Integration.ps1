@@ -358,6 +358,14 @@ try
         {
             throw 'Dashboard omitted a due notification-enabled task.'
         }
+        # A due task shows without a reminder, and one with only a date says so instead of naming midnight.
+        $quietTask = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks" -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $taskCsrf.Groups[1].Value; title = 'Water plants today'; dueDate = $todayLocal; priority = '2' }
+        $quietDue = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/dashboard' -Headers @{ Cookie = "householdhub_session=$sessionToken" }
+        $quietCard = [regex]::Match($quietDue.Content, "<li class='task-row[^>]*>(?:(?!</li>).)*Water plants today(?:(?!</li>).)*</li>").Value
+        if ($quietTask.StatusCode -ne 302 -or $quietCard -notmatch 'Due today' -or $quietCard -match '12:00 AM|overdue|missed')
+        {
+            throw "A task due today without a reminder or a time was missing or shown wrongly: $quietCard"
+        }
         $editTaskCsrf = [regex]::Match($sharedDetail.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/edit'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         if (-not $editTaskCsrf.Success)
         {
@@ -660,10 +668,17 @@ try
         # Links between pages follow the same rule, and backlinks show only what the reader can open.
         $pageLinkWarning = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/links" -Headers $adminHeaders -Fields @{ csrf = $adminPageCsrf; page = $adminPrivatePage }
         $pageLink = Invoke-HouseholdForm -Uri "$base/pages/$adminPrivatePage/links" -Headers $adminHeaders -Fields @{ csrf = $adminPageCsrf; page = $sharedPage }
+        # Every part of the path above a page is a link, and a page below the first level always has a way back.
+        $trailView = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        $trailEdit = Invoke-WebRequest -Uri "$base/pages/$sharedPage/edit" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        if ($trailView.Content -notmatch "<a href='/dashboard'>Home</a>.*<a href='/pages'>Pages</a>.*aria-current='page'>Furnace filter<" -or $trailView.Content -notmatch "class='back-button wide-only' href='/pages'" -or $trailEdit.Content -notmatch "class='back-button' href='/pages/$sharedPage'")
+        {
+            throw 'A page was missing its breadcrumbs or back button.'
+        }
         $selfLink = Invoke-HouseholdForm -Uri "$base/pages/$sharedPage/links" -Headers $adminHeaders -Fields @{ csrf = $adminPageCsrf; page = $sharedPage }
         $adminBacklinks = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$sessionToken" }
         $memberBacklinks = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$memberToken" }
-        if ($pageLinkWarning.StatusCode -ne 409 -or $pageLink.StatusCode -ne 302 -or $selfLink.StatusCode -ne 404 -or $adminBacklinks.Content -notmatch 'Safe combination' -or $memberBacklinks.Content -match 'Safe combination' -or $memberBacklinks.Content -notmatch 'Feed the cat')
+        if ($pageLinkWarning.StatusCode -ne 409 -or $pageLink.StatusCode -ne 302 -or $pageLink.Headers['Location'] -ne "/pages/$adminPrivatePage/edit#links" -or $selfLink.StatusCode -ne 404 -or $adminBacklinks.Content -notmatch 'Safe combination' -or $memberBacklinks.Content -match 'Safe combination' -or $memberBacklinks.Content -notmatch 'Feed the cat')
         {
             throw 'Page links or backlinks did not follow page visibility.'
         }
@@ -705,6 +720,14 @@ try
         }
         $png = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
         $pdf = [System.Text.Encoding]::ASCII.GetBytes("%PDF-1.4`n%%EOF")
+        # A page without files stays clean, and the form waits in a closed dialog.
+        $withoutFiles = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        $editing = Invoke-WebRequest -Uri "$base/pages/$sharedPage/edit" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        $withForm = Invoke-WebRequest -Uri "$base/pages/$sharedPage/edit?add=file" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        if ($withoutFiles.Content -match 'Images and files|Add images|Link a page|No other pages|Related pages|Delete this page' -or $editing.Content -notmatch 'Add images' -or $editing.Content -notmatch "id=.links.>.h2>Related pages" -or $editing.Content -notmatch 'Delete this page' -or $editing.Content -notmatch "<dialog id='add-file' aria-labelledby='add-file-title'>" -or $withForm.Content -notmatch "aria-labelledby='add-file-title' open>")
+        {
+            throw 'The page was not clean, or editing it lacked files, links or deletion.'
+        }
         $sharedPng = Send-PageFile $sharedPage $memberHeaders $memberPageCsrf 'panel.png' $png
         $privatePdf = Send-PageFile $adminPrivatePage $adminHeaders $adminPageCsrf 'safe.html' $pdf
         if ($sharedPng.StatusCode -ne 302 -or $privatePdf.StatusCode -ne 302)
@@ -722,6 +745,10 @@ try
         $forgedUpload = Send-PageFile $sharedPage $adminHeaders ('0' * 64) 'forged.png' $png
         $deniedUpload = Send-PageFile $adminPrivatePage $memberHeaders $memberPageCsrf 'denied.png' $png
         $uploadCodes = @($largestUpload, $tooLargeUpload, $disguised, $emptyUpload, $forgedUpload, $deniedUpload).StatusCode -join ','
+        if ($disguised.Content -notmatch "aria-labelledby='add-file-title' open>.*role='alert'>Choose a JPEG")
+        {
+            throw 'A refused file did not open the dialog with the reason.'
+        }
         if ($uploadCodes -ne '302,413,415,400,400,404')
         {
             throw "File upload limits returned $uploadCodes."
@@ -743,6 +770,17 @@ try
         if ($memberPdf.StatusCode -ne 404 -or $crossPage.StatusCode -ne 404 -or [string]$anonymousImage.Content -notmatch 'Sign in')
         {
             throw 'A page file was available to someone who cannot open its page.'
+        }
+        # An installed app has no back button, so images open on a page that has one and never replace the app.
+        $filesList = Invoke-WebRequest -Uri "$base/pages/$sharedPage" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        $imageView = Invoke-WebRequest -Uri "$base/pages/$sharedPage/files/$sharedPngId/view" -Headers @{ Cookie = "householdhub_session=$memberToken" }
+        if ($filesList.Content -match "href='/pages/$sharedPage/files/$sharedPngId'" -or $filesList.Content -notmatch "href='/pages/$sharedPage/files/$sharedPngId/view'>panel.png")
+        {
+            throw 'An image still opens without a way back.'
+        }
+        if ($imageView.Content -notmatch "class='back-button' href='/pages/$sharedPage'" -or $imageView.Content -notmatch "<img src='/pages/$sharedPage/files/$sharedPngId' alt='panel.png'>")
+        {
+            throw 'The image view was missing its image or its back button.'
         }
         # A photo holds its location in EXIF. The stored copy must not, but it must still be turned upright.
         $jpegStart = [Convert]::FromHexString('FFD8'); $jpegPicture = [Convert]::FromHexString('FFDA00021234FFD9')
@@ -844,6 +882,11 @@ try
         if ($emptyDashboard.Content -match '<h2>Calendar</h2>')
         {
             throw 'Dashboard showed an empty calendar section.'
+        }
+        # The dashboard leads with what needs doing and ways to add something, without a promotional card.
+        if ($emptyDashboard.Content -match "class='welcome'" -or $emptyDashboard.Content -notmatch "class='quick-add'.*\+ Task.*href='/calendar/new\?date=.*href='/pages/new'>\+ Page<.*href='/routines/new'")
+        {
+            throw 'The dashboard kept its promotional card or lacked the quick add buttons.'
         }
         $sharedEvent = New-TestEvent $adminHeaders $adminPageCsrf @{ title = 'Dentist <b>visit</b>'; startDate = $todayIso; startTime = '09:00'; endTime = '10:30'; location = 'Main St'; notes = "Bring card`nPark behind"; shared = 'yes' }
         $privateEvent = New-TestEvent $adminHeaders $adminPageCsrf @{ title = 'Admin surprise plan'; startDate = $todayIso; allDay = 'yes' }
@@ -1573,7 +1616,14 @@ try
         {
             throw 'Notification settings could not be saved.'
         }
+        # Saving leads back to a page that confirms it, and only then.
+        $savedSettings = & $guardPost '/notifications/settings' @{ tasks = 'yes'; calendar = 'yes'; quietStart = '22:00'; quietEnd = '07:00' }
+        $confirmation = (& $guardGet ([string]$savedSettings.Headers['Location'] -replace '#.*')).Content
         $notifications = & $guardGet '/notifications'
+        if ($confirmation -notmatch "Save settings</button><span role='status'>Saved<" -or $notifications.Content -notmatch "Save settings</button><span role='status'><")
+        {
+            throw 'Saving the notification settings was not confirmed.'
+        }
         if ($notifications.Content -notmatch "name='tasks' value='yes' checked" -or $notifications.Content -match "name='routines' value='yes' checked" -or $notifications.Content -notmatch "name='quietStart' value='22:00'")
         {
             throw 'Notification settings were not kept.'
@@ -1653,6 +1703,48 @@ try
         elseif ($device.StatusCode -ne 400 -or $device.Content -notmatch 'not set up' -or $notifications.Content -notmatch 'not set up')
         {
             throw 'Push did not report that it is not set up.'
+        }
+
+        $authStage = 'ntfy'
+        if ((& $guardPost '/notifications/ntfy' @{ topic = 'early' }).StatusCode -ne 400)
+        {
+            throw 'A topic was accepted before the household had an ntfy server.'
+        }
+        foreach ($address in @('ntfy.example.test', 'file:///etc/passwd', 'https://user:password@ntfy.example.test', 'https://ntfy.example.test/topic'))
+        {
+            if ((& $guardPost '/admin/ntfy' @{ address = $address }).StatusCode -ne 400)
+            {
+                throw "The ntfy server address $address was accepted."
+            }
+        }
+        $ntfySaved = & $guardPost '/admin/ntfy' @{ address = 'http://127.0.0.1:9/'; token = 'tk_integration' }
+        $ntfyAdmin = (& $guardGet '/admin/ntfy').Content
+        if ($ntfySaved.StatusCode -ne 302 -or $ntfyAdmin -notmatch "value='http://127.0.0.1:9'" -or $ntfyAdmin -notmatch "name='opens' type='url' value='http://127.0.0.1:8081'" -or $ntfyAdmin -notmatch 'A token is saved' -or $ntfyAdmin -match 'tk_integration')
+        {
+            throw 'The ntfy server was not saved, or its token was shown again.'
+        }
+        $ntfyStored = { (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT string_agg(value,',' ORDER BY key) FROM householdhub.settings WHERE key LIKE 'ntfy%'" | Out-String).Trim() }
+        $null = & $guardPost '/admin/ntfy' @{ address = 'http://127.0.0.1:9'; opens = 'https://hub.example.test' }
+        $sameServer = & $ntfyStored
+        $null = & $guardPost '/admin/ntfy' @{ address = 'http://127.0.0.1:10' }
+        $otherServer = & $ntfyStored
+        if ($sameServer -ne 'http://127.0.0.1:9,https://hub.example.test,tk_integration' -or $otherServer -ne 'http://127.0.0.1:10,http://127.0.0.1:8081')
+        {
+            throw "The ntfy token was lost, or kept for another server: $sameServer then $otherServer"
+        }
+        if ((& $guardPost '/notifications/ntfy' @{ topic = '../v1/account' }).StatusCode -ne 400 -or (& $guardPost '/notifications/ntfy' @{ topic = 'my-topic' }).StatusCode -ne 302)
+        {
+            throw 'ntfy topics were not checked or saved.'
+        }
+        $ntfyPage = (& $guardGet '/notifications').Content
+        $topicId = [regex]::Match($ntfyPage, "<strong>my-topic</strong>.*?/notifications/devices/([0-9a-f-]{36})/test").Groups[1].Value
+        if (-not $topicId -or (& $guardPost "/notifications/devices/$topicId/test" @{}).Headers['Location'] -ne '/notifications?test=failed' -or (& $guardGet '/notifications').Content -notmatch 'The ntfy server could not be reached')
+        {
+            throw 'A failed ntfy test did not say why.'
+        }
+        if ((& $guardPost "/notifications/devices/$topicId/remove" @{}).StatusCode -ne 302 -or (& $guardPost '/admin/ntfy' @{ address = '' }).StatusCode -ne 302 -or (& $ntfyStored) -ne '')
+        {
+            throw 'ntfy could not be turned off.'
         }
 
         $authStage = 'sign-in rate limit'

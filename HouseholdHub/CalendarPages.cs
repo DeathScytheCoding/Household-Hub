@@ -58,7 +58,7 @@ public static class CalendarPages
                 return KnowledgePages.SignIn(ctx);
             }
 
-            return html(ctx, "New event", Editor(ctx, session, null, new("", "", "", false, false, Iso(Day(ctx.Request.Query["date"]) ?? Today(zone)), "", "", ""), true, zone, repeatFields), nav: "calendar", session: session);
+            return html(ctx, "New event", Editor(ctx, session, null, new("", "", "", false, false, Iso(Day(ctx.Request.Query["date"]) ?? Today(zone)), "", "", ""), true, zone, repeatFields), nav: "calendar", session: session, parents: []);
         });
 
         app.MapPost("/calendar", async (HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>
@@ -78,7 +78,7 @@ public static class CalendarPages
             var draft = ReadDraft(form); var (details, problem) = Parse(draft, zone);
             if (details is null)
             {
-                return html(ctx, "New event", Editor(ctx, session, null, draft, true, zone, repeatFields, problem), 400, "calendar", session);
+                return html(ctx, "New event", Editor(ctx, session, null, draft, true, zone, repeatFields, problem), 400, "calendar", session, []);
             }
 
             var id = await store.CreateAsync(session, details, ct);
@@ -104,7 +104,7 @@ public static class CalendarPages
             var body = Detail(item, occurrence ?? upcoming, session, zone) + TaskLinks(item, session, await store.TasksForEventAsync(session, id, ct), await store.PickerTasksAsync(session, id, ct));
             // The content security policy blocks inline confirm() handlers, so deletion uses a required checkbox, as on pages.
             body += $"<details class='list-settings'><summary>Delete this event</summary><form method='post' action='/calendar/{id}/delete'>{Csrf(session)}<p>{(item.Repeats ? "This removes every date of the event, past and future" : "This removes the event")}{(item.IsShared ? ", for everyone in the household." : ".")} It cannot be undone.</p><label class='check-label'><input type='checkbox' name='confirm' value='yes' required><span>Yes, delete this event</span></label><button class='danger'>Delete event</button></form></details>";
-            return html(ctx, item.Title, body, nav: "calendar", session: session);
+            return html(ctx, item.Title, body, nav: "calendar", session: session, parents: []);
         });
 
         app.MapGet("/calendar/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>
@@ -123,7 +123,7 @@ public static class CalendarPages
             var draft = new Draft(item.Title, item.Location, item.Notes, item.IsShared, item.AllDay, Iso(item.StartDate), Clock(item.StartTime), item.EndDate == item.StartDate ? "" : Iso(item.EndDate), Clock(item.EndTime),
                 item.Frequency, item.Interval.ToString(CultureInfo.InvariantCulture), item.UntilDate is { } until ? Iso(until) : "", item.Version,
                 item.ReminderOffset?.ToString(CultureInfo.InvariantCulture) ?? "none", Clock(item.ReminderTime));
-            return html(ctx, "Edit event", Editor(ctx, session, id, draft, item.OwnerId == session.UserId, TimeZoneInfo.FindSystemTimeZoneById(item.TimeZoneId), repeatFields), nav: "calendar", session: session);
+            return html(ctx, "Edit event", Editor(ctx, session, id, draft, item.OwnerId == session.UserId, TimeZoneInfo.FindSystemTimeZoneById(item.TimeZoneId), repeatFields), nav: "calendar", session: session, parents: [new(item.Title, $"/calendar/{id}")]);
         });
 
         app.MapPost("/calendar/{id:guid}/edit", async (Guid id, HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>
@@ -163,7 +163,7 @@ public static class CalendarPages
                 problem = "This event changed while you were editing, so your version below is not saved yet. Open the event in another tab to compare. Saving again replaces the newer version.";
                 draft = draft with { Version = latest.Version }; status = 409;
             }
-            return html(ctx, "Edit event", Editor(ctx, session, id, draft, item.OwnerId == session.UserId, eventZone, repeatFields, problem), status, "calendar", session);
+            return html(ctx, "Edit event", Editor(ctx, session, id, draft, item.OwnerId == session.UserId, eventZone, repeatFields, problem), status, "calendar", session, [new(item.Title, $"/calendar/{id}")]);
         }).WithMetadata(new RequestSizeLimitAttribute(MaxEventRequest));
 
         app.MapPost("/calendar/{id:guid}/delete", (Guid id, HttpContext ctx, AuthStore auth, CalendarStore store, CancellationToken ct) =>

@@ -62,7 +62,9 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 
 | ID | Backlog item | Verification needed |
 | --- | --- | --- |
-| B-017 | Nightly and stable image trains | The run on the sprint branch publishes `nightly` and leaves `latest` alone; the run on `main` after the merge publishes `latest` |
+| B-021 | Image view with no way back | On an iPhone, in the installed app: open an image and a PDF from a page and come back (K-007) |
+| B-022 | ntfy notifications | Under Household accounts, set the ntfy server, then a topic under Notifications, and send a test |
+| B-023 | Demo-like dashboard | Open the dashboard on a phone and a computer and try the four quick add buttons |
 | SEC-01 | Hardened base deployment | **In progress** — repository controls and CI checks are implemented; off-host recovery exercise is deferred until after MVP |
 | SEC-02 | Target-host network checks | **In progress** — proxy, firewall, and egress checks reported verified; `scripts/security_check.py` now runs the network-isolation matrix and the public checks; running it on the real host is left |
 | SEC-03 | Off-host backup and restore exercise | **Ready for the operator** — off-site copy with checks and retention, restore drill, and key handling are scripted and tested in CI; setting them up and restoring a real off-site backup is left, after MVP at operator direction |
@@ -74,6 +76,11 @@ Passed verification. Newest first.
 
 | ID | Backlog item | Sprint / evidence |
 | --- | --- | --- |
+| B-018 | Back navigation and breadcrumbs | Sprint 03 |
+| B-019 | Settings save feedback | Sprint 03 |
+| B-020 | Image upload dialog | Sprint 03 |
+| B-024 | Due tasks missing from dashboard | Sprint 03 |
+| B-017 | Nightly and stable image trains | Sprint 02 — both images were published as `nightly` from the sprint branch and as `latest` after the merge |
 | B-006 | Changelog | Sprint 01 |
 | B-005 | README layout | Sprint 01 |
 | B-004 | Code formatting | Sprint 01 |
