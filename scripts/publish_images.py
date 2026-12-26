@@ -34,12 +34,17 @@ def run(*command: str) -> str:
     return subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def version_at(ref: str) -> str:
-    """Return the version in the project file as of a commit."""
-    match = re.search(r"<Version>([^<]+)</Version>", run("git", "show", f"{ref}:{PROJECT_FILE}"))
+def version_in(project: str, ref: str) -> str:
+    """Return the version in the text of the project file."""
+    match = re.search(r"<Version>([^<]+)</Version>", project)
     if match is None:
         raise SystemExit(f"{ref} has no version in {PROJECT_FILE}.")
     return match.group(1)
+
+
+def version_at(ref: str) -> str:
+    """Return the version in the project file as of a commit in this checkout."""
+    return version_in(run("git", "show", f"{ref}:{PROJECT_FILE}"), ref)
 
 
 def plan(branch: str, candidate: str, stable: str, changed: list[str], run_id: str) -> dict | None:
@@ -65,6 +70,16 @@ def plan(branch: str, candidate: str, stable: str, changed: list[str], run_id: s
             raise ValueError(f"the images changed, so raise the version above {stable}")
         return None
     return compute_tags(candidate, stable, branch, CHANNEL, run_id)
+
+
+def alias_is_stale(branch: str, source: str, tip: str, candidate: str, tip_version: str) -> bool:
+    """Return whether a newer push will move the alias itself, so that this run must leave it alone.
+
+    A newer push to main with the same version publishes nothing, so this run still has to move latest.
+    """
+    if tip == source:
+        return False
+    return branch != "main" or tip_version != candidate
 
 
 def published_revision(reference: str) -> str | None:
@@ -160,7 +175,12 @@ def main() -> int:
 
     # A newer push may have arrived. Its run moves the alias, so this one must not move it back.
     tip = run("gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/heads/{branch}", "--jq", ".object.sha")
+    tip_version = candidate
     if tip != source:
+        # The newer commit is not in this checkout, and the checkout keeps no credentials to fetch it with.
+        path = f"repos/{os.environ['GITHUB_REPOSITORY']}/contents/{PROJECT_FILE}?ref={tip}"
+        tip_version = version_in(run("gh", "api", path, "-H", "Accept: application/vnd.github.raw"), tip)
+    if alias_is_stale(branch, source, tip, candidate, tip_version):
         report(f"{branch} has moved on, so {alias} was left alone.")
         return 0
     for repository, value in published:
