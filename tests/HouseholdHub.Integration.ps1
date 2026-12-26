@@ -194,7 +194,12 @@ try
             throw 'Invitation form CSRF token was missing.'
         }
         $authStage = 'single use invitation creation'
-        $inviteResponse = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'member@example.test' }
+        $unconfirmedInvite = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'member@example.test'; password = 'not-the-administrator-password' }
+        if ($unconfirmedInvite.StatusCode -ne 400 -or $unconfirmedInvite.Content -match '<code>')
+        {
+            throw 'An invitation was created without the administrator password.'
+        }
+        $inviteResponse = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'member@example.test'; password = 'a-secure-test-passphrase-with-15-chars' }
         $inviteMatch = [regex]::Match($inviteResponse.Content, '<code>([0-9a-f]{64})</code>')
         if ($inviteResponse.StatusCode -ne 200 -or -not $inviteMatch.Success -or $inviteResponse.Content -match '/invite/claim\?code=')
         {
@@ -213,12 +218,12 @@ try
         {
             throw 'Invitation code was reusable.'
         }
-        $duplicateMember = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'member@example.test' }
+        $duplicateMember = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'member@example.test'; password = 'a-secure-test-passphrase-with-15-chars' }
         if ($duplicateMember.StatusCode -ne 409)
         {
             throw 'An active account received another invitation.'
         }
-        $invalidInviteCsrf = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = 'invalid'; email = 'csrf@example.test' }
+        $invalidInviteCsrf = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = 'invalid'; email = 'csrf@example.test'; password = 'a-secure-test-passphrase-with-15-chars' }
         if ($invalidInviteCsrf.StatusCode -ne 400)
         {
             throw 'Invalid administrator CSRF token was accepted.'
@@ -226,7 +231,7 @@ try
         $authStage = 'revoked and expired invitations'
         foreach ($kind in @('revoked', 'expired'))
         {
-            $testInvite = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = "$kind@example.test" }
+            $testInvite = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = "$kind@example.test"; password = 'a-secure-test-passphrase-with-15-chars' }
             $testCode = [regex]::Match($testInvite.Content, '<code>([0-9a-f]{64})</code>')
             if ($testInvite.StatusCode -ne 200 -or -not $testCode.Success)
             {
@@ -256,7 +261,7 @@ try
             }
         }
         $authStage = 'concurrent invitation claim'
-        $parallelInvite = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'concurrent@example.test' }
+        $parallelInvite = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'concurrent@example.test'; password = 'a-secure-test-passphrase-with-15-chars' }
         $parallelCode = [regex]::Match($parallelInvite.Content, '<code>([0-9a-f]{64})</code>')
         if ($parallelInvite.StatusCode -ne 200 -or -not $parallelCode.Success)
         {
@@ -1046,7 +1051,7 @@ try
         {
             throw 'Standard user could access administrator account management.'
         }
-        $standardInviteDenied = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$memberToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'forbidden@example.test' }
+        $standardInviteDenied = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$memberToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'forbidden@example.test'; password = 'a-secure-test-passphrase-with-15-chars' }
         if ($standardInviteDenied.StatusCode -ne 404)
         {
             throw 'Standard user could issue an invitation.'
@@ -1232,7 +1237,7 @@ try
         {
             throw 'An active member could not edit a shared list after its owner was removed.'
         }
-        $duplicateRecoverable = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'member@example.test' }
+        $duplicateRecoverable = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'member@example.test'; password = 'a-secure-test-passphrase-with-15-chars' }
         if ($duplicateRecoverable.StatusCode -ne 409)
         {
             throw 'Recoverable account received another invitation.'
@@ -1258,7 +1263,7 @@ try
             throw 'Administrator view omitted removal or recovery dates.'
         }
         $restoreCsrf = [regex]::Match($adminPage.Content, "action='/admin/restore'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
-        $restored = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/restore' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $restoreCsrf.Groups[1].Value; id = $memberId.Trim() }
+        $restored = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/restore' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $restoreCsrf.Groups[1].Value; id = $memberId.Trim(); password = 'a-secure-test-passphrase-with-15-chars' }
         if (-not $restoreCsrf.Success -or $restored.StatusCode -ne 302)
         {
             throw 'Member could not be restored during the recovery window.'
@@ -1356,13 +1361,13 @@ try
         {
             throw 'Could not prepare the expired account invitation check.'
         }
-        $reinvite = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers $adminHeaders -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'concurrent@example.test' }
+        $reinvite = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/invite' -Headers $adminHeaders -Fields @{ csrf = $inviteCsrf.Groups[1].Value; email = 'concurrent@example.test'; password = 'a-secure-test-passphrase-with-15-chars' }
         $expiredPages = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.knowledge_pages WHERE title='Expired personal page'"
         if ($reinvite.StatusCode -ne 200 -or $expiredPages.Trim() -ne '0')
         {
             throw "Inviting an expired account again failed (HTTP $($reinvite.StatusCode)) or kept its personal pages."
         }
-        $lateRestore = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/restore' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $restoreCsrf.Groups[1].Value; id = $memberId.Trim() }
+        $lateRestore = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/admin/restore' -Headers ($formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }) -Fields @{ csrf = $restoreCsrf.Groups[1].Value; id = $memberId.Trim(); password = 'a-secure-test-passphrase-with-15-chars' }
         if ($lateRestore.StatusCode -ne 400)
         {
             throw 'Expired account could still be restored.'
@@ -1383,6 +1388,50 @@ try
             throw 'Sign-out did not ask the browser to drop what it kept.'
         }
         $authStage = 'successful login'
+        $authStage = 'stay signed in'
+        $signIn = @{ csrf = 'first-run-form-token-v1'; email = 'admin@example.test'; password = 'a-secure-test-passphrase-with-15-chars' }
+        $remembered = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/login' -Headers $formHeaders -Fields ($signIn + @{ remember = 'yes' })
+        $rememberedCookie = [string]$remembered.Headers['Set-Cookie']
+        $rememberedToken = [regex]::Match($rememberedCookie, 'householdhub_session=([0-9a-f]{64})').Groups[1].Value
+        if ($rememberedCookie -notmatch 'max-age=31536000' -or -not $rememberedToken)
+        {
+            throw 'A remembered sign-in did not get a lasting cookie.'
+        }
+        $unused = @(
+            @{ Token = $rememberedToken; Age = '89 days'; SignedIn = $true }
+            @{ Token = $rememberedToken; Age = '91 days'; SignedIn = $false }
+        )
+        $forgotten = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/login' -Headers $formHeaders -Fields $signIn
+        $forgottenCookie = [string]$forgotten.Headers['Set-Cookie']
+        if ($forgottenCookie -notmatch 'max-age=43200')
+        {
+            throw 'A sign-in without the box ticked outlasted 12 hours.'
+        }
+        $forgottenToken = [regex]::Match($forgottenCookie, 'householdhub_session=([0-9a-f]{64})').Groups[1].Value
+        $unused += @(
+            @{ Token = $forgottenToken; Age = '29 minutes'; SignedIn = $true }
+            @{ Token = $forgottenToken; Age = '31 minutes'; SignedIn = $false }
+        )
+        foreach ($case in $unused)
+        {
+            $hash = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($case.Token))).ToLowerInvariant()
+            docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -v ON_ERROR_STOP=1 -qc "UPDATE householdhub.sessions SET last_seen_at=now()-interval '$($case.Age)' WHERE token_hash='$hash'"
+            $answer = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/account' -Headers @{ Cookie = "householdhub_session=$($case.Token)" }
+            if (($answer.Content -match 'Signed in as') -ne $case.SignedIn)
+            {
+                throw "A session unused for $($case.Age) was treated wrongly."
+            }
+        }
+        # An app update must not sign anyone out.
+        $lasting = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/login' -Headers $formHeaders -Fields ($signIn + @{ remember = 'yes' })
+        $lastingToken = [regex]::Match([string]$lasting.Headers['Set-Cookie'], 'householdhub_session=([0-9a-f]{64})').Groups[1].Value
+        docker compose @composeArgs restart app
+        docker compose @composeArgs up -d --no-build --wait app
+        $afterRestart = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/account' -Headers @{ Cookie = "householdhub_session=$lastingToken" }
+        if ($LASTEXITCODE -ne 0 -or $afterRestart.Content -notmatch 'Signed in as')
+        {
+            throw 'A restart of the app signed a member out.'
+        }
         $login = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/login' -Headers $formHeaders -Fields @{ csrf = 'first-run-form-token-v1'; email = 'admin@example.test'; password = 'a-secure-test-passphrase-with-15-chars' }
         $loginCookieMatch = [regex]::Match([string]$login.Headers['Set-Cookie'], 'householdhub_session=([0-9a-f]{64})')
         if ($login.StatusCode -ne 302 -or -not $loginCookieMatch.Success)

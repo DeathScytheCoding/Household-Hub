@@ -84,6 +84,7 @@ services:
       - ./scripts/migrations/011-routines.sql:/docker-entrypoint-initdb.d/30-routines.sql:ro
       - ./scripts/migrations/012-reminders.sql:/docker-entrypoint-initdb.d/31-reminders.sql:ro
       - ./scripts/migrations/013-ntfy.sql:/docker-entrypoint-initdb.d/32-ntfy.sql:ro
+      - ./scripts/migrations/014-remembered-sessions.sql:/docker-entrypoint-initdb.d/33-remembered-sessions.sql:ro
     networks:
       - backend
     logging: *logging
