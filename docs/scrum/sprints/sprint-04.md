@@ -49,3 +49,4 @@ See each item in [BACKLOG.md](../BACKLOG.md).
 
 | Date | Done | Next | Waiting on | Confidence |
 | --- | --- | --- | --- | --- |
+| 2026-12-26 | B-025 to B-027 and B-029 built | Full checks, then the Jira import list | The user's approval of the list | Medium |

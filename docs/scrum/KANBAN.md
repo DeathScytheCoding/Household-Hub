@@ -37,11 +37,7 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-025 | Dev standards v1.4.0 | Sprint 04 |
-| B-026 | Development branch and versioned images | Sprint 04 |
-| B-027 | Dependency updates | Sprint 04 |
-| B-028 | Planning moved to Jira | Sprint 04 |
-| B-029 | Merged sprint branch cleanup | Sprint 04 |
+| — | Nothing here | |
 
 ## In progress
 
@@ -49,7 +45,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-028 | Planning moved to Jira | Waiting for the user to approve the import list |
 
 ## Blocked / needs decision
 
@@ -66,6 +62,10 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 
 | ID | Backlog item | Verification needed |
 | --- | --- | --- |
+| B-025 | Dev standards v1.4.0 | Sprint review |
+| B-026 | Development branch and versioned images | After the merge: create `development`, set `CONTAINER_PUBLISH_ENABLED`, and check the first nightly and stable images |
+| B-027 | Dependency updates | Full checks on the sprint branch |
+| B-029 | Merged sprint branch cleanup | The sprint branch is deleted after the merge |
 | B-021 | Image view with no way back | On an iPhone, in the installed app: open an image and a PDF from a page and come back (K-007) |
 | B-022 | ntfy notifications | Under Household accounts, set the ntfy server, then a topic under Notifications, and send a test |
 | B-023 | Demo-like dashboard | Open the dashboard on a phone and a computer and try the four quick add buttons |
