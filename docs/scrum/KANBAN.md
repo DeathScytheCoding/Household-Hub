@@ -62,6 +62,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 
 | ID | Backlog item | Verification needed |
 | --- | --- | --- |
+| B-023 | Demo-like dashboard | In the nightly build: the dashboard looks right and the quick add buttons work |
 | B-018 | Back navigation and breadcrumbs | In the nightly build: the back buttons on a computer, and that the phone app feels right |
 | B-019 | Settings save feedback | In the nightly build: save the notification settings and see the button and "Saved" |
 | B-020 | Image upload dialog | In the nightly build: an opened page is clean, and under Edit page add an image and a PDF, link a page, and save |

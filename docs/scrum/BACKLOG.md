@@ -48,6 +48,7 @@ An item may move from Proposed to Ready only when:
 | B-020 | Image upload dialog | feat | P1 | 3 | SPEC §3.3 |
 | B-021 | Image view with no way back | fix | P1 | 2 | SPEC §3.3 |
 | B-022 | ntfy notifications | feat | P1 | 8 | SPEC §8 |
+| B-023 | Demo-like dashboard | fix | P1 | 3 | SPEC §3.1 |
 | SEC-01 | Hardened base deployment | feat | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
 | SEC-02 | Target-host network checks | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
 | SEC-03 | Off-host backup and restore exercise | chore | P1 | — | [SECURITY-SPEC](../security/SECURITY-SPEC.md) |
@@ -306,6 +307,21 @@ An item may move from Proposed to Ready only when:
   - A saved token is never sent to a different server
   - It works without a push key, in Docker Compose and in the Portainer stack
 - **Notes:** 2026-12-25: asked for by the user as part of the first patch
+
+### B-023 Demo-like dashboard
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** SPEC §3.1
+- **From idea:** The dashboard looks like a demo; it should be clean, show what needs doing and make adding things easy
+- **Depends on:** none
+- **Description:** A plain dashboard with quick add buttons in place of the welcome card.
+- **Acceptance criteria:**
+  - The dashboard has no welcome card
+  - Tasks due come first, and empty sections are not shown
+  - A task, event, page or routine can be started from the dashboard with one tap, plus choosing a list when there are several
+- **Notes:** 2026-12-26: asked for by the user after trying the nightly
 
 ### SEC-01 Hardened base deployment
 

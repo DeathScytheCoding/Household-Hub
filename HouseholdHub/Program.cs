@@ -185,31 +185,36 @@ routes.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, CalendarSto
     var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime);
     var lists = await store.ListsAsync(session, ct);
     var tasks = await store.DashboardTasksAsync(session, today, zone, ct);
-    var body = "<section class='welcome'><p class='eyebrow'>YOUR HOUSEHOLD, IN VIEW</p><h2>Tasks that need attention.</h2><p>Keep the next step clear for everyone in your household.</p><a class='primary' href='/lists'>Open your lists</a></section>";
-    body += await NotificationPages.DashboardSectionAsync(reminders, session, zone, ct);
-    body += await CalendarPages.DashboardSectionAsync(calendar, session, zone, today, ct);
-    if (lists.Count == 0)
-    {
-        body += $"<section class='next'><h2>Start with a list</h2><p>Create a personal list for yourself or a shared list for the household.</p><a class='primary' href='/lists/new'>Create a list</a></section>";
-    }
-
+    var sections = "";
     if (tasks.Count > 0)
     {
-        body += "<section class='task-section'><h2>Tasks due</h2><ul class='task-list'>";
+        sections += "<section class='task-section'><h2>Tasks due</h2><ul class='task-list'>";
         foreach (var task in tasks)
         {
-            body += TaskCard(task, session, zone, referrer: "/dashboard");
+            sections += TaskCard(task, session, zone, referrer: "/dashboard");
         }
 
-        body += "</ul></section>";
-    }
-    else if (lists.Count > 0)
-    {
-        body += "<section class='next'><h2>Nothing due today</h2><p>Tasks with reminders on appear here when they are due today or overdue.</p><a href='/lists'>Review your lists</a></section>";
+        sections += "</ul></section>";
     }
 
-    body += RoutinePages.DashboardSection(await routines.ListAsync(session, ct));
-    return Html(ctx, "Dashboard", body, nav: "dashboard", session: session);
+    sections += await NotificationPages.DashboardSectionAsync(reminders, session, zone, ct);
+    sections += await CalendarPages.DashboardSectionAsync(calendar, session, zone, today, ct);
+    sections += RoutinePages.DashboardSection(await routines.ListAsync(session, ct));
+    if (sections.Length == 0)
+    {
+        sections = "<p class='all-clear'>Nothing due today. Tasks show here when their reminder is on.</p>";
+    }
+
+    var date = $"<p class='today-date'>{today.ToString("dddd, MMMM d", CultureInfo.InvariantCulture)}</p>";
+    var addTask = lists.Count switch
+    {
+        0 => "<a href='/lists/new'>+ Task</a>",
+        1 => $"<a href='/lists/{lists[0].Id}/tasks/new'>+ Task</a>",
+        // A task belongs to a list, so with several lists the member picks one first.
+        _ => "<details><summary>+ Task</summary><ul>" + string.Concat(lists.Select(list => $"<li><a href='/lists/{list.Id}/tasks/new'>{E(list.Name)}</a></li>")) + "</ul></details>",
+    };
+    var quickAdd = $"<nav class='quick-add' aria-label='Add something new'>{addTask}<a href='/calendar/new?date={today:yyyy-MM-dd}'>+ Event</a><a href='/pages/new'>+ Page</a><a href='/routines/new'>+ Routine</a></nav>";
+    return Html(ctx, "Dashboard", date + quickAdd + sections, nav: "dashboard", session: session);
 });
 
 routes.MapGet("/lists", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>

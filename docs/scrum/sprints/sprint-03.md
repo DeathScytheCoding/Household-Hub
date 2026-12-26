@@ -8,7 +8,7 @@
 | Approved | 2026-12-25, asked for directly by the user (D-021) |
 | Review passed | not yet |
 | Version | v0.1.0 → v0.2.0 |
-| Points | planned 20 (capacity 20); completed: filled in at the review |
+| Points | planned 20 (capacity 20), 23 with B-023; completed: filled in at the review |
 | Sprint goal | The problems that the user found in the first days of use are fixed, and reminders can also arrive through ntfy |
 | Traceability | SPEC §3.3, §7, §8; D-021 to D-024 |
 | Carried in | Retro action: suggest the constant naming rules and a PowerShell section for dev-standards (User, still open) |
@@ -35,6 +35,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-020 | Image upload dialog | feat | 3 | `feat/image-upload-dialog` | Integration test; dialog opened, cancelled, refused and used in a browser |
 | B-021 | Image view with no way back | fix | 2 | `fix/image-view-with-no-way-back` | Integration test, route access test; image and PDF opened with the installed iPhone app imitated. A real iPhone is left (K-007) |
 | B-022 | ntfy notifications | feat | 8 | `feat/ntfy-notifications` | `NtfySenderChecks`, 4 new reminder checks, integration and route access tests; a test message arrived on a real ntfy server |
+| B-023 | Demo-like dashboard | fix | 3 | `fix/demo-like-dashboard` | Integration test; used in a browser with no, one and several lists |
 
 ## Acceptance criteria
 
@@ -81,6 +82,14 @@ _2026-12-26, after trying the nightly, the user asked for a cleaner page (D-025)
 - [x] Members cannot make the app send requests to any other address, and redirects are not followed
 - [x] A saved token is never sent to a different server
 - [x] It works without a push key, in Docker Compose and in the Portainer stack
+
+### B-023 Demo-like dashboard
+
+_Added 2026-12-26, asked for by the user after trying the nightly (D-026)._
+
+- [x] The dashboard has no welcome card
+- [x] Tasks due come first, and empty sections are not shown
+- [x] A task, event, page or routine can be started from the dashboard with one tap, plus choosing a list when there are several
 
 ## Risks and dependencies
 

@@ -9,6 +9,7 @@ backlog IDs it became. Processed ideas stay here as a record.
 - Some day: show plant tasks from What's Growing On? in the daily to-do on the dashboard, read from an API endpoint in that app. A read-only feed first, checking off later. Information gathering only for now
 - Before 1.0.0: one Household Hub image. Use the official Postgres image for the database, and move the set-up and database updates into the app image. There are still two running containers, and existing data must move across safely
 - Changing a password gives no confirmation either (found while planning sprint 03)
+- A task with a date but no time shows "12:00 AM" and counts as overdue on its own due day (seen while checking the dashboard, sprint 03)
 
 ## Processed
 

@@ -123,6 +123,8 @@ Potential sections:
 
 The dashboard should avoid displaying irrelevant or empty sections.
 
+It stays plain: today's date, buttons to add a task, event, page or routine, and then what needs attention, starting with tasks. It holds no promotional content.
+
 #### Alert severity
 
 #### Yellow warnings

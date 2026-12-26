@@ -875,6 +875,11 @@ try
         {
             throw 'Dashboard showed an empty calendar section.'
         }
+        # The dashboard leads with what needs doing and ways to add something, without a promotional card.
+        if ($emptyDashboard.Content -match "class='welcome'" -or $emptyDashboard.Content -notmatch "class='quick-add'.*\+ Task.*href='/calendar/new\?date=.*href='/pages/new'>\+ Page<.*href='/routines/new'")
+        {
+            throw 'The dashboard kept its promotional card or lacked the quick add buttons.'
+        }
         $sharedEvent = New-TestEvent $adminHeaders $adminPageCsrf @{ title = 'Dentist <b>visit</b>'; startDate = $todayIso; startTime = '09:00'; endTime = '10:30'; location = 'Main St'; notes = "Bring card`nPark behind"; shared = 'yes' }
         $privateEvent = New-TestEvent $adminHeaders $adminPageCsrf @{ title = 'Admin surprise plan'; startDate = $todayIso; allDay = 'yes' }
         $weeklyEvent = New-TestEvent $adminHeaders $adminPageCsrf @{ title = 'Bin day'; startDate = '2026-01-05'; allDay = 'yes'; recurrence = 'weekly'; shared = 'yes' }
