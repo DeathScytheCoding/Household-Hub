@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | In review |
+| Status | Ready to merge |
 | Branch | `sprint/03-first-patch`, cut from `main` at `24b0466` |
 | Planned | 2026-12-25 |
 | Approved | 2026-12-25, asked for directly by the user (D-021) |
