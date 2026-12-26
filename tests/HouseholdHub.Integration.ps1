@@ -109,14 +109,23 @@ try
     {
         throw 'CSP must allow the same-origin stylesheet and preserve its nonce source.'
     }
-    if ($homeResponse.Content -notmatch "<link rel='stylesheet' href='/app.css'>")
+    if ($homeResponse.Content -notmatch "<link rel='stylesheet' href='(/app\.css\?v=[0-9a-f]{16})'>")
     {
-        throw 'Page did not reference the app stylesheet.'
+        throw 'Page did not reference the app stylesheet by its fingerprint.'
     }
-    $appCss = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/app.css'
+    $appCss = Invoke-WebRequest -Uri "http://127.0.0.1:8081$($Matches[1])"
     if ($appCss.StatusCode -ne 200 -or $appCss.Content -notmatch '\.sidebar')
     {
         throw 'Public app stylesheet was missing or incomplete.'
+    }
+    if ("$($appCss.Headers['Cache-Control'])" -notmatch 'immutable')
+    {
+        throw 'The fingerprinted stylesheet may be kept for good.'
+    }
+    $oldCss = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/app.css'
+    if ("$($oldCss.Headers['Cache-Control'])" -ne 'no-cache')
+    {
+        throw 'A browser must ask again for the stylesheet address that has no fingerprint.'
     }
 
     $formHeaders = @{ Origin = 'http://127.0.0.1:8081' }

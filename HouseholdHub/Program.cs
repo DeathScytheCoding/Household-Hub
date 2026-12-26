@@ -41,6 +41,7 @@ if (string.IsNullOrWhiteSpace(pageFilesPath))
 builder.Services.AddSingleton(services => new PageFileStore(configuredConnection, pageFilesPath, services.GetRequiredService<ILogger<PageFileStore>>()));
 builder.Services.AddSingleton(services => new AuditLog(configuredConnection, services.GetRequiredService<ILogger<AuditLog>>()));
 builder.Services.AddSingleton<SetupCode>();
+builder.Services.AddSingleton(new Stylesheet(Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "app.css")));
 builder.Services.AddHostedService<AccountPurgeService>();
 builder.Services.AddHostedService<AuditCleanupService>();
 builder.Services.AddHostedService<OccurrenceGenerationService>();
@@ -93,13 +94,17 @@ app.MapGet("/health/ready", async (AuthStore store, CancellationToken ct) =>
 }).DisableRateLimiting();
 
 var routes = app.MapGroup("").AddEndpointFilter(RequestGuards.KeepErrorMessage);
-routes.MapGet("/app.css", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "app.css"), "text/css; charset=utf-8"));
-routes.MapGet("/manifest.webmanifest", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "manifest.webmanifest"), "application/manifest+json"));
+routes.MapGet("/app.css", (HttpContext ctx, Stylesheet stylesheet) =>
+{
+    ctx.Response.Headers.CacheControl = stylesheet.CacheControlFor(ctx.Request.Query["v"]);
+    return Results.File(stylesheet.FilePath, "text/css; charset=utf-8");
+});
+routes.MapGet("/manifest.webmanifest", (HttpContext ctx) => StaticFile(ctx, app.Environment.ContentRootPath, "manifest.webmanifest", "application/manifest+json"));
 var serviceWorker = ServiceWorkerScript(app.Environment.ContentRootPath);
 routes.MapGet("/sw.js", (HttpContext ctx) => { ctx.Response.Headers.CacheControl = "no-cache"; return Results.Text(serviceWorker, "text/javascript; charset=utf-8"); });
-routes.MapGet("/icon.svg", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon.svg"), "image/svg+xml"));
-routes.MapGet("/icon-192.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-192.png"), "image/png"));
-routes.MapGet("/icon-512.png", () => Results.File(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "icon-512.png"), "image/png"));
+routes.MapGet("/icon.svg", (HttpContext ctx) => StaticFile(ctx, app.Environment.ContentRootPath, "icon.svg", "image/svg+xml"));
+routes.MapGet("/icon-192.png", (HttpContext ctx) => StaticFile(ctx, app.Environment.ContentRootPath, "icon-192.png", "image/png"));
+routes.MapGet("/icon-512.png", (HttpContext ctx) => StaticFile(ctx, app.Environment.ContentRootPath, "icon-512.png", "image/png"));
 
 routes.MapGet("/", async (HttpContext ctx, AuthStore store, SetupCode setupCode, CancellationToken ct) =>
 {
@@ -809,8 +814,16 @@ static IResult Html(HttpContext context, string title, string body, int status =
     // A new version waits until the member asks for it, so a half-filled form is never reloaded.
     var updateBanner = session is null ? "" : "<div id='app-update' class='app-update' role='status' hidden><span>Update available</span><button type='button'>Reload</button></div>";
     var updateScript = session is null ? "" : $"<script nonce='{nonce}'>{UpdateScript}</script><script nonce='{nonce}'>{SettingsForms.Script}</script>";
-    var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='/app.css'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateBanner}<div class='{mainClass}'><header class='topbar'>{breadcrumbs}{logout}</header><main id='main' tabindex='-1'>{back}<h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]'))e.target.closest('fieldset').querySelector('[data-reminder-fields]').hidden=!e.target.checked;}});</script>{updateScript}</body></html>";
+    var stylesheet = context.RequestServices.GetRequiredService<Stylesheet>().Href;
+    var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='{stylesheet}'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateBanner}<div class='{mainClass}'><header class='topbar'>{breadcrumbs}{logout}</header><main id='main' tabindex='-1'>{back}<h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]'))e.target.closest('fieldset').querySelector('[data-reminder-fields]').hidden=!e.target.checked;}});</script>{updateScript}</body></html>";
     return Results.Content(page, "text/html; charset=utf-8", statusCode: status);
+}
+
+// An icon or the manifest changes rarely, but a browser must still ask whether it did.
+static IResult StaticFile(HttpContext context, string contentRoot, string name, string contentType)
+{
+    context.Response.Headers.CacheControl = "no-cache";
+    return Results.File(Path.Combine(contentRoot, "wwwroot", name), contentType);
 }
 
 static string NavLink(string href, string label, bool active) => $"<a href='{href}'{(active ? " aria-current='page'" : "")}>{label}</a>";
