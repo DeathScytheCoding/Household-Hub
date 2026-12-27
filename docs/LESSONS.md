@@ -32,6 +32,8 @@ Problems that come up again, and the way around them.
   rebuilding an older version. The build with `-p:SecurityAnalysis=true` still fails on them.
 - Semgrep rules and the ZAP image cannot be downloaded in the agent's cloud environment (K-001).
 
+- The security rules build is incremental: after an ordinary build it reports nothing. Run it with `--no-incremental`.
+
 ## Dead ends (don't retry)
 
 Approaches that were tried and failed, with the reason, so they are not tried again.

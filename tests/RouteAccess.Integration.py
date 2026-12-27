@@ -58,6 +58,7 @@ ACCESS = {
     "GET /icon-192.png": ("public", 200),
     "GET /icon-512.png": ("public", 200),
     "GET /dashboard": ("member",),
+    "GET /offline/pages": ("member",),
     "GET /account": ("member",),
     "POST /account/password": ("member",),
     "POST /account/revoke-sessions": ("member",),
@@ -75,6 +76,10 @@ ACCESS = {
     "GET /lists/new": ("member",),
     "POST /lists": ("member",),
     "GET /lists/{id:guid}": ("private",),
+    "POST /lists/{id:guid}/items": ("private", {"title": "Changed"}),
+    "POST /lists/{id:guid}/items/{itemId:guid}/check": ("private",),
+    "POST /lists/{id:guid}/items/{itemId:guid}/uncheck": ("private",),
+    "POST /lists/{id:guid}/items/clear-checked": ("private",),
     "GET /lists/{id:guid}/tasks/new": ("private",),
     "POST /lists/{id:guid}/edit": ("private", LIST),
     "POST /lists/{id:guid}/delete": ("private", CONFIRM),
@@ -223,7 +228,20 @@ def new_person(role: str) -> dict:
 def new_records() -> dict:
     return {
         kind: str(uuid.uuid4())
-        for kind in ("list", "task", "occurrence", "page", "file", "event", "routine", "item", "reminder", "device")
+        for kind in (
+            "list",
+            "task",
+            "occurrence",
+            "page",
+            "file",
+            "event",
+            "routine",
+            "item",
+            "reminder",
+            "device",
+            "simple",
+            "entry",
+        )
     }
 
 
@@ -233,6 +251,8 @@ def seed(person: dict, records: dict) -> str:
         INSERT INTO householdhub.users(id,email,email_normalized,password_hash,role) VALUES ('{p}','route-{p}@example.test',upper('route-{p}@example.test'),'AA==','{person["role"]}');
         INSERT INTO householdhub.sessions(token_hash,user_id,csrf_token,expires_at) VALUES ('{hashlib.sha256(person["token"].encode()).hexdigest()}','{p}','{person["csrf"]}',now()+interval '1 hour');
         INSERT INTO householdhub.task_lists(id,owner_id,name) VALUES ('{r["list"]}','{p}','Private list');
+        INSERT INTO householdhub.task_lists(id,owner_id,name,is_simple) VALUES ('{r["simple"]}','{p}','Private simple list',true);
+        INSERT INTO householdhub.simple_list_items(id,list_id,title,checked_at) VALUES ('{r["entry"]}','{r["simple"]}','Private entry',now());
         INSERT INTO householdhub.tasks(id,list_id,title,due_at) VALUES ('{r["task"]}','{r["list"]}','Private task','2030-01-07');
         INSERT INTO householdhub.task_occurrences(id,task_id,schedule_version,sequence_no,scheduled_local_date,time_zone_id,due_at) VALUES ('{r["occurrence"]}','{r["task"]}',0,0,'2030-01-07','UTC','2030-01-07');
         INSERT INTO householdhub.knowledge_pages(id,owner_id,title,body) VALUES ('{r["page"]}','{p}','Private page','Private text');
@@ -256,6 +276,7 @@ def snapshot(records: dict) -> str:
         SELECT f FROM householdhub.page_files f WHERE page_id='{r["page"]}'; SELECT e FROM householdhub.calendar_events e WHERE id='{r["event"]}';
         SELECT s FROM householdhub.calendar_event_skips s WHERE event_id='{r["event"]}'; SELECT k FROM householdhub.calendar_event_tasks k WHERE event_id='{r["event"]}' OR task_id='{r["task"]}';
         SELECT r FROM householdhub.routines r WHERE id='{r["routine"]}'; SELECT i FROM householdhub.routine_items i WHERE routine_id='{r["routine"]}' ORDER BY id;
+        SELECT l FROM householdhub.task_lists l WHERE id='{r["simple"]}'; SELECT i FROM householdhub.simple_list_items i WHERE list_id='{r["simple"]}' ORDER BY id;
         SELECT m FROM householdhub.reminders m WHERE id='{r["reminder"]}'; SELECT d FROM householdhub.notification_devices d WHERE id='{r["device"]}';
     """)
 
@@ -270,7 +291,9 @@ def address(route: str, records: dict) -> str:
         "routines": "routine",
         "notifications": "device" if "/devices/" in path else "reminder",
     }.get(path.split("/")[1], "")
-    names = {"taskId": "task", "occurrenceId": "occurrence", "fileId": "file", "item": "item"}
+    if "/items" in path and section == "list":
+        section = "simple"
+    names = {"taskId": "task", "occurrenceId": "occurrence", "fileId": "file", "item": "item", "itemId": "entry"}
     return re.sub(r"\{(\w+):guid\}", lambda m: records[names.get(m.group(1), section)], path)
 
 
@@ -341,6 +364,8 @@ def main() -> int:
             parent, *children = re.findall(r"\{(\w+):guid\}", route)
             if children:
                 section = {"lists": "list", "pages": "page", "routines": "routine"}[path.split("/")[1]]
+                if "/items" in path:
+                    section = "simple"
                 expect(
                     f"{route} inside another member's own record",
                     request(method, address(route, {**theirs, section: own[section]}), stranger, fill(fields, own))[0],

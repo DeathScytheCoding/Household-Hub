@@ -23,6 +23,7 @@ if (builder.Configuration.GetValue("RequireTrustedProxy", builder.Environment.Is
 var configuredConnection = await GetConnectionStringAsync(builder.Configuration, builder.Environment.IsProduction(), CancellationToken.None);
 builder.Services.AddSingleton(new AuthStore(configuredConnection));
 builder.Services.AddSingleton(new KnowledgeStore(configuredConnection));
+builder.Services.AddSingleton(new SimpleListStore(configuredConnection));
 builder.Services.AddSingleton(new CalendarStore(configuredConnection));
 builder.Services.AddSingleton(new RoutineStore(configuredConnection, HouseholdTimeZone(builder.Configuration)));
 builder.Services.AddSingleton(new ReminderStore(configuredConnection, HouseholdTimeZone(builder.Configuration)));
@@ -215,12 +216,13 @@ routes.MapGet("/dashboard", async (HttpContext ctx, AuthStore store, CalendarSto
     }
 
     var date = $"<p class='today-date'>{today.ToString("dddd, MMMM d", CultureInfo.InvariantCulture)}</p>";
-    var addTask = lists.Count switch
+    var taskLists = lists.Where(list => !list.IsSimple).ToList();
+    var addTask = taskLists.Count switch
     {
         0 => "<a href='/lists/new'>+ Task</a>",
-        1 => $"<a href='/lists/{lists[0].Id}/tasks/new'>+ Task</a>",
+        1 => $"<a href='/lists/{taskLists[0].Id}/tasks/new'>+ Task</a>",
         // A task belongs to a list, so with several lists the member picks one first.
-        _ => "<details><summary>+ Task</summary><ul>" + string.Concat(lists.Select(list => $"<li><a href='/lists/{list.Id}/tasks/new'>{E(list.Name)}</a></li>")) + "</ul></details>",
+        _ => "<details><summary>+ Task</summary><ul>" + string.Concat(taskLists.Select(list => $"<li><a href='/lists/{list.Id}/tasks/new'>{E(list.Name)}</a></li>")) + "</ul></details>",
     };
     var quickAdd = $"<nav class='quick-add' aria-label='Add something new'>{addTask}<a href='/calendar/new?date={today:yyyy-MM-dd}'>+ Event</a><a href='/pages/new'>+ Page</a><a href='/routines/new'>+ Routine</a></nav>";
     return Html(ctx, "Dashboard", date + quickAdd + sections, nav: "dashboard", session: session);
@@ -241,12 +243,12 @@ routes.MapGet("/lists", async (HttpContext ctx, AuthStore store, CancellationTok
         body += "<ul class='cards'>";
         foreach (var list in lists)
         {
-            body += $"<li><a href='/lists/{list.Id}'><strong>{E(list.Name)}</strong></a><p>{(list.IsShared ? "Shared with household" : "Personal list")}</p>{(string.IsNullOrEmpty(list.Description) ? "" : $"<p>{E(list.Description)}</p>")}</li>";
+            body += $"<li><a href='/lists/{list.Id}'><strong>{E(list.Name)}</strong></a><p>{(list.IsSimple ? "Simple list · " : "")}{(list.IsShared ? "Shared with household" : "Personal list")}</p>{(string.IsNullOrEmpty(list.Description) ? "" : $"<p>{E(list.Description)}</p>")}</li>";
         }
 
         body += "</ul>";
     }
-    return Html(ctx, "Task lists", body, nav: "lists", session: session);
+    return Html(ctx, "Lists", body, nav: "lists", session: session);
 });
 
 routes.MapGet("/lists/new", async (HttpContext ctx, AuthStore store, CancellationToken ct) =>
@@ -261,7 +263,7 @@ routes.MapGet("/lists/{id:guid}/tasks/new", async (Guid id, HttpContext ctx, Aut
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
     var list = await store.ListAsync(session, id, ct);
-    if (list is null)
+    if (list is null || list.IsSimple)
     {
         return Results.NotFound();
     }
@@ -285,11 +287,11 @@ routes.MapPost("/lists", async (HttpContext ctx, AuthStore store, CancellationTo
     }
 
     var shared = form["shared"] == "yes";
-    await store.CreateListAsync(session, name, description, shared, ct);
+    await store.CreateListAsync(session, name, description, shared, form["kind"] == "simple", ct);
     return Results.Redirect("/lists");
 });
 
-routes.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore store, CancellationToken ct) =>
+routes.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore store, SimpleListStore simpleLists, CancellationToken ct) =>
 {
     var session = await store.FindSessionAsync(ctx.Request.Cookies[AuthStore.CookieName], ct);
     if (session is null) { AuthStore.ClearCookie(ctx); return Results.Redirect("/login"); }
@@ -299,11 +301,18 @@ routes.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore sto
         return Results.NotFound();
     }
 
+    var settingsSaved = SettingsForms.WasSaved(ctx, "list-settings");
+    if (list.IsSimple)
+    {
+        var items = await simpleLists.ItemsAsync(session, id, ct);
+        var simpleBody = SimpleListPages.Body(session, list, items, ctx.Request.Query.ContainsKey("added"), ctx.Items["CspNonce"]);
+        return Html(ctx, list.Name, simpleBody + ListSettings(session, list, settingsSaved), nav: "lists", session: session, parents: []);
+    }
+
     var zone = HouseholdTimeZone(app.Configuration);
     var tasks = await store.ListTasksAsync(session, id, zone, ct);
     var members = list.IsShared ? await store.ActiveMembersAsync(ct) : [];
     var taskForm = TaskForm(id, session, members, HouseholdTimeZone(app.Configuration));
-    var settingsSaved = SettingsForms.WasSaved(ctx, "list-settings");
     var showTaskComposer = ctx.Request.Query.ContainsKey("newTask");
     var body = $"<header class='list-heading'><div><p>{(list.IsShared ? "Shared with household" : "Personal list")}</p>{(string.IsNullOrEmpty(list.Description) ? "" : $"<p>{E(list.Description)}</p>")}</div><div class='list-actions'><a class='button-link mobile-add-task' href='/lists/{id}/tasks/new'>Add task</a><a class='button-link desktop-add-task' href='/lists/{id}?newTask=1'>Add task</a></div></header><div class='list-layout'><section class='list-content' aria-label='Tasks'>";
     if (tasks.Count > 0) { body += "<ul class='task-list'>"; foreach (var task in tasks) { body += TaskCard(task, session, zone, showCompleted: true, editable: true, shared: list.IsShared, members: members); } body += "</ul>"; }
@@ -312,9 +321,8 @@ routes.MapGet("/lists/{id:guid}", async (Guid id, HttpContext ctx, AuthStore sto
         body += "<p>No tasks yet.</p>";
     }
 
-    body += $"</section><aside id='task-composer' class='task-composer' {(showTaskComposer ? "" : "hidden")}><h2>New task</h2>{taskForm}</aside></div><details id='list-settings' class='list-settings'{(settingsSaved ? " open" : "")}><summary>Settings</summary><form data-settings method='post' action='/lists/{id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' value='{E(list.Name)}' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'>{E(list.Description)}</textarea></label>{SettingsForms.SaveRow("Save", settingsSaved)}</form></details>";
-    // The content security policy blocks inline confirm() handlers, so deletion uses a required checkbox, as on pages.
-    body += $"<details class='list-settings'><summary>Delete this list</summary><form method='post' action='/lists/{id}/delete'><input type='hidden' name='csrf' value='{session.Csrf}'><p>{(list.IsShared ? "This removes the list and all its tasks for everyone in the household." : "This removes your personal list and all its tasks.")} It cannot be undone.</p><label class='check-label'><input type='checkbox' name='confirm' value='yes' required><span>Yes, delete this list</span></label><button class='danger'>Delete list and its tasks</button></form></details>";
+    body += $"</section><aside id='task-composer' class='task-composer' {(showTaskComposer ? "" : "hidden")}><h2>New task</h2>{taskForm}</aside></div>";
+    body += ListSettings(session, list, settingsSaved);
     return Html(ctx, list.Name, body, nav: "lists", session: session, parents: []);
 });
 
@@ -416,6 +424,11 @@ routes.MapPost("/lists/{id:guid}/tasks", async (Guid id, HttpContext ctx, AuthSt
     if (!ReminderTiming.TryOffset(form["reminderOffset"].ToString(), out var reminderOffset) || !ReminderTiming.TryTime(form["reminderTime"].ToString(), out var reminderTime))
     {
         return Results.BadRequest("Choose a valid reminder time.");
+    }
+
+    if (await store.ListAsync(session, id, ct) is { IsSimple: true })
+    {
+        return Results.NotFound();
     }
 
     var taskId = await store.CreateTaskAsync(session, id, title, description, dueAt, priority, assignee, form["notifications"] == "yes", reminderOffset, reminderTime, ct);
@@ -676,10 +689,10 @@ routes.MapGet("/account", async (HttpContext ctx, AuthStore store, CancellationT
     var forms = "<form method='post' action='/account/password'><input type='hidden' name='csrf' value='" + session.Csrf + "'><h2>Change password</h2><label>Current password <input name='currentPassword' type='password' maxlength='256' required autocomplete='current-password'></label><label>New password <input name='newPassword' type='password' minlength='12' maxlength='256' required autocomplete='new-password'></label><button>Change password and sign out other sessions</button></form><form method='post' action='/logout'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out</button></form>";
     if (!HouseholdAuthorization.CanManageHousehold(session))
     {
-        return Html(ctx, "Account", message + "<p>Standard user access.</p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out all devices</button></form>", nav: "account", session: session);
+        return Html(ctx, "Account", message + "<p>Standard user access.</p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out all devices</button></form>" + OfflinePages.Setting(ctx.Items["CspNonce"]), nav: "account", session: session);
     }
 
-    return Html(ctx, "Administrator account", message + "<p>Administrator access.</p><p><a href='/admin/accounts'>Manage household accounts</a></p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out all devices</button></form>", nav: "account", session: session);
+    return Html(ctx, "Administrator account", message + "<p>Administrator access.</p><p><a href='/admin/accounts'>Manage household accounts</a></p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out all devices</button></form>" + OfflinePages.Setting(ctx.Items["CspNonce"]), nav: "account", session: session);
 });
 
 routes.MapGet("/admin/accounts", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) =>
@@ -797,6 +810,8 @@ routes.MapPost("/logout", async (HttpContext ctx, AuthStore store, AuditLog audi
     return Results.Redirect("/login");
 });
 
+routes.MapSimpleLists(ValidCsrf);
+routes.MapOfflinePages(HouseholdTimeZone(app.Configuration));
 routes.MapKnowledgePages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration));
 routes.MapCalendarPages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration), RecurrenceFields);
 routes.MapNotificationPages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration));
@@ -817,9 +832,10 @@ static IResult Html(HttpContext context, string title, string body, int status =
     var mainClass = session is null ? "public" : "app-main";
     // A new version waits until the member asks for it, so a half-filled form is never reloaded.
     var updateBanner = session is null ? "" : "<div id='app-update' class='app-update' role='status' hidden><span>Update available</span><button type='button'>Reload</button></div>";
-    var updateScript = session is null ? "" : $"<script nonce='{nonce}'>{UpdateScript}</script><script nonce='{nonce}'>{SettingsForms.Script}</script>";
+    var updateScript = session is null ? "" : $"<script nonce='{nonce}'>{UpdateScript}</script><script nonce='{nonce}'>{SettingsForms.Script}</script><script nonce='{nonce}'>{OfflinePages.RefreshScript}</script>";
+    var offline = session is null ? "" : OfflinePages.Banner(nonce);
     var stylesheet = context.RequestServices.GetRequiredService<Stylesheet>().Href;
-    var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='{stylesheet}'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateBanner}<div class='{mainClass}'><header class='topbar'>{breadcrumbs}{logout}</header><main id='main' tabindex='-1'>{back}<h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]'))e.target.closest('fieldset').querySelector('[data-reminder-fields]').hidden=!e.target.checked;}});</script>{updateScript}</body></html>";
+    var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='{stylesheet}'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateBanner}<div class='{mainClass}'>{offline}<header class='topbar'>{breadcrumbs}{logout}</header><main id='main' tabindex='-1'>{back}<h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]'))e.target.closest('fieldset').querySelector('[data-reminder-fields]').hidden=!e.target.checked;}});</script>{updateScript}</body></html>";
     return Results.Content(page, "text/html; charset=utf-8", statusCode: status);
 }
 
@@ -918,7 +934,25 @@ static DateTimeOffset? ParseDue(string dateText, string timeText, TimeZoneInfo z
     return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, zone), TimeSpan.Zero);
 }
 
-static string ListForm(AuthSession session, TimeZoneInfo zone) => $"<p>Due times use {E(zone.Id)}. Create a personal list or make it available to everyone in the household.</p><form method='post' action='/lists'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' maxlength='100' required></label><label>Description<textarea name='description' maxlength='1000'></textarea></label><label class='check-label'><input type='checkbox' name='shared' value='yes'><span>Share with household</span></label><button>Create list</button></form>";
+static string ListForm(AuthSession session, TimeZoneInfo zone) => $"<p>Due times use {E(zone.Id)}. Create a personal list or make it available to everyone in the household.</p><form method='post' action='/lists'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Name<input name='name' maxlength='100' required></label><fieldset class='kind-choice'><legend>Kind of list</legend><label class='check-label'><input type='radio' name='kind' value='tasks' checked><span>Tasks, with due dates and reminders</span></label><label class='check-label'><input type='radio' name='kind' value='simple'><span>Simple, such as groceries</span></label></fieldset><label>Description<textarea name='description' maxlength='1000'></textarea></label><label class='check-label'><input type='checkbox' name='shared' value='yes'><span>Share with household</span></label><button>Create list</button></form>";
+
+// The content security policy blocks inline confirm() handlers, so deletion uses a required checkbox, as on pages.
+static string ListSettings(AuthSession session, TaskList list, bool saved)
+{
+    var contents = list.IsSimple ? "items" : "tasks";
+    var effect = list.IsShared
+        ? $"This removes the list and all its {contents} for everyone in the household."
+        : $"This removes your personal list and all its {contents}.";
+    return $"<details id='list-settings' class='list-settings'{(saved ? " open" : "")}><summary>Settings</summary>"
+        + $"<form data-settings method='post' action='/lists/{list.Id}/edit'><input type='hidden' name='csrf' value='{session.Csrf}'>"
+        + $"<label>Name<input name='name' value='{E(list.Name)}' maxlength='100' required></label>"
+        + $"<label>Description<textarea name='description' maxlength='1000'>{E(list.Description)}</textarea></label>"
+        + $"{SettingsForms.SaveRow("Save", saved)}</form></details>"
+        + $"<details class='list-settings'><summary>Delete this list</summary><form method='post' action='/lists/{list.Id}/delete'>"
+        + $"<input type='hidden' name='csrf' value='{session.Csrf}'><p>{effect} It cannot be undone.</p>"
+        + "<label class='check-label'><input type='checkbox' name='confirm' value='yes' required>"
+        + $"<span>Yes, delete this list</span></label><button class='danger'>Delete list and its {contents}</button></form></details>";
+}
 
 static string TaskForm(Guid listId, AuthSession session, IReadOnlyList<(Guid Id, string Email)> members, TimeZoneInfo zone) => $"<form method='post' action='/lists/{listId}/tasks'><input type='hidden' name='csrf' value='{session.Csrf}'><label>Title<input name='title' maxlength='200' required autofocus></label><label>Description<textarea name='description' maxlength='4000'></textarea></label><label>Due date<input type='date' name='dueDate'></label><label>Due time<input type='time' name='dueTime'></label>{RecurrenceFields(null, zone)}<label>Priority<select name='priority'><option value='1'>High</option><option value='2' selected>Normal</option><option value='3'>Low</option></select></label>{TaskReminderFields(false, 0, null, members.Count > 0)}{(members.Count > 0 ? $"<label>Assign to<select name='assignee'><option value=''>Unassigned</option>{string.Join("", members.Select(m => $"<option value='{m.Id}'>{E(m.Email)}</option>"))}</select></label>" : "")}<div class='form-actions'><button>Add task</button><a class='button-link secondary' href='/lists/{listId}'>Cancel</a></div></form>";
 

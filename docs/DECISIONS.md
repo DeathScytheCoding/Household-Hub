@@ -55,6 +55,9 @@
 | D-035 | 2026-12-26 | "Keep me signed in on this device" is ticked by default. Ticked, a session ends after 90 days without use or 1 year after sign-in. Unticked, it ends after 30 idle minutes and 12 hours at most, as before | An installed app should rarely ask for sign-in, and a borrowed computer still can | User | Accepted | HH-19 |
 | D-036 | 2026-12-26 | Administrators enter their password to invite or restore an account, as they already do to remove one | A phone that stays signed in should not be enough to change who is in the household | User | Accepted | HH-19 |
 | D-037 | 2026-12-26 | The shortest password is 12 characters. Common passwords are refused, using the entries of 12 characters or more from the SecLists common-password list (MIT), stored in the repository. The account's email address and a single repeated character are refused too | 15 was too long for the user; a block list keeps the shorter minimum safe without complexity rules | User | Accepted | HH-22 |
+| D-038 | 2026-12-27 | Sprint 06 plan approved: HH-12, HH-60 and HH-59, 16 points, v0.4.0 | Grocery lists that can be read in a store | User | Accepted | Sprint 06 |
+| D-039 | 2026-12-27 | A list is a task list or a simple list, chosen when it is created and then fixed. Simple list items are kept apart from tasks, and have no quantities field | Quick entry without task fields; a quantity can be typed into the item | User | Accepted | HH-12, `docs/SPEC.md` |
+| D-040 | 2026-12-27 | A member may keep a copy of what they can see on a device, off until turned on there. It is erased on sign-out, when the sign-in page is shown, and after 30 days without contact | Reading with no connection. A lost phone that stays offline cannot be erased remotely, so its screen lock protects the copy | User | Accepted | HH-60, `docs/SPEC.md` |
 
 ## Decision records
 

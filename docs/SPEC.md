@@ -161,7 +161,8 @@ Each list should have:
 * Custom name.
 * Optional description.
 * Personal or shared visibility.
-* A collection of tasks.
+* A kind, chosen when the list is created: a task list, or a simple list (§4.2).
+* A collection of tasks or, for a simple list, of items.
 
 #### Task fields
 
@@ -396,12 +397,18 @@ The purpose is to prevent users from forgetting something because navigating to 
 
 Support multiple shopping lists.
 
+A simple list is the first form of a shopping list:
+
+* A line to add an item is always at the bottom. Adding one keeps the keyboard open for the next.
+* Ticking an item moves it to "Checked". Ticking it there puts it back. "Clear checked" removes those items.
+* An item is one line of text. It has no due date, priority, reminder or completion history, and it never appears on
+  the dashboard or where tasks are picked. A quantity is typed as part of the text.
+
 Potential features:
 
 * Shared and personal lists.
 * Custom list names.
 * Categories.
-* Optional quantities.
 * Frequently purchased items.
 * Recurring purchases.
 * Quick item entry.
