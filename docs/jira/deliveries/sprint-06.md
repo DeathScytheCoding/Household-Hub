@@ -48,6 +48,9 @@ the Portainer stack test, the ZAP page scan and Semgrep.
 For the user to check on the iPhone (K-008): the keyboard stays open between items (HH-12), the saved copy opens with
 no connection (HH-60), and the banner and notice in airplane mode (HH-59).
 
+2026-12-27, correction: the security rules build reported above as passing had not compiled anything. CI then found
+CA2100 in `SimpleListStore.cs`. Fixed the same day; the build passes with `--no-incremental`.
+
 ## Retrospective / flow review
 
 Not yet.

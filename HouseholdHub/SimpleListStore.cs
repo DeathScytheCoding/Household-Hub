@@ -73,6 +73,8 @@ public sealed class SimpleListStore(string? connectionString)
         return true;
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100",
+        Justification = "Callers build the SQL only from constants in this class. Every value is a parameter.")]
     private static NpgsqlCommand Command(NpgsqlConnection connection, AuthSession session, Guid list, string sql)
     {
         var command = new NpgsqlCommand(sql, connection);
