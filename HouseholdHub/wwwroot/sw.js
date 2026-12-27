@@ -8,6 +8,10 @@ const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const SLOW_MS = 8000;
 const REFRESH_AFTER_MS = 10 * 60 * 1000;
 const PARALLEL_DOWNLOADS = 4;
+// A proxy answers like this while the app is down, and the app answers 503 while its database is.
+const DOWN = [502, 503, 504];
+// The app explains a 503 itself. These two come from the proxy and explain nothing.
+const PROXY_DOWN = [502, 504];
 const PAGE_PATH = /^\/(dashboard|lists|calendar|pages|routines)(\/|$)/;
 const FORM_PATH = /\/(new|edit)$/;
 const FILE_PATH = /^\/pages\/[0-9a-f-]{36}\/files\/[0-9a-f-]{36}$/;
@@ -85,6 +89,10 @@ function plainPage(title, message) {
   return new Response(page, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
+function notSavedPage() {
+  return plainPage("You are offline", "This page is not saved on this device. Connect to open it.");
+}
+
 function timeout(ms) {
   return new Promise((_, reject) => setTimeout(() => reject(new Error("The server did not answer")), ms));
 }
@@ -98,14 +106,12 @@ async function openPage(event, url) {
   const copy = isPage(url.pathname) ? await saved(url) : null;
   try {
     const response = await (copy ? Promise.race([network, timeout(SLOW_MS)]) : network);
-    // A proxy answers like this while the app is down.
-    if (copy && [502, 503, 504].includes(response.status)) return asOfflinePage(copy);
+    if (copy && DOWN.includes(response.status)) return asOfflinePage(copy);
+    if (PROXY_DOWN.includes(response.status)) return notSavedPage();
     return response;
   } catch {
     network.catch(() => {});
-    return copy
-      ? asOfflinePage(copy)
-      : plainPage("You are offline", "This page is not saved on this device. Connect to open it.");
+    return copy ? asOfflinePage(copy) : notSavedPage();
   }
 }
 
@@ -114,6 +120,7 @@ async function openAsset(event, url) {
   const started = erased;
   try {
     const response = await fetch(event.request);
+    if (DOWN.includes(response.status)) return (await saved(url)) || response;
     event.waitUntil(keep(url.pathname + url.search, response.clone(), started));
     return response;
   } catch (error) {
@@ -130,16 +137,21 @@ async function change(event, url) {
   const started = erased;
   try {
     const response = await fetch(event.request);
+    if (event.request.mode === "navigate" && PROXY_DOWN.includes(response.status)) return notSentPage(url);
     // A change sent without leaving the page answers with the new page, which replaces the saved one.
     const after = response.redirected ? new URL(response.url) : null;
     if (after && isPage(after.pathname)) event.waitUntil(keep(after.pathname, response.clone(), started));
     return response;
   } catch (error) {
     if (event.request.mode !== "navigate") throw error;
-    return url.pathname === "/logout"
-      ? plainPage("You are offline", "The saved copy on this device was erased. Sign out again when you are connected.")
-      : plainPage("Not saved", "There is no connection, so nothing was changed. Go back and try again when connected.");
+    return notSentPage(url);
   }
+}
+
+function notSentPage(url) {
+  return url.pathname === "/logout"
+    ? plainPage("You are offline", "The saved copy on this device was erased. Sign out again when you are connected.")
+    : plainPage("Not saved", "There is no connection, so it may not have been saved. Go back and check when connected.");
 }
 
 // Only a session the server accepts gets an answer here. Anything else erases the copy.

@@ -26,11 +26,12 @@ public static class OfflinePages
     private const string SavedAt = "<p id='offline-when' class='offline-note' role='status' hidden></p>";
 
     // Shows the offline banner and the notice, and holds back changes until the server answers again. The only thing
-    // it stores is that the notice has been shown, so that it does not return on every page.
+    // it stores is that the notice has been shown, so that it does not return on every page, and when it last reloaded.
     private const string BannerScript = """
         (function(){
           const banner=document.getElementById('offline-banner'),notice=document.getElementById('offline-notice');
           const savedCopy=document.body.hasAttribute('data-offline'),TOLD='hh-offline-told';
+          const RELOADED='hh-offline-reloaded',RELOAD_EVERY=120000;
           let offline=false,timer=null,typed=false;
           function tell(){
             if(sessionStorage.getItem(TOLD))return;
@@ -51,9 +52,16 @@ public static class OfflinePages
             if(!timer)timer=setInterval(check,15000);
           }
           function back(){
+            // A saved page is replaced by the current one, unless that would throw away something typed. A server
+            // that answers but still cannot give this page must not reload it over and over.
+            if(savedCopy&&!typed){
+              if(Date.now()-Number(sessionStorage.getItem(RELOADED))>RELOAD_EVERY){
+                sessionStorage.setItem(RELOADED,String(Date.now()));
+                location.reload();
+              }
+              return;
+            }
             sessionStorage.removeItem(TOLD);
-            // A saved page is replaced by the current one, unless that would throw away something typed.
-            if(savedCopy&&!typed){location.reload();return;}
             offline=false;
             banner.hidden=true;
             banner.textContent='Offline';
@@ -63,9 +71,9 @@ public static class OfflinePages
           }
           function check(){
             const abort=new AbortController(),limit=setTimeout(function(){abort.abort();},5000);
-            fetch('/health/live',{cache:'no-store',signal:abort.signal}).then(function(answer){
+            fetch('/health/ready',{cache:'no-store',signal:abort.signal}).then(function(answer){
               clearTimeout(limit);
-              // Only a proxy's "the app is down" counts. A proxy that hides the health address still answers.
+              // Only "the app or its database is down" counts. A proxy that hides the health address still answers.
               if([502,503,504].includes(answer.status))lost();
               else if(offline)back();
               else sessionStorage.removeItem(TOLD);
