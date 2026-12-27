@@ -19,7 +19,7 @@ Each release gets a section like this. Leave out empty subsections.
 ### Removed
 -->
 
-## [0.3.0] - 2026-12-27
+## [0.3.0] - Pending release
 
 ### Added
 

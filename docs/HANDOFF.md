@@ -11,7 +11,7 @@ Releasing v0.3.0 ([record](jira/deliveries/sprint-05.md)).
 
 ## Current state
 
-PR 27 is in `development` and its nightly is published. The changelog is ready for the release.
+PR 27 is in `development` and its nightly is published. The changelog section is ready; its date stays pending until the release is confirmed.
 
 ## In flight
 
