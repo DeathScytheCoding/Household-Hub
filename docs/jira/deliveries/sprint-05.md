@@ -55,4 +55,6 @@ Not yet.
 
 ## Merge and release evidence
 
-Not yet.
+- PR 27 merged into `development` with the user's approval (6531cb6). Published as `v0.3.0-nightly.51987698390`,
+  app image sha256:34faeedfa9cf786cb49701998c85ad8da13cd3728e627eeccd1ff792e46b5279.
+- 2026-12-27: the user approved releasing v0.3.0 ("Looks good. Approved.").
