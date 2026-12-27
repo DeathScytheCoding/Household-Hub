@@ -576,6 +576,59 @@ try
         {
             throw "Reopening task failed (HTTP $($reopened.StatusCode), history rows $($historyTotal.Trim()))."
         }
+        $authStage = 'simple lists'
+        $adminCookie = @{ Cookie = "householdhub_session=$sessionToken" }
+        $memberCookie = @{ Cookie = "householdhub_session=$memberToken" }
+        $adminHeaders = $formHeaders + $adminCookie
+        $simpleCreated = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/lists' -Headers $adminHeaders -Fields @{ csrf = $newListCsrf.Groups[1].Value; name = 'Groceries'; description = ''; shared = 'yes'; kind = 'simple' }
+        $simpleListId = (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.task_lists WHERE name='Groceries' AND is_simple").Trim()
+        $simpleUri = "http://127.0.0.1:8081/lists/$simpleListId"
+        $simplePage = Invoke-WebRequest -Uri $simpleUri -Headers $adminCookie
+        if ($simpleCreated.StatusCode -ne 302 -or $simplePage.Content -notmatch "id='add-item'" -or $simplePage.Content -match 'Add task')
+        {
+            throw 'A simple list was not created with its add line.'
+        }
+        $simpleCsrf = [regex]::Match($simplePage.Content, "name='csrf' value='([0-9a-f]{64})'").Groups[1].Value
+        foreach ($title in 'Milk', 'Eggs')
+        {
+            $added = Invoke-HouseholdForm -Uri "$simpleUri/items" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf; title = $title }
+            if ($added.StatusCode -ne 302)
+            {
+                throw 'An item could not be added to a simple list.'
+            }
+        }
+        $milkId = (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.simple_list_items WHERE title='Milk'").Trim()
+        $checked = Invoke-HouseholdForm -Uri "$simpleUri/items/$milkId/check" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf }
+        $simplePage = Invoke-WebRequest -Uri $simpleUri -Headers $memberCookie
+        if ($checked.StatusCode -ne 302 -or $simplePage.Content -notmatch 'Checked \(1\)' -or $simplePage.Content.IndexOf('Eggs') -gt $simplePage.Content.IndexOf('Milk'))
+        {
+            throw 'A checked item did not move below the unchecked items.'
+        }
+        $putBack = Invoke-HouseholdForm -Uri "$simpleUri/items/$milkId/uncheck" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf }
+        $simplePage = Invoke-WebRequest -Uri $simpleUri -Headers $adminCookie
+        if ($putBack.StatusCode -ne 302 -or $simplePage.Content -match 'Checked \(')
+        {
+            throw 'A checked item could not be put back.'
+        }
+        $null = Invoke-HouseholdForm -Uri "$simpleUri/items/$milkId/check" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf }
+        $cleared = Invoke-HouseholdForm -Uri "$simpleUri/items/clear-checked" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf }
+        $titles = (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT string_agg(title, ',') FROM householdhub.simple_list_items WHERE list_id='$simpleListId'").Trim()
+        if ($cleared.StatusCode -ne 302 -or $titles -ne 'Eggs')
+        {
+            throw 'Clearing checked items removed the wrong items.'
+        }
+        $blankItem = Invoke-HouseholdForm -Uri "$simpleUri/items" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf; title = '   ' }
+        $taskOnSimple = Invoke-HouseholdForm -Uri "$simpleUri/tasks" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf; title = 'Not a task'; priority = '2' }
+        $itemOnTaskList = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/items" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf; title = 'Not an item' }
+        if ($blankItem.StatusCode -ne 400 -or $taskOnSimple.StatusCode -ne 404 -or $itemOnTaskList.StatusCode -ne 404)
+        {
+            throw 'A blank item, or a task or item on the wrong kind of list, was accepted.'
+        }
+        $dashboard = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/dashboard' -Headers $adminCookie
+        if ($dashboard.Content -match 'Eggs' -or $dashboard.Content -match "/lists/$simpleListId")
+        {
+            throw 'A simple list showed on the dashboard.'
+        }
         $authStage = 'knowledge pages and task links'
         $base = 'http://127.0.0.1:8081'
         $adminHeaders = $formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }
