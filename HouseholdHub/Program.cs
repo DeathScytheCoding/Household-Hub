@@ -689,10 +689,10 @@ routes.MapGet("/account", async (HttpContext ctx, AuthStore store, CancellationT
     var forms = "<form method='post' action='/account/password'><input type='hidden' name='csrf' value='" + session.Csrf + "'><h2>Change password</h2><label>Current password <input name='currentPassword' type='password' maxlength='256' required autocomplete='current-password'></label><label>New password <input name='newPassword' type='password' minlength='12' maxlength='256' required autocomplete='new-password'></label><button>Change password and sign out other sessions</button></form><form method='post' action='/logout'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out</button></form>";
     if (!HouseholdAuthorization.CanManageHousehold(session))
     {
-        return Html(ctx, "Account", message + "<p>Standard user access.</p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out all devices</button></form>", nav: "account", session: session);
+        return Html(ctx, "Account", message + "<p>Standard user access.</p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out all devices</button></form>" + OfflinePages.Setting(ctx.Items["CspNonce"]), nav: "account", session: session);
     }
 
-    return Html(ctx, "Administrator account", message + "<p>Administrator access.</p><p><a href='/admin/accounts'>Manage household accounts</a></p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out all devices</button></form>", nav: "account", session: session);
+    return Html(ctx, "Administrator account", message + "<p>Administrator access.</p><p><a href='/admin/accounts'>Manage household accounts</a></p>" + forms + "<form method='post' action='/account/revoke-sessions'><input type='hidden' name='csrf' value='" + session.Csrf + "'><button>Sign out all devices</button></form>" + OfflinePages.Setting(ctx.Items["CspNonce"]), nav: "account", session: session);
 });
 
 routes.MapGet("/admin/accounts", async (HttpContext ctx, AuthStore store, AuditLog audit, CancellationToken ct) =>
@@ -811,6 +811,7 @@ routes.MapPost("/logout", async (HttpContext ctx, AuthStore store, AuditLog audi
 });
 
 routes.MapSimpleLists(ValidCsrf);
+routes.MapOfflinePages(HouseholdTimeZone(app.Configuration));
 routes.MapKnowledgePages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration));
 routes.MapCalendarPages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration), RecurrenceFields);
 routes.MapNotificationPages(Html, ValidCsrf, HouseholdTimeZone(app.Configuration));
@@ -831,7 +832,7 @@ static IResult Html(HttpContext context, string title, string body, int status =
     var mainClass = session is null ? "public" : "app-main";
     // A new version waits until the member asks for it, so a half-filled form is never reloaded.
     var updateBanner = session is null ? "" : "<div id='app-update' class='app-update' role='status' hidden><span>Update available</span><button type='button'>Reload</button></div>";
-    var updateScript = session is null ? "" : $"<script nonce='{nonce}'>{UpdateScript}</script><script nonce='{nonce}'>{SettingsForms.Script}</script>";
+    var updateScript = session is null ? "" : $"<script nonce='{nonce}'>{UpdateScript}</script><script nonce='{nonce}'>{SettingsForms.Script}</script><script nonce='{nonce}'>{OfflinePages.RefreshScript}</script>";
     var stylesheet = context.RequestServices.GetRequiredService<Stylesheet>().Href;
     var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='{stylesheet}'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateBanner}<div class='{mainClass}'><header class='topbar'>{breadcrumbs}{logout}</header><main id='main' tabindex='-1'>{back}<h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]'))e.target.closest('fieldset').querySelector('[data-reminder-fields]').hidden=!e.target.checked;}});</script>{updateScript}</body></html>";
     return Results.Content(page, "text/html; charset=utf-8", statusCode: status);

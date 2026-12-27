@@ -629,6 +629,19 @@ try
         {
             throw 'A simple list showed on the dashboard.'
         }
+        $authStage = 'offline copy contents'
+        $memberCopy = (Invoke-WebRequest -Uri 'http://127.0.0.1:8081/offline/pages' -Headers $memberCookie).Content | ConvertFrom-Json
+        $adminCopy = (Invoke-WebRequest -Uri 'http://127.0.0.1:8081/offline/pages' -Headers $adminCookie).Content | ConvertFrom-Json
+        $adminOnly = "/lists/$($privateListId.Trim())"
+        if ($adminCopy.pages -notcontains $adminOnly -or $memberCopy.pages -contains $adminOnly -or $memberCopy.pages -notcontains "/lists/$simpleListId")
+        {
+            throw 'The offline page list did not match what the member can see.'
+        }
+        $anonymousCopy = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/offline/pages' -MaximumRedirection 0 -SkipHttpErrorCheck -ErrorAction SilentlyContinue
+        if ($anonymousCopy.StatusCode -ne 302)
+        {
+            throw 'The offline page list was served without signing in.'
+        }
         $authStage = 'knowledge pages and task links'
         $base = 'http://127.0.0.1:8081'
         $adminHeaders = $formHeaders + @{ Cookie = "householdhub_session=$sessionToken" }
@@ -1689,9 +1702,9 @@ try
         }
         $guardPost = { param([string]$Path, [hashtable]$Fields) Invoke-HouseholdForm -Uri "http://127.0.0.1:8081$Path" -Headers $guardHeaders -Fields (@{ csrf = $guardCsrf } + $Fields) }
         $worker = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/sw.js'
-        if ($worker.Headers['Content-Type'] -notmatch 'text/javascript' -or $worker.Headers['Cache-Control'] -notmatch 'no-cache' -or $worker.Content -notmatch '^// Build [0-9a-f]{16}' -or $worker.Content -match 'caches\.|\("fetch"')
+        if ($worker.Headers['Content-Type'] -notmatch 'text/javascript' -or $worker.Headers['Cache-Control'] -notmatch 'no-cache' -or $worker.Content -notmatch '^// Build [0-9a-f]{16}' -or $worker.Content -notmatch 'SIGNED_OUT_PATH' -or $worker.Content -notmatch 'caches\.delete')
         {
-            throw 'The service worker was missing its build, could be cached, or stores pages.'
+            throw 'The service worker was missing its build, could be cached, or never erases its saved copy.'
         }
         if ($guardForm.Headers['Content-Security-Policy'] -notmatch "worker-src 'self'; connect-src 'self'")
         {

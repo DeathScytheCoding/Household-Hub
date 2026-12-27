@@ -58,6 +58,7 @@ ACCESS = {
     "GET /icon-192.png": ("public", 200),
     "GET /icon-512.png": ("public", 200),
     "GET /dashboard": ("member",),
+    "GET /offline/pages": ("member",),
     "GET /account": ("member",),
     "POST /account/password": ("member",),
     "POST /account/revoke-sessions": ("member",),
