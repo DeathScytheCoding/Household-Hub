@@ -19,7 +19,7 @@ Each release gets a section like this. Leave out empty subsections.
 ### Removed
 -->
 
-## [Unreleased]
+## [0.3.0] - 2026-12-27
 
 ### Added
 

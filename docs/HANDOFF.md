@@ -1,21 +1,21 @@
 # Handoff
 
-_Last updated: 2026-12-26 · Tool: Claude Code · Branch: sprint/05-second-patch_
+_Last updated: 2026-12-27 · Tool: Claude Code · Branch: sprint/05-second-patch_
 
 Rewritten at the end of every working session, so the next session (in any tool) can carry on.
 This file only says where things stand now. Live planning is in Jira, project HH.
 
 ## Active task
 
-Sprint 05, second patch ([record](jira/deliveries/sprint-05.md)): HH-57, HH-58, HH-22 and HH-19, candidate 0.3.0.
+Releasing v0.3.0 ([record](jira/deliveries/sprint-05.md)).
 
 ## Current state
 
-All four issues are built and reviewed. The pull request into `development` is waiting for checks and the user's approval.
+PR 27 is in `development` and its nightly is published. The changelog is ready for the release.
 
 ## In flight
 
-- the pull request from `sprint/05-second-patch` into `development`
+- the release notes pull request into `development`, then the promotion pull request into `main`
 
 ## Tried and rejected
 
@@ -24,20 +24,21 @@ All four issues are built and reviewed. The pull request into `development` is w
 
 ## Next steps
 
-1. After the user approves, merge with a merge commit (D-031). Check the nightly images if publishing is on.
-2. Move the merged issues to Done when their checks pass, and complete sprint 1 in Jira with the user's approval.
+1. Merge both pull requests with merge commits, each only with the user's approval (D-003, D-031).
+2. Confirm that `v0.3.0` and `latest` are published, then give the user the tag and release commands.
+3. After the GitHub release, mark Jira version `v0.3.0` Released, and complete sprint 1 with the user's approval.
 
 ## Pending container publication (registry profile only)
 
-- Publishing is off until the user sets `CONTAINER_PUBLISH_ENABLED` to `true`.
+- Stable `v0.3.0`.
 
 ## Pending Jira reconciliation (Jira mode only)
 
-- Version `v0.2.0` (id 10000) is unreleased. Mark it released once the user has pushed tag `v0.2.0` on `51b1de1` and made the GitHub release.
+- Version `v0.2.0` (id 10000) is unreleased until the user has pushed tag `v0.2.0` on `51b1de1` and made the GitHub release.
+- HH-19 and HH-57 are in Verify for the iPhone checks.
 
 ## Waiting on the user
 
-- approval of the merge
-- the iPhone checks of HH-19 and HH-57, on the nightly
-- the `v0.2.0` tag and release, if not done yet
+- approval of the two merges
+- the tags and GitHub releases
 - checks of HH-1, HH-2 and HH-3, whenever convenient
