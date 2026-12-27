@@ -20,6 +20,70 @@ public static class OfflinePages
         })();
         """;
 
+    /// <summary>
+    /// Where <c>sw.js</c> writes when a saved page was last updated. Both sides must spell it the same way.
+    /// </summary>
+    private const string SavedAt = "<p id='offline-when' class='offline-note' role='status' hidden></p>";
+
+    // Shows the offline banner and the notice, and holds back changes until the server answers again. The only thing
+    // it stores is that the notice has been shown, so that it does not return on every page.
+    private const string BannerScript = """
+        (function(){
+          const banner=document.getElementById('offline-banner'),notice=document.getElementById('offline-notice');
+          const savedCopy=document.body.hasAttribute('data-offline'),TOLD='hh-offline-told';
+          let offline=false,timer=null,typed=false;
+          function tell(){
+            if(sessionStorage.getItem(TOLD))return;
+            sessionStorage.setItem(TOLD,'yes');
+            const kept=window.caches?caches.has('hh-offline-v1'):Promise.resolve(false);
+            kept.then(function(value){
+              if(!offline)return;
+              document.getElementById('offline-reading').textContent=value
+                ?'You can still read what is saved on this device.'
+                :'No copy is saved on this device, so other pages cannot be opened. You can turn one on under Account.';
+              notice.showModal();
+            });
+          }
+          function lost(){
+            offline=true;
+            banner.hidden=false;
+            tell();
+            if(!timer)timer=setInterval(check,15000);
+          }
+          function back(){
+            sessionStorage.removeItem(TOLD);
+            // A saved page is replaced by the current one, unless that would throw away something typed.
+            if(savedCopy&&!typed){location.reload();return;}
+            offline=false;
+            banner.hidden=true;
+            banner.textContent='Offline';
+            if(notice.open)notice.close();
+            clearInterval(timer);
+            timer=null;
+          }
+          function check(){
+            const abort=new AbortController(),limit=setTimeout(function(){abort.abort();},5000);
+            fetch('/health/live',{cache:'no-store',signal:abort.signal}).then(function(answer){
+              clearTimeout(limit);
+              if(!answer.ok)lost();else if(offline)back();else sessionStorage.removeItem(TOLD);
+            }).catch(function(){clearTimeout(limit);lost();});
+          }
+          document.addEventListener('input',function(){typed=true;});
+          // Signing out is let through: it erases the saved copy even without a connection.
+          document.addEventListener('submit',function(event){
+            if(!offline||event.target.getAttribute('action')==='/logout')return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            banner.textContent='Offline. Nothing was saved.';
+          },true);
+          notice.querySelector('button').addEventListener('click',function(){notice.close();});
+          window.addEventListener('offline',lost);
+          window.addEventListener('online',check);
+          document.addEventListener('visibilitychange',function(){if(!document.hidden)check();});
+          if(savedCopy||!navigator.onLine)lost();else check();
+        })();
+        """;
+
     private const string SettingScript = """
         (function(){
           const box=document.getElementById('keep-offline'),state=document.getElementById('offline-state');
@@ -43,6 +107,14 @@ public static class OfflinePages
           });
         })();
         """;
+
+    /// <summary>The banner and the notice that every signed-in page carries, hidden until the connection is lost.</summary>
+    public static string Banner(object? nonce) =>
+        "<p id='offline-banner' class='offline-banner' role='alert' hidden>Offline</p>" + SavedAt
+        + "<dialog id='offline-notice' aria-labelledby='offline-title'><div><h2 id='offline-title'>You are offline</h2>"
+        + "<p id='offline-reading'></p><p>Nothing can be added or changed until the connection returns.</p>"
+        + "<button type='button'>Continue</button></div></dialog>"
+        + $"<script nonce='{nonce}'>{BannerScript}</script>";
 
     /// <summary>The section of the account page that turns the copy on or off for this device.</summary>
     public static string Setting(object? nonce) =>

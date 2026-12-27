@@ -72,13 +72,16 @@ function escapeHtml(text) {
 async function asOfflinePage(response) {
   const savedAt = response.headers.get("x-saved-at");
   const when = new Date(savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  const note = `<p class="offline-note" role="status">Saved copy, last updated ${escapeHtml(when)}.</p>`;
-  const page = (await response.text()).replace("<body>", `<body data-offline="${escapeHtml(savedAt)}">${note}`);
+  const note = `<p class='offline-note' role='status'>Saved copy, last updated ${escapeHtml(when)}.</p>`;
+  // The server leaves an empty, hidden line for this. See OfflinePages.cs.
+  const page = (await response.text())
+    .replace("<body>", `<body data-offline="${escapeHtml(savedAt)}">`)
+    .replace("<p id='offline-when' class='offline-note' role='status' hidden></p>", note);
   return new Response(page, { status: 200, headers: response.headers });
 }
 
 function plainPage(title, message) {
-  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Household Hub</title><style>body{font-family:system-ui,sans-serif;background:#f5f4ee;color:#23332e;margin:0;padding:1.5rem;line-height:1.5}h1{color:#183d36}</style></head><body data-offline=""><h1>${title}</h1><p>${message}</p><p><a href="/dashboard">Go to the dashboard</a></p></body></html>`;
+  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Household Hub</title><style>body{font-family:system-ui,sans-serif;background:#f5f4ee;color:#23332e;margin:0;padding:1.5rem;line-height:1.5}h1{color:#183d36}.banner{margin:-1.5rem -1.5rem 1.5rem;padding:.5rem;background:#8d342e;color:#fff;text-align:center;font-weight:700}</style></head><body><p class="banner" role="alert">Offline</p><h1>${title}</h1><p>${message}</p><p><a href="/dashboard">Go to the dashboard</a></p></body></html>`;
   return new Response(page, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }
 

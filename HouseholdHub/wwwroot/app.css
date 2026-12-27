@@ -53,3 +53,5 @@ label>select,label>textarea{display:block}
 .kind-choice legend{font-weight:650}
 .offline-note{margin:0;padding:calc(.4rem + env(safe-area-inset-top)) 1rem .4rem;background:#fbe7df;color:#6f1d1d;font-size:.9rem;text-align:center}
 .offline-setting{margin-top:1.5rem;border-top:1px solid var(--line);padding-top:.75rem;max-width:32rem}
+.offline-banner{position:sticky;top:0;z-index:19;margin:0;padding:calc(.5rem + env(safe-area-inset-top)) 1rem .5rem;background:#8d342e;color:white;font-weight:700;text-align:center}
+.offline-banner[hidden],.offline-note[hidden]{display:none}
