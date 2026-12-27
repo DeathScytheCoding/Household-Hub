@@ -25,10 +25,28 @@ See HH-12, HH-60 and HH-59 in Jira.
 | Date | Issue keys | Evidence / commit | Next action | Blocker or pending Jira operation |
 | --- | --- | --- | --- | --- |
 | 2026-12-27 | all | plan approved | build HH-12 | None |
+| 2026-12-27 | HH-12, HH-60, HH-59 | 3fd0449, 20dfe1f, 1c43006 and one fix; review below | pull request into `development` | Merge waits for the v0.3.0 release |
 
 ## Review
 
-Not yet.
+2026-12-27, in the agent's cloud environment. All passed:
+
+- Unit checks: authorization checks, 100 xUnit tests, 22 Python tests.
+- `tests/HouseholdHub.Integration.ps1` on an empty database, with new checks for simple lists and for what a member's
+  saved copy lists. `tests/RouteAccess.Integration.py` (96 routes) and `tests/Reminders.Integration.py` (28 checks).
+- `scripts/code_style.py check`, the security rules build, the vulnerable package list and `scripts/validate-compose.py`.
+- Browser tests in Chromium, with the network off and with the app stopped: simple lists, the saved copy and its
+  erasing, an image opened before, and the offline banner and notice.
+- After the last fix (the banner's connection check) only lint and the banner browser test were run again.
+
+One integration check was replaced: it required the service worker to store nothing, which D-040 changes. It now
+requires that the worker erases its copy.
+
+Not run here, left to CI: the production image builds (the local run used stand-in images), the backup and restore test,
+the Portainer stack test, the ZAP page scan and Semgrep.
+
+For the user to check on the iPhone (K-008): the keyboard stays open between items (HH-12), the saved copy opens with
+no connection (HH-60), and the banner and notice in airplane mode (HH-59).
 
 ## Retrospective / flow review
 
