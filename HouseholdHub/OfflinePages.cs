@@ -65,7 +65,10 @@ public static class OfflinePages
             const abort=new AbortController(),limit=setTimeout(function(){abort.abort();},5000);
             fetch('/health/live',{cache:'no-store',signal:abort.signal}).then(function(answer){
               clearTimeout(limit);
-              if(!answer.ok)lost();else if(offline)back();else sessionStorage.removeItem(TOLD);
+              // Only a proxy's "the app is down" counts. A proxy that hides the health address still answers.
+              if([502,503,504].includes(answer.status))lost();
+              else if(offline)back();
+              else sessionStorage.removeItem(TOLD);
             }).catch(function(){clearTimeout(limit);lost();});
           }
           document.addEventListener('input',function(){typed=true;});
