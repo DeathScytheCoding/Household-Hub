@@ -9,7 +9,7 @@ A self-hosted household app for tasks, calendar, routines, reminders and a share
 - Knowledge base pages with links, images and PDFs
 - Private routines that reset by themselves
 - Reminders in the app, as push notifications, and through your own ntfy server
-- Accounts for each household member, by invitation
+- Accounts for each household member, by invitation, with an option to stay signed in on your own devices
 - A layout for phones and computers that can be installed on the home screen
 
 ## Requirements

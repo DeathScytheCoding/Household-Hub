@@ -26,6 +26,8 @@ public static class RequestGuards
         }
 
         var headers = context.Response.Headers;
+        // Pages and files hold private data, so a browser may keep none of them. Static files set their own rule.
+        headers.CacheControl = "no-store";
         headers["X-Content-Type-Options"] = "nosniff";
         headers["X-Frame-Options"] = "DENY";
         // no-referrer makes browser form POSTs send Origin: null, which fails the origin check.

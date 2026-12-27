@@ -52,6 +52,7 @@ To go back, check out the noted version and restore the backup made in step 1, b
 |---|---|---|
 | Both database passwords | `./scripts/Rotate-DatabasePasswords.ps1` | About a minute offline. Nobody is signed out. |
 | A member's password | The member opens **Account → Change password** | Signs out that member's other devices |
+| A lost or stolen phone or computer | The member opens **Account → Sign out all devices** on another device | Signs out every device of that member |
 | Lost administrator password | `./scripts/Reopen-FirstAdminSetup.ps1`, then the setup code from `docker compose logs app` | Locks the old administrator account |
 | Everyone's sign-in | `docker compose exec db psql -U householdhub -d householdhub -c "DELETE FROM householdhub.sessions"` | Everyone signs in again |
 | Backup key | Make a new key, use its public key in the daily job, and keep the old private file as long as you keep backups made with it | New backups only |

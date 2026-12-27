@@ -14,7 +14,7 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
     public const string SessionsRevoked = "sessions.revoked", PasswordChanged = "password.changed", PasswordChangeFailed = "password.change_failed";
     public const string InviteCreated = "invite.created", InviteRevoked = "invite.revoked", InviteClaimed = "invite.claimed", InviteFailed = "invite.claim_failed";
     public const string AccountRemoved = "account.removed", AccountRemoveFailed = "account.remove_failed", AccountRestored = "account.restored", AccountPurged = "account.purged";
-    public const string RecoveryChanged = "settings.recovery_days", RetentionChanged = "settings.audit_retention_days", AdminDenied = "admin.denied", NtfyChanged = "settings.ntfy";
+    public const string RecoveryChanged = "settings.recovery_days", RetentionChanged = "settings.audit_retention_days", AdminDenied = "admin.denied", NtfyChanged = "settings.ntfy", AdminConfirmFailed = "admin.confirm_failed";
     // The database cleanup function keeps at least this many days, whatever the setting says.
     public const int MinRetentionDays = 30, MaxRetentionDays = 3650, PageSize = 50;
 
@@ -40,6 +40,7 @@ public sealed class AuditLog(string? connectionString, ILogger<AuditLog> logger)
         [RecoveryChanged] = "Recovery window changed",
         [RetentionChanged] = "Activity log retention changed",
         [NtfyChanged] = "ntfy server changed",
+        [AdminConfirmFailed] = "Invitation or restore failed: wrong password",
         [AdminDenied] = "Standard member tried an administrator page"
     };
 

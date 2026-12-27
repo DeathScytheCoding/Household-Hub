@@ -19,6 +19,22 @@ Each release gets a section like this. Leave out empty subsections.
 ### Removed
 -->
 
+## [0.3.0] - Pending release
+
+### Added
+
+- A "Keep me signed in on this device" box, ticked by default. A ticked device is signed out only after 90 days without use, or a year after signing in
+
+### Changed
+
+- The shortest password is now 12 characters instead of 15, and common passwords are refused
+- Administrators enter their password to invite or restore an account
+
+### Fixed
+
+- New styles show straight after an update, without a hard reload
+- After signing out, the browser no longer shows private pages or files it had kept
+
 ## [0.2.0] - 2026-12-26
 
 ### Added

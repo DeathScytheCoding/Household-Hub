@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Identity;
 using Npgsql;
 
 public sealed record AppUser(Guid Id, string Email, string NormalizedEmail, string Role, string PasswordHash = "");
-public sealed record AuthSession(string Token, string TokenHash, string Csrf, string Email, string Role, Guid UserId);
+public sealed record AuthSession(string Token, string TokenHash, string Csrf, string Email, string Role, Guid UserId, bool Remembered);
 public sealed record TaskList(Guid Id, Guid? OwnerId, string Name, string Description, bool IsShared);
 public sealed record TaskOccurrence(Guid Id, long Sequence, DateOnly ScheduledDate, TimeOnly? ScheduledTime, string TimeZoneId, DateTimeOffset DueAt, string State, string? CompletedBy, DateTimeOffset? CompletedAt, DateTimeOffset? ReopenedAt);
 public sealed record TaskOccurrenceEventSummary(string EventType, DateTimeOffset OccurredAt, string? Actor);
@@ -62,7 +62,7 @@ public sealed class AuthStore(string? connectionString)
         try
         {
             await using var c = await OpenAsync(ct);
-            await using var cmd = new NpgsqlCommand("SELECT to_regclass('householdhub.users') IS NOT NULL AND to_regclass('householdhub.sessions') IS NOT NULL AND to_regclass('householdhub.task_lists') IS NOT NULL AND to_regclass('householdhub.task_occurrences') IS NOT NULL AND to_regclass('householdhub.task_occurrence_events') IS NOT NULL AND to_regclass('householdhub.knowledge_pages') IS NOT NULL AND to_regclass('householdhub.knowledge_page_links') IS NOT NULL AND to_regclass('householdhub.task_page_links') IS NOT NULL AND to_regclass('householdhub.page_files') IS NOT NULL AND to_regclass('householdhub.audit_events') IS NOT NULL AND to_regclass('householdhub.routine_run_items') IS NOT NULL AND to_regclass('householdhub.calendar_events') IS NOT NULL AND to_regclass('householdhub.calendar_event_skips') IS NOT NULL AND to_regclass('householdhub.calendar_event_tasks') IS NOT NULL AND to_regclass('householdhub.reminder_pushes') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='task_recurrences' AND column_name='sequence_offset') AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='notification_devices' AND column_name='topic')", c);
+            await using var cmd = new NpgsqlCommand("SELECT to_regclass('householdhub.users') IS NOT NULL AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='sessions' AND column_name='remembered') AND to_regclass('householdhub.sessions') IS NOT NULL AND to_regclass('householdhub.task_lists') IS NOT NULL AND to_regclass('householdhub.task_occurrences') IS NOT NULL AND to_regclass('householdhub.task_occurrence_events') IS NOT NULL AND to_regclass('householdhub.knowledge_pages') IS NOT NULL AND to_regclass('householdhub.knowledge_page_links') IS NOT NULL AND to_regclass('householdhub.task_page_links') IS NOT NULL AND to_regclass('householdhub.page_files') IS NOT NULL AND to_regclass('householdhub.audit_events') IS NOT NULL AND to_regclass('householdhub.routine_run_items') IS NOT NULL AND to_regclass('householdhub.calendar_events') IS NOT NULL AND to_regclass('householdhub.calendar_event_skips') IS NOT NULL AND to_regclass('householdhub.calendar_event_tasks') IS NOT NULL AND to_regclass('householdhub.reminder_pushes') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='task_recurrences' AND column_name='sequence_offset') AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='householdhub' AND table_name='notification_devices' AND column_name='topic')", c);
             return (bool)(await cmd.ExecuteScalarAsync(ct) ?? false);
         }
         catch (PostgresException) { return false; }
@@ -108,21 +108,22 @@ public sealed class AuthStore(string? connectionString)
         return await r.ReadAsync(ct) ? new AppUser(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(4), r.GetString(3)) : null;
     }
 
-    public async Task<AuthSession> CreateSessionAsync(Guid userId, CancellationToken ct)
+    public async Task<AuthSession> CreateSessionAsync(Guid userId, bool remembered, CancellationToken ct)
     {
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         var tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
         var csrf = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         await using var c = await OpenAsync(ct);
-        await using var cmd = new NpgsqlCommand("WITH created AS (INSERT INTO householdhub.sessions(token_hash,user_id,csrf_token,expires_at) SELECT @token,@id,@csrf,now()+interval '12 hours' FROM householdhub.users WHERE id=@id AND removed_at IS NULL RETURNING user_id) SELECT u.email,u.role FROM created s JOIN householdhub.users u ON u.id=s.user_id", c);
+        await using var cmd = new NpgsqlCommand("WITH created AS (INSERT INTO householdhub.sessions(token_hash,user_id,csrf_token,expires_at,remembered) SELECT @token,@id,@csrf,now()+@lifetime,@remembered FROM householdhub.users WHERE id=@id AND removed_at IS NULL RETURNING user_id) SELECT u.email,u.role FROM created s JOIN householdhub.users u ON u.id=s.user_id", c);
         cmd.Parameters.AddWithValue("token", tokenHash); cmd.Parameters.AddWithValue("id", userId); cmd.Parameters.AddWithValue("csrf", csrf);
+        cmd.Parameters.AddWithValue("lifetime", SessionPolicy.LifetimeFor(remembered)); cmd.Parameters.AddWithValue("remembered", remembered);
         await using var r = await cmd.ExecuteReaderAsync(ct);
         if (!await r.ReadAsync(ct))
         {
             throw new InvalidOperationException("Unable to create a session for the account.");
         }
 
-        return new AuthSession(token, tokenHash, csrf, r.GetString(0), r.GetString(1), userId);
+        return new AuthSession(token, tokenHash, csrf, r.GetString(0), r.GetString(1), userId, remembered);
     }
 
     public async Task<AuthSession?> FindSessionAsync(string? token, CancellationToken ct)
@@ -134,10 +135,11 @@ public sealed class AuthStore(string? connectionString)
 
         var tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
         await using var c = await OpenAsync(ct);
-        await using var cmd = new NpgsqlCommand("UPDATE householdhub.sessions s SET last_seen_at=now() FROM householdhub.users u WHERE s.token_hash=@token AND s.user_id=u.id AND u.removed_at IS NULL AND s.expires_at>now() AND s.last_seen_at>now()-interval '30 minutes' RETURNING s.csrf_token,u.email,u.role,u.id", c);
+        await using var cmd = new NpgsqlCommand("UPDATE householdhub.sessions s SET last_seen_at=now() FROM householdhub.users u WHERE s.token_hash=@token AND s.user_id=u.id AND u.removed_at IS NULL AND s.expires_at>now() AND s.last_seen_at>now()-CASE WHEN s.remembered THEN @rememberedIdle ELSE @idle END RETURNING s.csrf_token,u.email,u.role,u.id,s.remembered", c);
         cmd.Parameters.AddWithValue("token", tokenHash);
+        cmd.Parameters.AddWithValue("idle", SessionPolicy.Idle); cmd.Parameters.AddWithValue("rememberedIdle", SessionPolicy.RememberedIdle);
         await using var r = await cmd.ExecuteReaderAsync(ct);
-        return await r.ReadAsync(ct) ? new AuthSession(token, tokenHash, r.GetString(0), r.GetString(1), r.GetString(2), r.GetGuid(3)) : null;
+        return await r.ReadAsync(ct) ? new AuthSession(token, tokenHash, r.GetString(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetBoolean(4)) : null;
     }
 
     public async Task RevokeSessionAsync(string tokenHash, CancellationToken ct)
@@ -464,6 +466,19 @@ public sealed class AuthStore(string? connectionString)
     { await using var c = await OpenAsync(ct); await using var q = new NpgsqlCommand("SELECT token_hash,email,expires_at FROM householdhub.invitations WHERE claimed_at IS NULL AND expires_at>now() ORDER BY created_at DESC", c); await using var r = await q.ExecuteReaderAsync(ct); var rows = new List<(string, string, DateTimeOffset)>(); while (await r.ReadAsync(ct)) { rows.Add((r.GetString(0), r.GetString(1), r.GetFieldValue<DateTimeOffset>(2))); } return rows; }
     public async Task<bool> RevokeInviteAsync(string hash, CancellationToken ct)
     { await using var c = await OpenAsync(ct); await using var q = new NpgsqlCommand("DELETE FROM householdhub.invitations WHERE token_hash=@h AND claimed_at IS NULL", c); q.Parameters.AddWithValue("h", hash); return await q.ExecuteNonQueryAsync(ct) == 1; }
+    /// <summary>The address an open invitation was made for.</summary>
+    /// <param name="token">The invitation code.</param>
+    /// <param name="ct">Stops the query.</param>
+    /// <returns>The address, or <c>null</c> when the code opens no invitation.</returns>
+    public async Task<string?> InviteEmailAsync(string token, CancellationToken ct)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
+        await using var c = await OpenAsync(ct);
+        await using var q = new NpgsqlCommand("SELECT email FROM householdhub.invitations WHERE token_hash=@h AND claimed_at IS NULL AND expires_at>now()", c);
+        q.Parameters.AddWithValue("h", hash);
+        return (string?)await q.ExecuteScalarAsync(ct);
+    }
+
     public async Task<Guid?> ClaimInviteAsync(string token, string passwordHash, CancellationToken ct)
     {
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant(); await using var c = await OpenAsync(ct); await using var tx = await c.BeginTransactionAsync(ct);
@@ -480,12 +495,21 @@ public sealed class AuthStore(string? connectionString)
     { await using var c = await OpenAsync(ct); await using var q = new NpgsqlCommand("UPDATE householdhub.users SET removed_at=NULL,purge_after=NULL,reminders_from=now() WHERE id=@id AND removed_at IS NOT NULL AND purge_after>now()", c); q.Parameters.AddWithValue("id", id); return await q.ExecuteNonQueryAsync(ct) == 1; }
     /// <summary>Deletes sessions that can no longer be used, so their records do not build up.</summary>
     public async Task PurgeExpiredSessionsAsync(CancellationToken ct)
-    { await using var c = await OpenAsync(ct); await using var q = new NpgsqlCommand("DELETE FROM householdhub.sessions WHERE expires_at<=now() OR last_seen_at<=now()-interval '30 minutes'", c); await q.ExecuteNonQueryAsync(ct); }
+    { await using var c = await OpenAsync(ct); await using var q = new NpgsqlCommand("DELETE FROM householdhub.sessions WHERE expires_at<=now() OR last_seen_at<=now()-CASE WHEN remembered THEN @rememberedIdle ELSE @idle END", c); q.Parameters.AddWithValue("idle", SessionPolicy.Idle); q.Parameters.AddWithValue("rememberedIdle", SessionPolicy.RememberedIdle); await q.ExecuteNonQueryAsync(ct); }
     public async Task RevokeAllSessionsAsync(Guid id, CancellationToken ct)
     { await using var c = await OpenAsync(ct); await using var q = new NpgsqlCommand("DELETE FROM householdhub.sessions WHERE user_id=@id", c); q.Parameters.AddWithValue("id", id); await q.ExecuteNonQueryAsync(ct); }
 
     private static bool SecureCookie(HttpContext context) => context.Request.IsHttps || !context.RequestServices.GetRequiredService<IConfiguration>().GetValue("AllowInsecureHttp", false);
-    public static void SetCookie(HttpContext context, string token) => context.Response.Cookies.Append(CookieName, token, new CookieOptions { HttpOnly = true, Secure = SecureCookie(context), SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true, MaxAge = TimeSpan.FromHours(12) });
+    public static void SetCookie(HttpContext context, string token, bool remembered) => context.Response.Cookies.Append(CookieName, token, new CookieOptions { HttpOnly = true, Secure = SecureCookie(context), SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true, MaxAge = SessionPolicy.LifetimeFor(remembered) });
+    /// <summary>Ends a sign-in in the browser: removes the cookie and drops anything the browser kept.</summary>
+    /// <param name="context">The request that signs out.</param>
+    public static void SignOut(HttpContext context)
+    {
+        ClearCookie(context);
+        // Browsers honor this over HTTPS only. It drops copies that an earlier version let them keep.
+        context.Response.Headers["Clear-Site-Data"] = "\"cache\"";
+    }
+
     public static void ClearCookie(HttpContext context) => context.Response.Cookies.Delete(CookieName, new CookieOptions { HttpOnly = true, Secure = SecureCookie(context), SameSite = SameSiteMode.Strict, Path = "/" });
 }
 

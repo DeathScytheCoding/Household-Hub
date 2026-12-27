@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -34,6 +34,10 @@
 
   <ItemGroup Condition="'$(SecurityAnalysis)' == 'true'">
     <GlobalAnalyzerConfigFiles Include="../security.globalconfig" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="CommonPasswords.txt" LogicalName="CommonPasswords.txt" />
   </ItemGroup>
 
 </Project>
