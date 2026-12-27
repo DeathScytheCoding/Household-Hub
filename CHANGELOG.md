@@ -19,6 +19,14 @@ Each release gets a section like this. Leave out empty subsections.
 ### Removed
 -->
 
+## [0.4.0] - Pending release
+
+### Added
+
+- Simple lists, such as a grocery list: type on the line, tick items off, and clear what is ticked
+- "Keep a copy on this device", on the account page, to read your dashboard, lists, calendar, pages and routines with no connection
+- An "Offline" banner and notice when the server cannot be reached
+
 ## [0.3.0] - Pending release
 
 ### Added
