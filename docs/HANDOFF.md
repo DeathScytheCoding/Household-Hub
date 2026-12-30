@@ -1,22 +1,21 @@
 # Handoff
 
-_Last updated: 2026-12-27 · Tool: Claude Code · Branch: sprint/06-simple-lists_
+_Last updated: 2026-12-30 · Tool: Claude Code · Branch: sprint/07-actions-minutes_
 
 Rewritten at the end of every working session, so the next session (in any tool) can carry on.
 This file only says where things stand now. Live planning is in Jira, project HH.
 
 ## Active task
 
-Sprint 06, simple lists and offline reading ([record](jira/deliveries/sprint-06.md)).
+Sprint 07, fewer Actions minutes ([record](jira/deliveries/sprint-07.md)).
 
 ## Current state
 
-HH-12, HH-60 and HH-59 are built, reviewed and in Verify. The version is 0.4.0.
+HH-70 to HH-73 are built and waiting for the pull request into `development`. No version change (0.4.0).
 
 ## In flight
 
 - the sprint pull request into `development`
-- the v0.3.0 release into `main`, handled by another session
 
 ## Tried and rejected
 
@@ -25,20 +24,18 @@ HH-12, HH-60 and HH-59 are built, reviewed and in Verify. The version is 0.4.0.
 
 ## Next steps
 
-1. After v0.3.0 is released, bring `development` into the sprint branch and run the checks again if it changed.
-2. Merge the pull request into `development` only with the user's approval (D-003, D-031), then confirm the nightly.
-3. Ask the user to check HH-12, HH-60 and HH-59 on the iPhone with the nightly.
+1. Merge the pull request only with the user's approval (D-003, D-031), then confirm that the push run is light.
+2. After the promotion, tell the thread for the dev-standards 1.5.0 upgrade (HH-76) that it can start.
 
 ## Pending container publication (registry profile only)
 
-- Nightly of v0.4.0, after the merge.
+- None from this sprint.
 
 ## Pending Jira reconciliation (Jira mode only)
 
-- Versions `v0.2.0` and `v0.3.0`: released once the user has made the tags and GitHub releases.
-- Version `v0.4.0` does not exist yet; create it with the merge.
+- Sprint 06 is still open, and HH-12, HH-60 and HH-59 wait for the user's check on the iPhone.
+- The repository is now public and renamed to `Household-Hub`; some documents still use the old name.
 
 ## Waiting on the user
 
 - approval of the merge
-- the tags and GitHub releases
