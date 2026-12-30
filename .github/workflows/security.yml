@@ -8,8 +8,8 @@ on:
       - development
   pull_request:
   schedule:
-    # New vulnerabilities turn up in unchanged code and images, so check main every Monday too.
-    - cron: '17 9 * * 1'
+    # New vulnerabilities turn up in unchanged code and images, so check main on the 1st of every month too.
+    - cron: '17 9 1 * *'
   workflow_dispatch:
     inputs:
       attack_scan:
