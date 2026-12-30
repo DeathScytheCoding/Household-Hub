@@ -138,7 +138,7 @@ References:
 
 | Item | Value |
 | --- | --- |
-| Local check | `sh scripts/ci/check.sh`, or `sh scripts/ci/check.sh docs` for documents only |
+| Local check | `sh scripts/ci/check.sh`, or `sh scripts/ci/check.sh docs` for documents only, which needs `gitleaks` |
 | Workflow | `.github/workflows/security.yml`, which keeps its own classifier (`scripts/ci_scope.py`, D-041) instead of the starter's |
 | Pushes that run it | `main` and `development`; sprint branches run through their pull request |
 | Required on `main` | `checks` and `static-analysis` |

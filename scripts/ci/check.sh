@@ -6,7 +6,14 @@ set -eu
 cd "$(dirname "$0")/../.."
 
 if [ "${1:-full}" = docs ]; then
-    git diff --check "${2:-origin/development}...HEAD"
+    base="${2:-origin/development}"
+    git diff --check "$base...HEAD"
+    # A document can hold a password as easily as code can, so this check is not optional.
+    if ! command -v gitleaks >/dev/null 2>&1; then
+        echo "check.sh: install gitleaks to scan for secrets (https://github.com/gitleaks/gitleaks)." >&2
+        exit 1
+    fi
+    gitleaks git --redact --no-banner --log-opts="$base..HEAD" .
     exit 0
 fi
 
