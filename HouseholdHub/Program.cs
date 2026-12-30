@@ -366,7 +366,9 @@ routes.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/occurrences/{occurrence
         return Results.NotFound();
     }
 
-    return Results.Redirect($"/lists/{listId}/tasks/{taskId}");
+    // A task row says which screen it is on. The task page's own buttons send nothing and stay there.
+    var returnTo = form["returnTo"].ToString();
+    return Results.Redirect(returnTo == "/dashboard" || returnTo == $"/lists/{listId}" ? returnTo : $"/lists/{listId}/tasks/{taskId}");
 });
 
 routes.MapPost("/lists/{listId:guid}/tasks/{taskId:guid}/occurrences/{occurrenceId:guid}/reopen", async (Guid listId, Guid taskId, Guid occurrenceId, HttpContext ctx, AuthStore store, CancellationToken ct) =>
@@ -832,7 +834,7 @@ static IResult Html(HttpContext context, string title, string body, int status =
     var mainClass = session is null ? "public" : "app-main";
     // A new version waits until the member asks for it, so a half-filled form is never reloaded.
     var updateBanner = session is null ? "" : "<div id='app-update' class='app-update' role='status' hidden><span>Update available</span><button type='button'>Reload</button></div>";
-    var updateScript = session is null ? "" : $"<script nonce='{nonce}'>{UpdateScript}</script><script nonce='{nonce}'>{SettingsForms.Script}</script><script nonce='{nonce}'>{OfflinePages.RefreshScript}</script>";
+    var updateScript = session is null ? "" : $"<script nonce='{nonce}'>{UpdateScript}</script><script nonce='{nonce}'>{SettingsForms.Script}</script><script nonce='{nonce}'>{KeepPlace.Script}</script><script nonce='{nonce}'>{OfflinePages.RefreshScript}</script>";
     var offline = session is null ? "" : OfflinePages.Banner(nonce);
     var stylesheet = context.RequestServices.GetRequiredService<Stylesheet>().Href;
     var page = $"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><meta name='theme-color' content='#183d36'><link rel='manifest' href='/manifest.webmanifest'><link rel='icon' href='/icon.svg' type='image/svg+xml'><link rel='stylesheet' href='{stylesheet}'><title>{safeTitle} · Household Hub</title></head><body>{shell}{updateBanner}<div class='{mainClass}'>{offline}<header class='topbar'>{breadcrumbs}{logout}</header><main id='main' tabindex='-1'>{back}<h1>{safeTitle}</h1>{body}</main></div>{mobileNav}<script nonce='{nonce}'>document.addEventListener('change',function(e){{if(e.target.matches('select[name=recurrence]')){{var field=e.target.closest('fieldset').querySelector('[data-interval-field]');if(field)field.hidden=!e.target.value.startsWith('custom-');}}if(e.target.matches('input[name=notifications]'))e.target.closest('fieldset').querySelector('[data-reminder-fields]').hidden=!e.target.checked;}});</script>{updateScript}</body></html>";
@@ -1017,7 +1019,7 @@ static string TaskDetail(TaskItem task, AuthSession session, TimeZoneInfo displa
     var nextToComplete = task.Occurrences.Where(o => o.State == "pending").OrderBy(o => o.DueAt).FirstOrDefault();
     if (outstanding.Count > 0)
     {
-        body += $"<p class='overdue'>Overdue by {E(outstanding[0].ScheduledTime is null ? DaysLate(outstanding[0], now) : Overdue(outstanding[0].DueAt, now, displayZone))}; {outstanding.Count} missed occurrence{(outstanding.Count == 1 ? "" : "s")}.</p>";
+        body += $"<p class='overdue'>Missed {Plural(outstanding.Count, "time")} · {E(outstanding[0].ScheduledTime is null ? DaysLate(outstanding[0], now) : Overdue(outstanding[0].DueAt, now, displayZone))} ago</p>";
     }
 
     if (task.Occurrences.Count > 0)
@@ -1043,24 +1045,25 @@ static string TaskDetail(TaskItem task, AuthSession session, TimeZoneInfo displa
     return body += "</section>";
 }
 
+static string Plural(int count, string unit) => $"{count} {unit}{(count == 1 ? "" : "s")}";
+
 static string Overdue(DateTimeOffset from, DateTimeOffset to, TimeZoneInfo zone)
-{ var elapsed = to - from; if (elapsed.TotalDays >= 1) { return $"{(int)elapsed.TotalDays} day{(elapsed.TotalDays >= 2 ? "s" : "")}"; } if (elapsed.TotalHours >= 1) { return $"{(int)elapsed.TotalHours} hour{(elapsed.TotalHours >= 2 ? "s" : "")}"; } return $"{Math.Max(1, (int)elapsed.TotalMinutes)} minute(s)"; }
+{ var elapsed = to - from; if (elapsed.TotalDays >= 1) { return Plural((int)elapsed.TotalDays, "day"); } if (elapsed.TotalHours >= 1) { return Plural((int)elapsed.TotalHours, "hour"); } return Plural(Math.Max(1, (int)elapsed.TotalMinutes), "minute"); }
 
 static string DaysLate(TaskOccurrenceSummary occurrence, DateTimeOffset now)
 {
     var today = TimeZoneInfo.ConvertTime(now, TimeZoneInfo.FindSystemTimeZoneById(occurrence.TimeZoneId)).Date;
-    var days = DateOnly.FromDateTime(today).DayNumber - occurrence.ScheduledDate.DayNumber;
-    return $"{days} day{(days == 1 ? "" : "s")}";
+    return Plural(DateOnly.FromDateTime(today).DayNumber - occurrence.ScheduledDate.DayNumber, "day");
 }
 
 static string TaskCard(TaskItem task, AuthSession session, TimeZoneInfo zone, bool showCompleted = false, string? referrer = null, bool editable = false, bool shared = false, IReadOnlyList<(Guid Id, string Email)>? members = null)
 {
     var now = DateTimeOffset.UtcNow; var pending = task.Occurrences.Where(o => o.State == "pending").OrderBy(o => o.DueAt).ToList(); var overdue = pending.Where(o => o.LateAfter <= now).ToList(); var completed = task.Recurrence is null ? task.CompletedAt is not null : pending.Count == 0;
     var form = task.Recurrence is not null
-        ? pending.Count == 0 ? "" : $"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/occurrences/{pending[0].Id}/complete'><input type='hidden' name='csrf' value='{session.Csrf}'><input type='hidden' name='returnTo' value='{referrer ?? ""}'><button>Complete</button></form>"
+        ? pending.Count == 0 ? "" : $"<form method='post' data-keep-place action='/lists/{task.ListId}/tasks/{task.Id}/occurrences/{pending[0].Id}/complete'><input type='hidden' name='csrf' value='{session.Csrf}'><input type='hidden' name='returnTo' value='{referrer ?? $"/lists/{task.ListId}"}'><button>Complete</button></form>"
         : completed
-        ? $"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/reopen'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Reopen</button></form>"
-        : $"<form method='post' action='/lists/{task.ListId}/tasks/{task.Id}/complete' class='inline'><input type='hidden' name='csrf' value='{session.Csrf}'><input type='hidden' name='returnTo' value='{referrer ?? ""}'><button>Complete</button></form>";
+        ? $"<form method='post' data-keep-place action='/lists/{task.ListId}/tasks/{task.Id}/reopen'><input type='hidden' name='csrf' value='{session.Csrf}'><button>Reopen</button></form>"
+        : $"<form method='post' data-keep-place action='/lists/{task.ListId}/tasks/{task.Id}/complete' class='inline'><input type='hidden' name='csrf' value='{session.Csrf}'><input type='hidden' name='returnTo' value='{referrer ?? $"/lists/{task.ListId}"}'><button>Complete</button></form>";
     if (!showCompleted && completed)
     {
         return "";
@@ -1078,7 +1081,7 @@ static string TaskCard(TaskItem task, AuthSession session, TimeZoneInfo zone, bo
     var count = overdue.Count;
     // A date without a time is counted in days, because it was never due at a particular hour.
     var late = count == 0 ? "" : overdue[0].ScheduledTime is null ? DaysLate(overdue[0], now) : Overdue(overdue[0].DueAt, now, zone);
-    var overdueDisplay = count > 0 ? $"<p class='overdue' aria-label='Overdue'>{count} missed occurrence{(count == 1 ? "" : "s")} · overdue {late}</p>" : "";
+    var overdueDisplay = count > 0 ? $"<p class='overdue' aria-label='Overdue'>Missed {Plural(count, "time")} · {late} ago</p>" : "";
     var recurrence = task.Recurrence is null ? "" : $"<p>{(task.Recurrence.Enabled ? E(Recurrence.Describe(task.Recurrence)) : "Recurrence stopped")}{(pending.Count > 0 && pending[0].DueAt > now ? $" · Next {TimeZoneInfo.ConvertTime(pending[0].DueAt, zone).ToString("ddd, MMM d", CultureInfo.InvariantCulture)}" : "")}</p>";
     return $"<li class='task-row {(completed ? "completed" : "")} {(count > 0 ? "overdue-row" : "")}'><div class='task-summary'><strong><a href='/lists/{task.ListId}/tasks/{task.Id}'>{E(task.Title)}</a></strong><p class='task-date'>{date}</p><p class='task-time-line'>{(time.Length == 0 ? "" : $"<span class='task-time'>{time}</span> · ")}{PriorityBadge(task.Priority)}{(task.AssigneeEmail is null ? "" : $" · {E(task.AssigneeEmail)}")}</p>{recurrence}{overdueDisplay}{(task.Description.Length == 0 ? "" : $"<p>{E(task.Description)}</p>")}{(completed ? $"<p>Completed {TimeZoneInfo.ConvertTime(task.CompletedAt!.Value, zone).ToString("g", CultureInfo.InvariantCulture)}</p>" : "")}</div><div class='task-actions'>{form}{edit}</div></li>";
 }

@@ -415,7 +415,7 @@ try
         $occurrenceUri = "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/occurrences/$occurrenceId/complete"
         $occurrenceDone = Invoke-HouseholdForm -Uri $occurrenceUri -Headers ($formHeaders + @{ Cookie = "householdhub_session=$memberToken" }) -Fields @{ csrf = $occurrenceCsrf.Groups[1].Value }
         $occurrenceRetry = Invoke-HouseholdForm -Uri $occurrenceUri -Headers ($formHeaders + @{ Cookie = "householdhub_session=$memberToken" }) -Fields @{ csrf = $occurrenceCsrf.Groups[1].Value }
-        if ($occurrenceDone.StatusCode -ne 302 -or $occurrenceRetry.StatusCode -ne 404)
+        if ($occurrenceDone.StatusCode -ne 302 -or $occurrenceDone.Headers.Location -ne "/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())" -or $occurrenceRetry.StatusCode -ne 404)
         {
             throw 'Occurrence completion retry was not idempotent.'
         }
@@ -435,9 +435,9 @@ try
         {
             throw 'Could not prepare early completion for the next recurrence.'
         }
-        $earlyComplete = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/occurrences/$earlyOccurrenceId/complete" -Headers ($formHeaders + @{ Cookie = "householdhub_session=$memberToken" }) -Fields @{ csrf = $earlyCsrf.Groups[1].Value }
+        $earlyComplete = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/occurrences/$earlyOccurrenceId/complete" -Headers ($formHeaders + @{ Cookie = "householdhub_session=$memberToken" }) -Fields @{ csrf = $earlyCsrf.Groups[1].Value; returnTo = '/dashboard' }
         $earlyNextSequence = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_occurrences WHERE task_id='$($taskId.Trim())' AND schedule_version=2 AND sequence_no=1 AND state='pending'"
-        if ($earlyComplete.StatusCode -ne 302 -or $earlyNextSequence.Trim() -ne '1')
+        if ($earlyComplete.StatusCode -ne 302 -or $earlyComplete.Headers.Location -ne '/dashboard' -or $earlyNextSequence.Trim() -ne '1')
         {
             throw 'Early completion did not advance to the next fixed calendar occurrence.'
         }
@@ -563,6 +563,10 @@ try
         if ($historyCount.Trim() -ne '1' -or $dashboardAfterComplete.Content -notmatch 'Take out bins' -or $dashboardAfterComplete.Content -match 'Feed the cat')
         {
             throw 'Completion history or dashboard filtering failed: stopped overdue occurrences must remain due, while the completed one-time task must be hidden.'
+        }
+        if ($dashboardAfterComplete.Content -notmatch 'Missed \d+ times . \d+ days ago' -or $dashboardAfterComplete.Content -match 'missed occurrence|\(s\)')
+        {
+            throw 'A missed task was worded wrongly.'
         }
         $reopenPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie = "householdhub_session=$memberToken" }
         $reopenCsrf = [regex]::Match($reopenPage.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())/reopen'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
