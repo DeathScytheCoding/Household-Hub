@@ -638,6 +638,9 @@ These notes win over the sections above where they differ.
 - **Publishing (D-028, D-029).** A merge into `development` publishes `nightly` images. A merge into `main` publishes the stable
   version and `latest` only when it raises the version number; otherwise checks run and nothing is published. So a documents-only
   promotion needs no new version. Nothing at all is published unless the repository variable `CONTAINER_PUBLISH_ENABLED` is `true`.
+- **Reused checks (D-041).** A commit whose content (everything but Markdown files and `docs/`) passed the full checks in
+  the last 7 days is not checked again: its run only scans for secrets, then publishes as usual. This covers pushes and
+  pull requests, including the promotion into `main`. The rule is in `scripts/ci_scope.py`.
 - **Merged branches (D-030).** Sprint and delivery branches are deleted after their merge, by `.github/workflows/delete-merged-branch.yml`.
   Delete local task branches after their squash merge. Never delete `main` or `development`, and never turn on GitHub's setting
   "Automatically delete head branches", which would delete `development`. Claude cannot delete other branches on GitHub here.

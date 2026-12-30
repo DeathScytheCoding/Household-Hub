@@ -36,7 +36,7 @@ The files in `secrets/` are not in the backup. A new installation makes its own 
 | Server operating system, Docker, and reverse proxy | Turn on automatic security updates, or check weekly | The system's own updater |
 | Household Hub, its base images, and packages | Monthly, or at once for a critical fix | Merge the Dependabot pull requests that pass every check, then deploy |
 
-CI also scans `main` every Monday. A failed run means a new vulnerability was published in something already in use.
+CI also scans `main` on the 1st of every month. A failed run means a new vulnerability was published in something already in use.
 
 To deploy an update:
 
