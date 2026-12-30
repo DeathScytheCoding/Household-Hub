@@ -58,6 +58,7 @@
 | D-038 | 2026-12-27 | Sprint 06 plan approved: HH-12, HH-60 and HH-59, 16 points, v0.4.0 | Grocery lists that can be read in a store | User | Accepted | Sprint 06 |
 | D-039 | 2026-12-27 | A list is a task list or a simple list, chosen when it is created and then fixed. Simple list items are kept apart from tasks, and have no quantities field | Quick entry without task fields; a quantity can be typed into the item | User | Accepted | HH-12, `docs/SPEC.md` |
 | D-040 | 2026-12-27 | A member may keep a copy of what they can see on a device, off until turned on there. It is erased on sign-out, when the sign-in page is shown, and after 30 days without contact | Reading with no connection. A lost phone that stays offline cannot be erased remotely, so its screen lock protects the copy | User | Accepted | HH-60, `docs/SPEC.md` |
+| D-041 | 2026-12-28 | Sprint 07 plan approved: HH-70 to HH-73. Content that passed the full checks in the last 7 days is not checked again, documents alone need only the secret scan, and the scheduled check runs monthly. Exception to dev-standards, which asks for successful checks on both branches. Start moved from 2027-01-01 to 2026-12-30 | The user wants to use less GitHub Actions time, also now that the repository is public | User | Accepted | HH-70 to HH-73, `security.yml`, `AGENTS.md` |
 
 ## Decision records
 
