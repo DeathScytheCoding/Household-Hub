@@ -2,7 +2,7 @@
 """Build and publish the app and database images for a push to development or main.
 
 Reads TARGET_BRANCH, SOURCE_SHA, BEFORE_SHA, CI_RUN_ID, GITHUB_REPOSITORY and GH_TOKEN from the environment.
-The rules are in docs/docker/WORKFLOW.md, with the project's exceptions in AGENTS.md.
+The rules are in docs/docker/WORKFLOW.md, with the project's notes in AGENTS.md.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from container_tags import compute_tags, parse_version
+from container_tags import compute_tags
 
 ROOT = Path(__file__).resolve().parent.parent
 PROJECT_FILE = "HouseholdHub/HouseholdHub.csproj"
@@ -47,29 +47,23 @@ def version_at(ref: str) -> str:
     return version_in(run("git", "show", f"{ref}:{PROJECT_FILE}"), ref)
 
 
-def plan(branch: str, candidate: str, stable: str, changed: list[str], run_id: str) -> dict | None:
+def plan(branch: str, candidate: str, stable: str, run_id: str) -> dict | None:
     """Decide what a push publishes.
 
     Args:
         branch: The branch that was pushed to.
         candidate: The version of the pushed commit.
         stable: The last stable version.
-        changed: The files that differ from the last stable version.
         run_id: The number of the CI run.
 
     Returns:
-        The tags to publish, or None when there is no new version.
+        The tags to publish, or None for a push to main without a new version.
 
     Raises:
-        ValueError: The version went down, or development changed the images without a new version.
+        ValueError: The version went down, or the branch never publishes.
     """
-    if parse_version(candidate) < parse_version(stable):
-        raise ValueError(f"version {candidate} is lower than the stable version {stable}")
-    if candidate == stable:
-        if branch == "development" and any(name.startswith(IMAGE_SOURCES) for name in changed):
-            raise ValueError(f"the images changed, so raise the version above {stable}")
-        return None
-    return compute_tags(candidate, stable, branch, CHANNEL, run_id)
+    tags = compute_tags(candidate, stable, branch, CHANNEL, run_id)
+    return tags if tags["publish"] else None
 
 
 def alias_is_stale(branch: str, source: str, tip: str, candidate: str, tip_version: str) -> bool:
@@ -154,13 +148,13 @@ def main() -> int:
     # main compares with its own previous commit, and development with main.
     base = os.environ["BEFORE_SHA"] if branch == "main" else "origin/main"
     candidate = version_at(source)
-    changed = run("git", "diff", "--name-only", base, source).splitlines()
     try:
-        tags = plan(branch, candidate, version_at(base), changed, os.environ["CI_RUN_ID"])
+        tags = plan(branch, candidate, version_at(base), os.environ["CI_RUN_ID"])
     except ValueError as error:
         print(f"::error::{error}")
         return 1
     if tags is None:
+        changed = run("git", "diff", "--name-only", base, source).splitlines()
         if any(name.startswith(IMAGE_SOURCES) for name in changed):
             print("::warning::The images changed but the version did not, so nothing is published.")
         report(f"Version {candidate} is not new. Nothing was published.")
