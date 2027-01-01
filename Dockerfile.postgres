@@ -8,7 +8,7 @@ RUN git clone --depth 1 --branch 1.20 https://github.com/tianon/gosu.git . \
     && test "$(git rev-parse HEAD)" = 29b939aa5bd4dc588af765b8248f6e39150d2565 \
     && CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath -buildvcs=false -o /gosu .
 
-FROM postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+FROM postgres:18.7-trixie@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libzstd1=1.5.7+dfsg-1+deb13u1 \
