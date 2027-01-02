@@ -25,4 +25,43 @@ public static class KeepPlace
           });
         })();
         """;
+
+    /// <summary>
+    /// Refreshes a screen that was left behind on this device when it comes back into view. It waits until the
+    /// server answers, and does nothing while something is typed or a dialog is open, so nothing unsaved is lost.
+    /// Only pages opened with GET are refreshed, so a reload never sends a form again.
+    /// </summary>
+    public const string ReturnScript = """
+        (function(){
+          const main=document.getElementById('main');
+          if(!main||main.dataset.reload!=='yes')return;
+          const AWAY_MS=10000,key='hh-keep-place';
+          let hiddenAt=0,checking=false;
+          function typed(){
+            return Array.from(main.querySelectorAll('input,textarea,select')).some(function(field){
+              if(field.type==='hidden'||field.type==='submit'||field.type==='button')return false;
+              if(field.type==='file')return field.files.length>0;
+              if(field.tagName==='SELECT')return Array.from(field.options).some(function(o){return o.selected!==o.defaultSelected;});
+              if(field.type==='checkbox'||field.type==='radio')return field.checked!==field.defaultChecked;
+              return field.value!==field.defaultValue;
+            });
+          }
+          function back(){
+            if(checking||!navigator.onLine||document.querySelector('dialog[open]')||typed())return;
+            checking=true;
+            fetch('/health/ready',{cache:'no-store'}).then(function(answer){
+              checking=false;
+              if(!answer.ok)return;
+              sessionStorage.setItem(key,JSON.stringify({path:location.pathname,top:window.scrollY}));
+              location.reload();
+            }).catch(function(){checking=false;});
+          }
+          document.addEventListener('visibilitychange',function(){
+            if(document.hidden){hiddenAt=Date.now();return;}
+            if(hiddenAt&&Date.now()-hiddenAt>=AWAY_MS)back();
+            hiddenAt=0;
+          });
+          window.addEventListener('pageshow',function(event){if(event.persisted)back();});
+        })();
+        """;
 }
