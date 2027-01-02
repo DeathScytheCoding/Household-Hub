@@ -41,7 +41,11 @@ public static class KeepPlace
             return Array.from(main.querySelectorAll('input,textarea,select')).some(function(field){
               if(field.type==='hidden'||field.type==='submit'||field.type==='button')return false;
               if(field.type==='file')return field.files.length>0;
-              if(field.tagName==='SELECT')return Array.from(field.options).some(function(o){return o.selected!==o.defaultSelected;});
+              // A select with no option marked as selected shows its first option, so that one is the starting choice.
+              if(field.tagName==='SELECT'){
+                const first=Array.from(field.options).findIndex(function(o){return o.defaultSelected;});
+                return field.selectedIndex!==(first<0?0:first);
+              }
               if(field.type==='checkbox'||field.type==='radio')return field.checked!==field.defaultChecked;
               return field.value!==field.defaultValue;
             });
@@ -51,7 +55,8 @@ public static class KeepPlace
             checking=true;
             fetch('/health/ready',{cache:'no-store'}).then(function(answer){
               checking=false;
-              if(!answer.ok)return;
+              // The member may have started typing while the server was answering, so check again before reloading.
+              if(!answer.ok||document.querySelector('dialog[open]')||typed())return;
               sessionStorage.setItem(key,JSON.stringify({path:location.pathname,top:window.scrollY}));
               location.reload();
             }).catch(function(){checking=false;});
