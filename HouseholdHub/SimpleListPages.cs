@@ -11,7 +11,30 @@ public static class SimpleListPages
           const input=form.elements.title,unchecked=document.getElementById('simple-items');
           const checked=document.getElementById('simple-checked');
           const problem=document.getElementById('item-problem');
+          const unsavedBox=document.getElementById('simple-unsaved');
+          // Items that failed to save stay listed here, in this tab, until they are saved or removed. They survive
+          // a sign-in that happens in between, because the tab keeps its session storage.
+          const unsavedKey='hh-unsaved '+location.pathname;
+          let unsaved=JSON.parse(sessionStorage.getItem(unsavedKey)||'[]');
           let queue=Promise.resolve();
+          function keepUnsaved(){sessionStorage.setItem(unsavedKey,JSON.stringify(unsaved));drawUnsaved();}
+          function drawUnsaved(){
+            unsavedBox.textContent='';
+            unsaved.forEach(function(text){
+              const row=document.createElement('li'),label=document.createElement('span');
+              label.textContent=text;
+              const retry=document.createElement('button');
+              retry.type='button';retry.className='secondary';retry.textContent='Try again';
+              retry.addEventListener('click',function(){addItem(text);});
+              const drop=document.createElement('button');
+              drop.type='button';drop.className='secondary';drop.textContent='Remove';
+              drop.setAttribute('aria-label','Remove '+text);
+              drop.addEventListener('click',function(){const at=unsaved.indexOf(text);if(at>=0){unsaved.splice(at,1);keepUnsaved();}});
+              row.append(label,' ',retry,' ',drop);
+              unsavedBox.append(row);
+            });
+            unsavedBox.hidden=unsaved.length===0;
+          }
           function show(page){
             const next=new DOMParser().parseFromString(page,'text/html');
             const items=next.getElementById('simple-items'),done=next.getElementById('simple-checked');
@@ -21,26 +44,34 @@ public static class SimpleListPages
             checked.innerHTML=done.innerHTML;
             if(open&&checked.querySelector('details'))checked.querySelector('details').open=true;
           }
-          function send(action,body,failed){
+          function send(action,body,failed,saved){
             queue=queue.then(function(){
               return fetch(action,{method:'POST',body:body}).then(function(answer){
                 if(new URL(answer.url).pathname==='/login'){location.reload();return;}
                 if(!answer.ok)throw new Error('Refused');
-                return answer.text().then(show).then(function(){problem.hidden=true;});
+                return answer.text().then(show).then(function(){problem.hidden=true;if(saved)saved();});
               }).catch(function(){problem.hidden=false;if(failed)failed();});
             });
           }
+          // Adds one item. If saving fails, the item stays in the list of unsaved items until it is saved.
+          function addItem(text){
+            const body=new URLSearchParams(new FormData(form));
+            body.set('title',text);
+            send(form.action,body,function(){if(!unsaved.includes(text)){unsaved.push(text);keepUnsaved();}},
+              function(){const at=unsaved.indexOf(text);if(at>=0){unsaved.splice(at,1);keepUnsaved();}});
+          }
+          drawUnsaved();
           form.querySelector('button').addEventListener('pointerdown',function(event){event.preventDefault();});
           root.addEventListener('submit',function(event){
             if(event.defaultPrevented)return;
             event.preventDefault();
             const target=event.target,body=new URLSearchParams(new FormData(target));
             if(target!==form){send(target.action,body);return;}
-            const text=input.value;
+            const text=input.value.trim();
             input.focus();
-            if(!text.trim())return;
+            if(!text)return;
             input.value='';
-            send(target.action,body,function(){if(!input.value)input.value=text;});
+            addItem(text);
           });
         })();
         """;
@@ -68,6 +99,7 @@ public static class SimpleListPages
         var description = list.Description.Length == 0 ? "" : $"<p>{Encode(list.Description)}</p>";
         return $"<header class='list-heading'><div><p>{sharing}</p>{description}</div></header>"
             + $"<section id='simple-list' aria-label='Items'><div id='simple-items'>{rows}</div>"
+            + "<ul id='simple-unsaved' class='simple-items unsaved-items' aria-label='Not saved yet' hidden></ul>"
             + $"<form id='add-item' class='add-item' method='post' action='/lists/{list.Id}/items'>{csrf}"
             + $"<input name='title' maxlength='{MaxTitleLength}' required aria-label='Add an item' "
             + $"placeholder='Add an item' autocomplete='off' enterkeyhint='enter'{(justAdded ? " autofocus" : "")}>"
