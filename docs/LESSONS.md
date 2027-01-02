@@ -13,7 +13,7 @@ Things in this codebase that look wrong or harmless but break something if chang
 - A task time of midnight means that the task has a date and no time. Use `LateAfter`, not `DueAt`, to decide whether it is late.
 - `HouseholdHub/packages.lock.json` is checked with `--locked-mode`. After changing a package, run `dotnet restore` and commit the lock file.
 - `.gitleaksignore` names findings by commit, file and line. The published example push keys in the tests are reported again
-  when their lines change; add the new commit and line, and keep the old entries for the weekly scan of the whole history.
+  when their lines change; add the new commit and line, and keep the old entries for the monthly scan of the whole history.
 - The publish job builds images with `--provenance=false --sbom=false`. Without that, the registry creates a package that the workflow may not write to.
 
 ## Pitfalls and workarounds
@@ -31,6 +31,8 @@ Problems that come up again, and the way around them.
 - Build warnings are errors, except NuGet security advisories (NU1901 to NU1904). Otherwise a new advisory would stop the server from
   rebuilding an older version. The build with `-p:SecurityAnalysis=true` still fails on them.
 - Semgrep rules and the ZAP image cannot be downloaded in the agent's cloud environment (K-001).
+
+- The security rules build is incremental: after an ordinary build it reports nothing. Run it with `--no-incremental`.
 
 ## Dead ends (don't retry)
 

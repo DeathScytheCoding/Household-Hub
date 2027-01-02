@@ -415,7 +415,7 @@ try
         $occurrenceUri = "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/occurrences/$occurrenceId/complete"
         $occurrenceDone = Invoke-HouseholdForm -Uri $occurrenceUri -Headers ($formHeaders + @{ Cookie = "householdhub_session=$memberToken" }) -Fields @{ csrf = $occurrenceCsrf.Groups[1].Value }
         $occurrenceRetry = Invoke-HouseholdForm -Uri $occurrenceUri -Headers ($formHeaders + @{ Cookie = "householdhub_session=$memberToken" }) -Fields @{ csrf = $occurrenceCsrf.Groups[1].Value }
-        if ($occurrenceDone.StatusCode -ne 302 -or $occurrenceRetry.StatusCode -ne 404)
+        if ($occurrenceDone.StatusCode -ne 302 -or $occurrenceDone.Headers.Location -ne "/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())" -or $occurrenceRetry.StatusCode -ne 404)
         {
             throw 'Occurrence completion retry was not idempotent.'
         }
@@ -435,9 +435,9 @@ try
         {
             throw 'Could not prepare early completion for the next recurrence.'
         }
-        $earlyComplete = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/occurrences/$earlyOccurrenceId/complete" -Headers ($formHeaders + @{ Cookie = "householdhub_session=$memberToken" }) -Fields @{ csrf = $earlyCsrf.Groups[1].Value }
+        $earlyComplete = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/tasks/$($taskId.Trim())/occurrences/$earlyOccurrenceId/complete" -Headers ($formHeaders + @{ Cookie = "householdhub_session=$memberToken" }) -Fields @{ csrf = $earlyCsrf.Groups[1].Value; returnTo = '/dashboard' }
         $earlyNextSequence = docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT count(*) FROM householdhub.task_occurrences WHERE task_id='$($taskId.Trim())' AND schedule_version=2 AND sequence_no=1 AND state='pending'"
-        if ($earlyComplete.StatusCode -ne 302 -or $earlyNextSequence.Trim() -ne '1')
+        if ($earlyComplete.StatusCode -ne 302 -or $earlyComplete.Headers.Location -ne '/dashboard' -or $earlyNextSequence.Trim() -ne '1')
         {
             throw 'Early completion did not advance to the next fixed calendar occurrence.'
         }
@@ -564,6 +564,10 @@ try
         {
             throw 'Completion history or dashboard filtering failed: stopped overdue occurrences must remain due, while the completed one-time task must be hidden.'
         }
+        if ($dashboardAfterComplete.Content -notmatch 'Missed \d+ times . \d+ days ago' -or $dashboardAfterComplete.Content -match 'missed occurrence|\(s\)')
+        {
+            throw 'A missed task was worded wrongly.'
+        }
         $reopenPage = Invoke-WebRequest -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())" -Headers @{ Cookie = "householdhub_session=$memberToken" }
         $reopenCsrf = [regex]::Match($reopenPage.Content, "action='/lists/$($sharedListId.Trim())/tasks/$($oneTimeTaskId.Trim())/reopen'><input type='hidden' name='csrf' value='([0-9a-f]{64})'")
         if (-not $reopenCsrf.Success)
@@ -575,6 +579,72 @@ try
         if ($reopened.StatusCode -ne 302 -or $historyTotal.Trim() -ne '1')
         {
             throw "Reopening task failed (HTTP $($reopened.StatusCode), history rows $($historyTotal.Trim()))."
+        }
+        $authStage = 'simple lists'
+        $adminCookie = @{ Cookie = "householdhub_session=$sessionToken" }
+        $memberCookie = @{ Cookie = "householdhub_session=$memberToken" }
+        $adminHeaders = $formHeaders + $adminCookie
+        $simpleCreated = Invoke-HouseholdForm -Uri 'http://127.0.0.1:8081/lists' -Headers $adminHeaders -Fields @{ csrf = $newListCsrf.Groups[1].Value; name = 'Groceries'; description = ''; shared = 'yes'; kind = 'simple' }
+        $simpleListId = (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.task_lists WHERE name='Groceries' AND is_simple").Trim()
+        $simpleUri = "http://127.0.0.1:8081/lists/$simpleListId"
+        $simplePage = Invoke-WebRequest -Uri $simpleUri -Headers $adminCookie
+        if ($simpleCreated.StatusCode -ne 302 -or $simplePage.Content -notmatch "id='add-item'" -or $simplePage.Content -match 'Add task')
+        {
+            throw 'A simple list was not created with its add line.'
+        }
+        $simpleCsrf = [regex]::Match($simplePage.Content, "name='csrf' value='([0-9a-f]{64})'").Groups[1].Value
+        foreach ($title in 'Milk', 'Eggs')
+        {
+            $added = Invoke-HouseholdForm -Uri "$simpleUri/items" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf; title = $title }
+            if ($added.StatusCode -ne 302)
+            {
+                throw 'An item could not be added to a simple list.'
+            }
+        }
+        $milkId = (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT id FROM householdhub.simple_list_items WHERE title='Milk'").Trim()
+        $checked = Invoke-HouseholdForm -Uri "$simpleUri/items/$milkId/check" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf }
+        $simplePage = Invoke-WebRequest -Uri $simpleUri -Headers $memberCookie
+        if ($checked.StatusCode -ne 302 -or $simplePage.Content -notmatch 'Checked \(1\)' -or $simplePage.Content.IndexOf('Eggs') -gt $simplePage.Content.IndexOf('Milk'))
+        {
+            throw 'A checked item did not move below the unchecked items.'
+        }
+        $putBack = Invoke-HouseholdForm -Uri "$simpleUri/items/$milkId/uncheck" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf }
+        $simplePage = Invoke-WebRequest -Uri $simpleUri -Headers $adminCookie
+        if ($putBack.StatusCode -ne 302 -or $simplePage.Content -match 'Checked \(')
+        {
+            throw 'A checked item could not be put back.'
+        }
+        $null = Invoke-HouseholdForm -Uri "$simpleUri/items/$milkId/check" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf }
+        $cleared = Invoke-HouseholdForm -Uri "$simpleUri/items/clear-checked" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf }
+        $titles = (docker compose @composeArgs exec -T db psql -U householdhub -d householdhub -Atc "SELECT string_agg(title, ',') FROM householdhub.simple_list_items WHERE list_id='$simpleListId'").Trim()
+        if ($cleared.StatusCode -ne 302 -or $titles -ne 'Eggs')
+        {
+            throw 'Clearing checked items removed the wrong items.'
+        }
+        $blankItem = Invoke-HouseholdForm -Uri "$simpleUri/items" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf; title = '   ' }
+        $taskOnSimple = Invoke-HouseholdForm -Uri "$simpleUri/tasks" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf; title = 'Not a task'; priority = '2' }
+        $itemOnTaskList = Invoke-HouseholdForm -Uri "http://127.0.0.1:8081/lists/$($sharedListId.Trim())/items" -Headers $adminHeaders -Fields @{ csrf = $simpleCsrf; title = 'Not an item' }
+        if ($blankItem.StatusCode -ne 400 -or $taskOnSimple.StatusCode -ne 404 -or $itemOnTaskList.StatusCode -ne 404)
+        {
+            throw 'A blank item, or a task or item on the wrong kind of list, was accepted.'
+        }
+        $dashboard = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/dashboard' -Headers $adminCookie
+        if ($dashboard.Content -match 'Eggs' -or $dashboard.Content -match "/lists/$simpleListId")
+        {
+            throw 'A simple list showed on the dashboard.'
+        }
+        $authStage = 'offline copy contents'
+        $memberCopy = (Invoke-WebRequest -Uri 'http://127.0.0.1:8081/offline/pages' -Headers $memberCookie).Content | ConvertFrom-Json
+        $adminCopy = (Invoke-WebRequest -Uri 'http://127.0.0.1:8081/offline/pages' -Headers $adminCookie).Content | ConvertFrom-Json
+        $adminOnly = "/lists/$($privateListId.Trim())"
+        if ($adminCopy.pages -notcontains $adminOnly -or $memberCopy.pages -contains $adminOnly -or $memberCopy.pages -notcontains "/lists/$simpleListId")
+        {
+            throw 'The offline page list did not match what the member can see.'
+        }
+        $anonymousCopy = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/offline/pages' -MaximumRedirection 0 -SkipHttpErrorCheck -ErrorAction SilentlyContinue
+        if ($anonymousCopy.StatusCode -ne 302)
+        {
+            throw 'The offline page list was served without signing in.'
         }
         $authStage = 'knowledge pages and task links'
         $base = 'http://127.0.0.1:8081'
@@ -1636,9 +1706,9 @@ try
         }
         $guardPost = { param([string]$Path, [hashtable]$Fields) Invoke-HouseholdForm -Uri "http://127.0.0.1:8081$Path" -Headers $guardHeaders -Fields (@{ csrf = $guardCsrf } + $Fields) }
         $worker = Invoke-WebRequest -Uri 'http://127.0.0.1:8081/sw.js'
-        if ($worker.Headers['Content-Type'] -notmatch 'text/javascript' -or $worker.Headers['Cache-Control'] -notmatch 'no-cache' -or $worker.Content -notmatch '^// Build [0-9a-f]{16}' -or $worker.Content -match 'caches\.|\("fetch"')
+        if ($worker.Headers['Content-Type'] -notmatch 'text/javascript' -or $worker.Headers['Cache-Control'] -notmatch 'no-cache' -or $worker.Content -notmatch '^// Build [0-9a-f]{16}' -or $worker.Content -notmatch 'SIGNED_OUT_PATH' -or $worker.Content -notmatch 'caches\.delete')
         {
-            throw 'The service worker was missing its build, could be cached, or stores pages.'
+            throw 'The service worker was missing its build, could be cached, or never erases its saved copy.'
         }
         if ($guardForm.Headers['Content-Security-Policy'] -notmatch "worker-src 'self'; connect-src 'self'")
         {

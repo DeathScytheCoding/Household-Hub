@@ -5,6 +5,8 @@ A self-hosted household app for tasks, calendar, routines, reminders and a share
 ## Features
 
 - Personal and shared task lists, with one-time and repeating tasks and a history of every occurrence
+- Simple lists for things like groceries
+- An optional copy on your own device, to read with no connection (needs HTTPS)
 - A shared calendar with month and list views
 - Knowledge base pages with links, images and PDFs
 - Private routines that reset by themselves
@@ -63,6 +65,10 @@ Members use `/calendar` for personal and shared events, as a month or a 30-day l
 The dashboard lists every due and overdue task, with or without a reminder. A task with a date and no time is due all that day.
 
 Tasks, events, and routines can each have a reminder. Tasks and events are reminded at their time, 15 minutes, 1 hour, or 1 day before (events also 1 week before), or at a chosen time when they have only a date. Routines are reminded on chosen weekdays while unfinished. Shared events remind everyone; shared tasks remind the assignee, or whoever added the task. Due reminders appear on the dashboard and under `/notifications`, where each member chooses what to be reminded about, sets quiet hours, and manages devices. See the [sprint record](docs/archive/sprints/reminders-and-notifications.md) for the exact rules.
+
+### Reading without a connection
+
+On the account page, "Keep a copy on this device" saves your dashboard, lists, calendar, pages and routines, including your personal ones. Images and files are kept once you have opened them. The copy is read only. It is erased when you sign out, when the server no longer accepts the device, and after 30 days without reaching the server. A lost device that stays offline cannot be erased from elsewhere, so use it only with a screen lock. It needs HTTPS.
 
 ## Configuration
 

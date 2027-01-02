@@ -1,6 +1,11 @@
 # Running the tests
 
-CI runs everything here on each pull request; `.github/workflows/security.yml` is the full list, in order.
+CI runs everything here on each pull request, unless the same content has already passed (D-041).
+`.github/workflows/security.yml` is the full list, in order.
+
+## Before a push
+
+`sh scripts/ci/check.sh` runs what needs no containers ([CI.md](CI.md)).
 
 ## Without containers
 

@@ -1,6 +1,11 @@
 # Security checks for every release
 
-A version may be deployed only from a commit on `main` where the **Security checks** workflow passed. It runs on every pull request, on every change to `main` or a sprint branch that is not only documents, and every Monday.
+A version may be deployed only from a commit on `main` where the **Security checks** workflow passed. It runs on every pull request, on every change to `main` or `development`, and on the 1st of every month.
+
+A run does not repeat checks that the same content has already passed. When a commit that differs from this one in
+nothing but documents (Markdown files and `docs/`) passed the full checks in the last 7 days, only the secret scan
+runs, and publishing goes ahead as usual (D-041). The run's summary links the earlier run, which also holds the build
+record. The monthly run and a run started by hand always check everything, as does any run where the lookup fails.
 
 ## Checks and where they run
 
@@ -13,7 +18,7 @@ This covers the list in section 13 of [SECURITY-SPEC.md](SECURITY-SPEC.md).
 | Static analysis | .NET security rules (`-p:SecurityAnalysis=true`) and Semgrep. Any finding fails the build. |
 | Dependency vulnerabilities | Trivy scan of the repository |
 | Container image vulnerabilities | Trivy scans of the app and database images |
-| Secret scanning | Gitleaks over each change, and over the whole history every Monday. Reviewed test values are in `.gitleaksignore`. |
+| Secret scanning | Gitleaks over each change, and over the whole history on the 1st of every month. Reviewed test values are in `.gitleaksignore`. |
 | Dockerfile linting | Hadolint on both Dockerfiles |
 | Compose configuration | `scripts/validate-compose.py` |
 | Authorization | `tests/RouteAccess.Integration.py` tries every route as a visitor, another member, and an administrator. It fails when a route is not in its list. |

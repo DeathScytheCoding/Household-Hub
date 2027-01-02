@@ -1,0 +1,45 @@
+{
+    "hooks": {
+        "SessionStart": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$(git rev-parse --show-toplevel)/docs/dev-standards/handoff/hook.cjs\" codex"
+                    }
+                ],
+                "matcher": "^(startup|resume|compact|clear|fork)$"
+            }
+        ],
+        "PreCompact": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$(git rev-parse --show-toplevel)/docs/dev-standards/handoff/hook.cjs\" codex"
+                    }
+                ]
+            }
+        ],
+        "PostCompact": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$(git rev-parse --show-toplevel)/docs/dev-standards/handoff/hook.cjs\" codex"
+                    }
+                ]
+            }
+        ],
+        "Stop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$(git rev-parse --show-toplevel)/docs/dev-standards/handoff/hook.cjs\" codex"
+                    }
+                ]
+            }
+        ]
+    }
+}
