@@ -6,6 +6,8 @@ const META = "/offline/meta";
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 // A server that does not answer at all must not leave a member looking at a blank screen.
 const SLOW_MS = 8000;
+// Saved images and styles are used after this, when the server has not answered.
+const ASSET_SLOW_MS = 3000;
 const REFRESH_AFTER_MS = 10 * 60 * 1000;
 const PARALLEL_DOWNLOADS = 4;
 // A proxy answers like this while the app is down, and the app answers 503 while its database is.
@@ -115,16 +117,26 @@ async function openPage(event, url) {
   }
 }
 
-// Files and styles: the server when it can be reached, and otherwise what was opened here before.
+// Files and styles: the server when it can be reached, and otherwise what was opened here before. A server that
+// accepts a connection but never answers is given a few seconds; the saved copy is used in the meantime.
 async function openAsset(event, url) {
   const started = erased;
+  const network = fetch(event.request).then(response => {
+    if (!DOWN.includes(response.status)) event.waitUntil(keep(url.pathname + url.search, response.clone(), started));
+    return response;
+  });
+  network.catch(() => {});
+  const copy = await saved(url);
+  // A stylesheet is named by its content, so a saved copy under the same name is the same file and loads at once.
+  if (copy && STATIC_PATH.test(url.pathname) && url.search && (await readMeta()) !== null) {
+    const exact = await (await caches.open(COPY)).match(url.pathname + url.search);
+    if (exact) return exact;
+  }
   try {
-    const response = await fetch(event.request);
-    if (DOWN.includes(response.status)) return (await saved(url)) || response;
-    event.waitUntil(keep(url.pathname + url.search, response.clone(), started));
+    const response = await (copy ? Promise.race([network, timeout(ASSET_SLOW_MS)]) : network);
+    if (DOWN.includes(response.status)) return copy || response;
     return response;
   } catch (error) {
-    const copy = await saved(url);
     if (copy) return copy;
     throw error;
   }

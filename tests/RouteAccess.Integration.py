@@ -119,6 +119,7 @@ ACCESS = {
     "POST /calendar/{id:guid}/tasks": ("private", {"task": "{own_task}"}),
     "POST /calendar/{id:guid}/tasks/remove": ("private", {"task": "{own_task}"}),
     "GET /notifications": ("member",),
+    "GET /notifications/all": ("member",),
     "POST /notifications/settings": ("member",),
     "POST /notifications/devices": ("member",),
     "POST /notifications/ntfy": ("member",),

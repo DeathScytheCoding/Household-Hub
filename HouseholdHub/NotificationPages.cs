@@ -5,7 +5,9 @@ using System.Text;
 
 public static class NotificationPages
 {
-    private const int RecentCount = 30;
+    // The Notifications page shows this many; the all-reminders page shows every kept one.
+    private const int RecentCount = 10;
+    private const int AllCount = 500;
 
     public static void MapNotificationPages(this IEndpointRouteBuilder app, PageRenderer html, Func<IFormCollection, AuthSession, bool> validCsrf, TimeZoneInfo zone)
     {
@@ -24,9 +26,25 @@ public static class NotificationPages
                 _ => ""
             };
             var devices = await store.DevicesAsync(session.UserId, ct);
-            var body = notice + Recent(session, await store.RecentAsync(session.UserId, RecentCount, ct), zone) + Devices(session, devices.Where(d => d.Topic is null).ToList(), sender.PublicKey, zone)
+            var body = notice + Recent(session, await store.RecentAsync(session.UserId, RecentCount + 1, ct), zone) + Devices(session, devices.Where(d => d.Topic is null).ToList(), sender.PublicKey, zone)
                 + Ntfy(ctx, session, devices.SingleOrDefault(d => d.Topic is not null), await store.NtfyServerAsync(ct), zone) + Settings(session, await store.SettingsAsync(session.UserId, ct), zone, SettingsForms.WasSaved(ctx, "settings"));
             return html(ctx, "Notifications", body + $"<script nonce='{ctx.Items["CspNonce"]}'>{DeviceScript}</script>", nav: "notifications", session: session);
+        });
+
+        // Notifications link here. A phone is often signed out by the time one is tapped, so signing in continues to the item.
+        app.MapGet("/notifications/all", async (HttpContext ctx, AuthStore auth, ReminderStore store, CancellationToken ct) =>
+        {
+            var session = await KnowledgePages.SessionAsync(ctx, auth, ct);
+            if (session is null)
+            {
+                return KnowledgePages.SignIn(ctx);
+            }
+
+            var reminders = await store.RecentAsync(session.UserId, AllCount, ct);
+            var body = reminders.Count == 0
+                ? "<p>No reminders yet. Turn one on when you add or edit a task, a calendar event, or a routine.</p>"
+                : RemindersList(session, reminders, zone, "/notifications/all") + $"<p class='field-hint'>Reminders are kept for {ReminderStore.Kept.Days} days.</p>";
+            return html(ctx, "All reminders", $"<section class='agenda reminders'>{body}</section>", nav: "notifications", session: session, parents: [new("Notifications", "/notifications")]);
         });
 
         // Notifications link here. A phone is often signed out by the time one is tapped, so signing in continues to the item.
@@ -38,7 +56,12 @@ public static class NotificationPages
         });
 
         app.MapPost("/notifications/{id:guid}/dismiss", (Guid id, HttpContext ctx, AuthStore auth, ReminderStore store, CancellationToken ct) =>
-            ChangeAsync(ctx, auth, validCsrf, async (session, form) => await store.MarkReadAsync(session.UserId, id, ct) is null ? Results.NotFound() : Results.Redirect(form["returnTo"] == "/dashboard" ? "/dashboard" : "/notifications"), ct));
+            ChangeAsync(ctx, auth, validCsrf, async (session, form) => await store.MarkReadAsync(session.UserId, id, ct) is null ? Results.NotFound() : Results.Redirect(form["returnTo"].ToString() switch
+            {
+                "/dashboard" => "/dashboard",
+                "/notifications/all" => "/notifications/all",
+                _ => "/notifications"
+            }), ct));
 
         app.MapPost("/notifications/settings", (HttpContext ctx, AuthStore auth, ReminderStore store, CancellationToken ct) =>
             ChangeAsync(ctx, auth, validCsrf, async (session, form) =>
@@ -223,8 +246,14 @@ public static class NotificationPages
             return body + "<p>No reminders yet. Turn one on when you add or edit a task, a calendar event, or a routine.</p></section>";
         }
 
-        return body + "<ul class='event-list'>" + string.Concat(reminders.Select(r => $"<li{(r.Read ? " class='read'" : "")}><span class='event-time'>{E(Moment(r.RemindAt, zone, DateTimeOffset.UtcNow))}</span><div><a href='/notifications/{r.Id}/open'>{E(r.Title)}</a><p>{E(Describe(r, zone))}</p></div>{(r.Read ? "" : $"<form method='post' action='/notifications/{r.Id}/dismiss'>{Csrf(session)}<button class='secondary' aria-label='Dismiss reminder for {E(r.Title)}'>Dismiss</button></form>")}</li>")) + $"</ul><p class='field-hint'>Reminders are kept for {ReminderStore.Kept.Days} days.</p></section>";
+        var more = reminders.Count > RecentCount ? "<p><a class='button-link secondary' href='/notifications/all'>All reminders</a></p>" : "";
+        return body + RemindersList(session, reminders.Take(RecentCount).ToList(), zone, "/notifications") + more
+            + $"<p class='field-hint'>Reminders are kept for {ReminderStore.Kept.Days} days.</p></section>";
     }
+
+    /// <summary>A list of reminders. Dismissing one returns to the page the list is on.</summary>
+    private static string RemindersList(AuthSession session, IReadOnlyList<Reminder> reminders, TimeZoneInfo zone, string returnTo) =>
+        "<ul class='event-list'>" + string.Concat(reminders.Select(r => $"<li{(r.Read ? " class='read'" : "")}><span class='event-time'>{E(Moment(r.RemindAt, zone, DateTimeOffset.UtcNow))}</span><div><a href='/notifications/{r.Id}/open'>{E(r.Title)}</a><p>{E(Describe(r, zone))}</p></div>{(r.Read ? "" : $"<form method='post' action='/notifications/{r.Id}/dismiss'>{Csrf(session)}<input type='hidden' name='returnTo' value='{returnTo}'><button class='secondary' aria-label='Dismiss reminder for {E(r.Title)}'>Dismiss</button></form>")}</li>")) + "</ul>";
 
     private static string Devices(AuthSession session, IReadOnlyList<NotificationDevice> devices, string? publicKey, TimeZoneInfo zone)
     {

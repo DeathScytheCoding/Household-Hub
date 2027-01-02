@@ -25,4 +25,48 @@ public static class KeepPlace
           });
         })();
         """;
+
+    /// <summary>
+    /// Refreshes a screen that was left behind on this device when it comes back into view. It waits until the
+    /// server answers, and does nothing while something is typed or a dialog is open, so nothing unsaved is lost.
+    /// Only pages opened with GET are refreshed, so a reload never sends a form again.
+    /// </summary>
+    public const string ReturnScript = """
+        (function(){
+          const main=document.getElementById('main');
+          if(!main||main.dataset.reload!=='yes')return;
+          const AWAY_MS=10000,key='hh-keep-place';
+          let hiddenAt=0,checking=false;
+          function typed(){
+            return Array.from(main.querySelectorAll('input,textarea,select')).some(function(field){
+              if(field.type==='hidden'||field.type==='submit'||field.type==='button')return false;
+              if(field.type==='file')return field.files.length>0;
+              // A select with no option marked as selected shows its first option, so that one is the starting choice.
+              if(field.tagName==='SELECT'){
+                const first=Array.from(field.options).findIndex(function(o){return o.defaultSelected;});
+                return field.selectedIndex!==(first<0?0:first);
+              }
+              if(field.type==='checkbox'||field.type==='radio')return field.checked!==field.defaultChecked;
+              return field.value!==field.defaultValue;
+            });
+          }
+          function back(){
+            if(checking||!navigator.onLine||document.querySelector('dialog[open]')||typed())return;
+            checking=true;
+            fetch('/health/ready',{cache:'no-store'}).then(function(answer){
+              checking=false;
+              // The member may have started typing while the server was answering, so check again before reloading.
+              if(!answer.ok||document.querySelector('dialog[open]')||typed())return;
+              sessionStorage.setItem(key,JSON.stringify({path:location.pathname,top:window.scrollY}));
+              location.reload();
+            }).catch(function(){checking=false;});
+          }
+          document.addEventListener('visibilitychange',function(){
+            if(document.hidden){hiddenAt=Date.now();return;}
+            if(hiddenAt&&Date.now()-hiddenAt>=AWAY_MS)back();
+            hiddenAt=0;
+          });
+          window.addEventListener('pageshow',function(event){if(event.persisted)back();});
+        })();
+        """;
 }
