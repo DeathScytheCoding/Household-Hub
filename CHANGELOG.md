@@ -19,7 +19,16 @@ Each release gets a section like this. Leave out empty subsections.
 ### Removed
 -->
 
-## [0.4.0] - Pending release
+## [0.4.1] - Pending release
+
+### Fixed
+
+- The Notifications page shows the 10 latest reminders, with "All reminders" for the rest
+- A screen you come back to shows what changed on another device
+- A list item that could not be saved stays listed, so you can try again or remove it
+- Saved pictures and files show sooner when the server stops answering
+
+## [0.4.0] - 2027-01-02
 
 ### Added
 
